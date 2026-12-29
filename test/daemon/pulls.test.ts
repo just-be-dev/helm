@@ -1,7 +1,8 @@
 /**
  * Pull requests in helmd (docs/DESIGN.md "Pull requests"): registering through `digest.pullRequest`,
  * the `gh pr create` detector, parsing `gh api graphql`, and the poll's transitions (chip-only
- * states, needs-you items for review comments and ready to merge, merged/closed lifecycle).
+ * states, needs-you items for review comments and ready to merge, merged/closed lifecycle), and the
+ * one message per commit whose CI fails.
  */
 
 import assert from "node:assert/strict";
@@ -15,7 +16,7 @@ import { registerPullRequest, validatePullRequestInput } from "../../src/daemon/
 import { needsYouAnswerMessage } from "../../src/daemon/supervisor/messages.ts";
 import { FakePiWorld } from "../../src/pi-child/fake.ts";
 import type { PiChildEvent } from "../../src/pi-child/types.ts";
-import { type Digest, ErrorCode, type HelmError, type PullRequest } from "../../src/protocol/index.ts";
+import { type Digest, ErrorCode, HelmError, type PullRequest } from "../../src/protocol/index.ts";
 import {
 	attentionLabel,
 	parsePullRequestRef,
@@ -47,6 +48,19 @@ function barkNode(over: Record<string, unknown> = {}): Record<string, unknown> {
 		...over,
 	};
 }
+
+const run = (name: string, conclusion: string | null) => ({
+	__typename: "CheckRun",
+	name,
+	status: conclusion ? "COMPLETED" : "IN_PROGRESS",
+	conclusion,
+});
+
+/** The PR's newest commit with its rollup and checks, as `barkNode` overrides. */
+const ci = (oid: string, state: string, checks: Record<string, unknown>[] = []) => ({
+	isDraft: false,
+	commits: { nodes: [{ commit: { oid, statusCheckRollup: { state, contexts: { nodes: checks } } } }] },
+});
 
 const reviewThread = (login: string, body: string, at: string, resolved = false) => ({
 	isResolved: resolved,
@@ -250,6 +264,59 @@ describe("pull requests: a poll's transitions", () => {
 		const conflict = poll(emptyDigest([registered()]), barkNode({ isDraft: false, mergeable: "CONFLICTING" }));
 		assert.equal(conflict?.digest.pullRequests?.[0]?.attention, "conflict");
 		assert.deepEqual(conflict?.digest.needsYou, []);
+	});
+
+	it("a failing commit gives one message naming the PR, the checks and the thread", () => {
+		const out = poll(
+			emptyDigest([registered()]),
+			barkNode(
+				ci("aaaaaaaaaa", "FAILURE", [
+					run("test", "FAILURE"),
+					run("lint", "TIMED_OUT"),
+					run("build", "SUCCESS"),
+					run("e2e", null),
+					{ __typename: "StatusContext", context: "deploy/preview", state: "ERROR" },
+				]),
+			),
+		);
+		assert.deepEqual(
+			out?.failures.map((f) => f.text),
+			[
+				`[helm] CI failed on your pull request Makisuo/bark#67 "Debug Okta extension" <${BARK}> at commit aaaaaaa. Failing: test, lint (timed out), deploy/preview. 1 check is still running. It is the work of thread \`bark-3\`, which does not know: message it if this needs a fix. Helm says this once per commit.`,
+			],
+		);
+		assert.deepEqual(out?.notes, []);
+	});
+
+	it("reruns and flapping of one commit are silent; each new failing commit gives one message", () => {
+		let digest = emptyDigest([registered()]);
+		const step = (oid: string, state: string) => {
+			const out = poll(digest, barkNode(ci(oid, state, [run("test", state === "PENDING" ? null : state)])));
+			if (out) digest = out.digest;
+			return out?.failures.map((f) => f.commit) ?? [];
+		};
+		assert.deepEqual(step("a", "PENDING"), []);
+		assert.deepEqual(step("a", "FAILURE"), ["a"]);
+		assert.deepEqual(step("a", "FAILURE"), []);
+		assert.deepEqual(step("a", "PENDING"), []);
+		assert.deepEqual(step("a", "FAILURE"), [], "a rerun that fails again");
+		assert.deepEqual(step("a", "SUCCESS"), []);
+		assert.deepEqual(step("a", "FAILURE"), [], "flapping");
+		assert.deepEqual(step("b", "FAILURE"), ["b"], "a new commit seen failing straight away");
+		assert.deepEqual(step("a", "FAILURE"), [], "back to a commit it was told about");
+		assert.deepEqual(step("c", "SUCCESS"), []);
+	});
+
+	it("merged and closed PRs give no CI message; one recorded as failing before the update is not news", () => {
+		const failing = ci("a", "FAILURE", [run("test", "FAILURE")]);
+		for (const state of ["MERGED", "CLOSED"]) {
+			const out = poll(emptyDigest([registered()]), barkNode({ ...failing, state }));
+			assert.deepEqual(out?.failures, []);
+		}
+		const old = poll(emptyDigest([{ ...registered(), checks: "failing" }]), barkNode(failing));
+		assert.deepEqual(old?.failures, []);
+		const next = poll(old!.digest, barkNode(ci("b", "FAILURE")));
+		assert.match(next?.failures[0]?.text ?? "", /GitHub did not name the failing check/);
 	});
 
 	it("review comments raise one item with the threads; it rewords in place and leaves when they are resolved", () => {
@@ -506,6 +573,75 @@ describe("pull requests: helmd", () => {
 		const p = h.digests.current("bark").pullRequests?.[0];
 		assert.equal(p?.via, "detected");
 		assert.equal(p?.threadId, threadId);
+	});
+
+	it("failing CI wakes the agent once per commit, also across a restart; passing and removed PRs do not", async () => {
+		const first = await setup();
+		const { world, fake, clock, threadId } = first;
+		const told = () =>
+			world.children
+				.filter((c) => c.options.env?.HELM_ROLE === "agent")
+				.flatMap((c) => c.received)
+				.filter((m) => m.text.includes("CI failed on your pull request")).length;
+		const settle = async () => {
+			await new Promise((r) => setTimeout(r, 50));
+			await waitFor(() => h?.supervisor.thread("bark-agent").state === "idle");
+		};
+		const see = async (over: Record<string, unknown>) => {
+			fake.node = barkNode(over);
+			await pullsOf(h!.ctx)!.poll(true);
+			await settle();
+		};
+		const failing = (oid: string) => ci(oid, "FAILURE", [run("test", "FAILURE")]);
+		await first.threadClient.request("digest.pullRequest", { set: { url: BARK } });
+
+		await see(ci("a", "SUCCESS", [run("test", "SUCCESS")]));
+		assert.equal(told(), 0, "passing wakes nobody");
+		await see(failing("b"));
+		assert.equal(told(), 1);
+		await see(ci("b", "PENDING", [run("test", null)]));
+		await see(failing("b"));
+		assert.equal(told(), 1, "a rerun of the same commit");
+
+		await h?.close();
+		h = await boot(home, { world, clock, plugins: [pullsPlugin({ gh: fake })] });
+		await see(failing("b"));
+		assert.equal(told(), 1, "a restart does not repeat it");
+		await see(failing("c"));
+		assert.equal(told(), 2, "a new failing commit");
+		assert.equal(h.digests.current("bark").pullRequests?.[0]?.threadId, threadId);
+
+		// Removed while GitHub is being asked: nothing is sent.
+		const agent = await h.child("agent", "bark-agent");
+		const answer = fake.pulls.bind(fake);
+		fake.pulls = async (refs) => {
+			await agent.request("digest.pullRequest", { remove: "Makisuo/bark#67" });
+			return answer(refs);
+		};
+		await see(failing("d"));
+		assert.equal(told(), 2, "a removed PR");
+	});
+
+	it("a message helmd could not take while stopping goes out after the next start", async () => {
+		const { h, fake, threadClient } = await setup();
+		await threadClient.request("digest.pullRequest", { set: { url: BARK } });
+		fake.node = barkNode(ci("a", "FAILURE", [run("test", "FAILURE")]));
+		const sent: string[] = [];
+		const deliver = h.supervisor.deliver;
+		h.supervisor.deliver = async () => {
+			throw new HelmError(ErrorCode.Unavailable, "helmd is shutting down");
+		};
+		const pulls = pullsOf(h.ctx);
+		assert.ok(pulls);
+		await pulls.poll(true);
+		await waitFor(() => h.digests.current("bark").pullRequests?.[0]?.ciFailedCommits?.length === 0);
+		h.supervisor.deliver = async (threadId, input) => {
+			sent.push(`${threadId} ${input.source} ${input.hold}`);
+			return "started";
+		};
+		await pulls.poll(true);
+		h.supervisor.deliver = deliver;
+		assert.deepEqual(sent, ["bark-agent system true"]);
 	});
 
 	it("a logged-out gh marks the PRs and backs off", async () => {

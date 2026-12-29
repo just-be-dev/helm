@@ -905,6 +905,10 @@ Other cases:
    are batched into one message; an idle agent waits up to a minute (two at most) for more before
    waking, unless the thread asks something or failed (`limits.wakeWindowSeconds`). The agent reads, answers with `thread_send`, starts more
    threads, updates its digest, or adds a needs-you item for you.
+   A thread whose pull request only has CI left reports right away instead of waiting for it.
+   helmd checks registered pull requests on GitHub (every minute at first, then every 5; every 30
+   once nothing happened for 3 days) and wakes the agent when CI fails, once per commit, with the
+   failing checks and the thread to message. Passing CI wakes nobody.
 3. A thread that needs a decision calls `ask_agent` and goes to state `needs_input`. The
    agent should answer it itself if it can and pass it to you (a needs-you item) only if the
    decision is yours.

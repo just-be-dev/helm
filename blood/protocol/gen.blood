@@ -1008,6 +1008,7 @@ namespace helm.protocol
     pub error: Option<str> = .None
     pub item_id: Option<str> = .None
     pub notified: Option<str> = .None
+    pub ci_failed_commits: Vec<str> = []
 }
 
 /// `QuietThread`.

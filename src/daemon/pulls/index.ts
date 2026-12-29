@@ -9,9 +9,11 @@
  *   minute, one with no GitHub activity for 3 days every 30 minutes, else every 5 minutes. Merged
  *   and closed ones are not polled.
  * - A poll that changes nothing writes nothing (no `digest.changed`).
+ * - A commit whose CI fails wakes the agent once (`PullRequest.ciFailedCommits` remembers which).
  * - When `gh` is missing or logged out, the PRs say so (`PullRequest.error`) and polling backs off.
  */
 
+import { ErrorCode, HelmError } from "../../protocol/errors.ts";
 import type { PullRequestRef } from "../../protocol/pull-requests.ts";
 import { isClosedPullRequest, pullRequestKey } from "../../protocol/pull-requests.ts";
 import { newDigestItemId } from "../../store/digest.ts";
@@ -20,7 +22,7 @@ import type { DaemonContext, DaemonPlugin } from "../context.ts";
 import { actsHere } from "../lease/gate.ts";
 import { digestsOf } from "../supervisor/digests.ts";
 import { supervisorOf } from "../supervisor/index.ts";
-import { applyPoll } from "./apply.ts";
+import { applyPoll, type CiFailure } from "./apply.ts";
 import { PrCreateDetector } from "./detect.ts";
 import { type GhClient, type GhPull, ghCli } from "./gh.ts";
 
@@ -92,6 +94,26 @@ export function pullsPlugin(options: PullsOptions = {}): DaemonPlugin {
 			return out;
 		};
 
+		/** Wake the agent for a failed commit, with whatever else its wake window collects. */
+		const tellCiFailed = (agentId: string, threadId: string, failure: CiFailure): void => {
+			ctx.log.info(`pulls: ${agentId}: CI failed on ${failure.key} at ${failure.commit}`);
+			// The commit is recorded already: a crash in between must not send it twice.
+			supervisor.deliver(threadId, { text: failure.text, source: "system", hold: true }).catch((error: unknown) => {
+				ctx.log.warn(`pulls: could not tell ${agentId} about failing CI: ${String(error)}`);
+				// helmd was stopping and kept nothing: forget the commit, so the next start sends it.
+				if (error instanceof HelmError && error.code === ErrorCode.Unavailable) forget(agentId, failure);
+			});
+		};
+
+		const forget = (agentId: string, failure: CiFailure): void => {
+			digests.updatePullRequests(agentId, (digest) => {
+				const p = digest.pullRequests?.find((x) => pullRequestKey(x) === failure.key);
+				if (!p?.ciFailedCommits) return undefined;
+				p.ciFailedCommits = p.ciFailedCommits.filter((c) => c !== failure.commit);
+				return { digest };
+			});
+		};
+
 		const pollOnce = async (all = false): Promise<void> => {
 			const now = ctx.clock.now();
 			if (now < failUntil) return;
@@ -120,13 +142,16 @@ export function pullsPlugin(options: PullsOptions = {}): DaemonPlugin {
 			for (const [agentId, list] of byAgent) {
 				for (const r of list) lastPolled.set(`${agentId} ${pullRequestKey(r)}`, at);
 				const agent = ctx.store.getAgent(agentId);
-				if (!agent) continue;
+				// GitHub took a while: the agent may be archived or act on another machine by now.
+				if (!agent || agent.state === "archived" || !actsHere(ctx, agentId)) continue;
 				const mine = new Map(list.map((r) => [pullRequestKey(r), results.get(pullRequestKey(r))!] as const));
 				let notes: string[] = [];
+				let failures: CiFailure[] = [];
 				digests.updatePullRequests(agentId, (digest) => {
 					const outcome = applyPoll(digest, mine, { now: at, agentName: agent.name, newItemId: newDigestItemId });
 					if (!outcome) return undefined;
 					notes = outcome.notes;
+					failures = outcome.failures;
 					return { digest: outcome.digest, dropped: outcome.dropped };
 				});
 				for (const note of notes) {
@@ -134,6 +159,7 @@ export function pullsPlugin(options: PullsOptions = {}): DaemonPlugin {
 						.noteForNextRun(agent.threadId, note)
 						.catch((error: unknown) => ctx.log.warn(`pulls: could not tell ${agentId}: ${String(error)}`));
 				}
+				for (const failure of failures) tellCiFailed(agentId, agent.threadId, failure);
 			}
 		};
 

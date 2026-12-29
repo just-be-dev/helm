@@ -2,10 +2,12 @@
  * What one poll changes in an agent's digest (pure, so the transitions are tested without GitHub):
  * the tracked PRs' GitHub fields and `attention`, the needs-you item a PR raises (only `changes`
  * and `merge`, one per PR, reworded in place), the item leaving when the PR moves on, the
- * merged/closed lifecycle (a `done` line and a note for the agent), and pruning.
+ * merged/closed lifecycle (a `done` line and a note for the agent), the message for a commit whose
+ * CI fails, and pruning.
  */
 
 import {
+	CI_FAILED_COMMITS_MAX,
 	type Digest,
 	type DigestItem,
 	NEEDS_YOU_CONTEXT_MAX,
@@ -21,6 +23,15 @@ export interface PollOutcome {
 	dropped: Set<string>;
 	/** `[helm]` notes for the agent (merged, closed), sent without waking it. */
 	notes: string[];
+	/** Commits whose CI turned to failing, each recorded in `ciFailedCommits`: messages that wake the agent. */
+	failures: CiFailure[];
+}
+
+export interface CiFailure {
+	/** `pullRequestKey` of the PR. */
+	key: string;
+	commit: string;
+	text: string;
 }
 
 const DAY_MS = 86_400_000;
@@ -72,6 +83,29 @@ function raise(p: PullRequest, gh: GhPull, agentName: string, id: string, now: s
 	return item;
 }
 
+/** Failing checks named in one message; the rest are counted. */
+const CHECKS_NAMED_MAX = 10;
+
+/** What the agent reads when a commit's CI fails. */
+export function ciFailedMessage(p: PullRequest, gh: GhPull, commit: string): string {
+	const names = gh.failedChecks.slice(0, CHECKS_NAMED_MAX).map((n) => {
+		const name = n.replace(/\s+/g, " ").trim();
+		return name.length > 100 ? `${name.slice(0, 99)}…` : name;
+	});
+	const more = gh.failedChecks.length - names.length;
+	const failing = names.length
+		? `Failing: ${names.join(", ")}${more > 0 ? ` and ${more} more` : ""}.`
+		: "GitHub did not name the failing check.";
+	const running = gh.runningChecks
+		? ` ${gh.runningChecks} ${gh.runningChecks === 1 ? "check is" : "checks are"} still running.`
+		: "";
+	const title = p.title ? ` "${p.title}"` : "";
+	const next = p.threadId
+		? `It is the work of thread \`${p.threadId}\`, which does not know: message it if this needs a fix.`
+		: "No thread is recorded for it.";
+	return `[helm] CI failed on your pull request ${p.repo}#${p.number}${title} <${p.url}> at commit ${commit.slice(0, 7)}. ${failing}${running} ${next} Helm says this once per commit.`;
+}
+
 function payload(p: PullRequest): NonNullable<DigestItem["pullRequest"]> {
 	const out: NonNullable<DigestItem["pullRequest"]> = {
 		repo: p.repo,
@@ -97,6 +131,7 @@ export function applyPoll(
 	const before = JSON.stringify({ p: digest.pullRequests, n: digest.needsYou, d: digest.done });
 	const dropped = new Set<string>();
 	const notes: string[] = [];
+	const failures: CiFailure[] = [];
 	const pulls: PullRequest[] = [];
 	for (const p of digest.pullRequests ?? []) {
 		// Merged and closed ones stay for a while, then go.
@@ -112,6 +147,7 @@ export function applyPoll(
 		}
 		delete p.error;
 		const wasOpen = p.state === "open";
+		const wasFailing = p.checks === "failing";
 		if (gh.title) p.title = gh.title;
 		p.state = gh.state;
 		p.draft = gh.draft;
@@ -123,6 +159,14 @@ export function applyPoll(
 		p.attention = pullRequestAttention(p);
 		if (p.state === "open") delete p.closedAt;
 		else if (wasOpen || !p.closedAt) p.closedAt = now;
+
+		if (p.state === "open" && p.checks === "failing" && gh.commit && !p.ciFailedCommits?.includes(gh.commit)) {
+			// Already failing with no record: from before helmd kept one. Old news, so only recorded.
+			const oldNews = wasFailing && !p.ciFailedCommits;
+			p.ciFailedCommits = [...(p.ciFailedCommits ?? []), gh.commit].slice(-CI_FAILED_COMMITS_MAX);
+			if (!oldNews)
+				failures.push({ key: pullRequestKey(p), commit: gh.commit, text: ciFailedMessage(p, gh, gh.commit) });
+		}
 
 		if (raisesNeedsYou(p.attention)) {
 			const sig = signal(p, gh);
@@ -168,5 +212,5 @@ export function applyPoll(
 	const after = JSON.stringify({ p: digest.pullRequests, n: digest.needsYou, d: digest.done });
 	if (after === before) return undefined;
 	for (const p of pulls) if (polled.has(pullRequestKey(p))) p.polledAt = now;
-	return { digest, dropped, notes };
+	return { digest, dropped, notes, failures };
 }
