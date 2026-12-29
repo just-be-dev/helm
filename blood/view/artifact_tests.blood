@@ -96,6 +96,67 @@ test "a decision is picked and noted in its card, and the list goes to one" {
     }
 }
 
+/// Scrolls the panel's document so that the top of `key` is `below` points under the top of its pane, in a
+/// window low enough for it.
+fn bring(mut r: helm.view.rig.Rig, key: str, below: f32) {
+    r.send(.Resize { width: 1440.0, height: 500.0 })
+    let pane = helm.view.pane_key(.Artifact)
+    r.app.a.reader.go.push(.To { pane: .Artifact, y: r.app.a.reader.artifact.y + r.at(key).y - r.at(pane).y - below })
+    r.w.invalidate()
+    r.draw()
+    assert std.f32.abs(r.at(key).y - r.at(pane).y - below) < 1.0
+}
+
+test "a document fades out under its bar, in the whole window and beside the feed, and is clear of it at the top" {
+    provide { std.sys.Host } {
+        for full in [false, true] {
+            let r = helm.view.rig.open("decisions")?
+            r.app.a.artifacts.full = full
+            r.w.invalidate()
+            r.draw()
+            let (bar, pane, fade) = (r.at("comments"), r.at(helm.view.pane_key(.Artifact)), r.at(helm.view.FADE))
+            assert pane.y == bar.bottom() + 6.0
+            assert fade == ui.Rect.new(pane.x, pane.y, pane.w, helm.view.FADE_H)
+            assert r.at("flow").y == fade.bottom()
+        }
+        // An output file has no bar: it stays as it was.
+        let f = helm.view.rig.open("full-path-copied")?
+        assert helm.view.drawn_as(f.w, helm.view.FADE).is_none() && f.at("flow").y == f.at(helm.view.pane_key(.Artifact)).y + 8.0
+    }
+}
+
+test "the pointer goes through the fade: a press, a selection and the wheel" {
+    provide { std.sys.Host } {
+        let r = helm.view.rig.open("decisions")?
+        bring(mut r, "o-a", 2.0)
+        let (at, fade) = (r.at("o-a"), r.at(helm.view.FADE))
+        r.click(at.x + 20.0, fade.y + 10.0)
+        assert panel(r).decisions.answer("booking-link") is .Some(x) && x.picks == ["a"]
+        let was = r.at("o-a").y
+        r.send(.Wheel { x: at.x + 20.0, y: fade.y + 10.0, dx: 0.0, dy: 40.0 })
+        assert r.at("o-a").y != was
+        let d = helm.view.rig.open("artifact")?
+        bring(mut d, helm.documents.PANEL, 0.0)
+        let (words, over) = (d.at(helm.documents.PANEL), d.at(helm.view.FADE))
+        d.send(.Down { x: words.x + 1.0, y: over.y + 12.0 })
+        d.send(.Move { x: words.x + 60.0, y: over.y + 12.0 })
+        d.send(.Up { x: words.x + 60.0, y: over.y + 12.0 })
+        assert panel(d).notes.selection.is_some()
+    }
+}
+
+test "a decision that is gone to does not stay under the fade" {
+    provide { std.sys.Host } {
+        let r = helm.view.rig.open("decisions")?
+        let key = helm.view.decision_key("notify")
+        bring(mut r, key, helm.view.FADE_H - 5.0)
+        r.app.a.reader.go.push(.Decision("notify"))
+        r.w.invalidate()
+        r.draw()
+        assert r.at(key).y >= r.at(helm.view.FADE).bottom()
+    }
+}
+
 test "a click on the image drops a pin, a drag a region" {
     provide { std.sys.Host } {
         let r = helm.view.rig.open("image-comments")?

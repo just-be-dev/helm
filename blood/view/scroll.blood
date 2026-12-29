@@ -2,6 +2,21 @@
 /// neither, so [Tail] works on the scene itself, between turns of the app's loop.
 namespace helm.view
 
+/// How far below a bar what scrolls under it fades out. The box's top padding is at least this, so that nothing is faded
+/// before it is scrolled; what is scrolled to stops below it.
+pub const FADE_H: f32 = 20.0
+pub const FADE: str = "scroll-fade"
+
+/// The end of a scroll box under a bar: `ground`, the page's colour, going clear. Drawn over the box in a stack; the
+/// pointer goes through it.
+fn fade<M>(mut v: ui.View<M>, w: f32, ground: Ink) {
+    let from = ink(v, ground)
+    let style = v.style(ui.Style { blocks_input: false, gradient: .Some(ui.Gradient { from, to: from.with_alpha(0.0), vertical: true }) })
+    let at = ui.Box { w: .Fixed(w), h: .Fixed(FADE_H), style }
+    // Twice: once, light text on the dark ground still ends abruptly.
+    v.stack(FADE, at) { mut v => v.rect("again", at) }
+}
+
 /// A scroll box that stays at its end while its content grows, until the reader scrolls up; back at
 /// the end it follows again. The app's loop calls [follow] for each after every `Runner.next`.
 pub struct Tail {
