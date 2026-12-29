@@ -23,7 +23,7 @@ namespace helm.sample_docs
 fn Samples.doc(s: Samples, id: str) -> str { s.docs.lookup(id) ?? "" }
 
 /// Every page there is.
-pub const PAGES: [str; 110] = [
+pub const PAGES: [str; 112] = [
     "answer-earlier", "answer-earlier-full", "answer-earlier-open-full"
     "answer", "answer-full", "answer-open", "answer-open-full"
     "artifact", "saved", "link-missing", "comments", "full", "general", "edit", "question", "accepted", "decisions", "decision-ask", "decision-list", "cancelled"
@@ -32,6 +32,7 @@ pub const PAGES: [str; 110] = [
     "review-find", "review-full", "review-docked", "review-range", "review-comment", "review-follow-up", "review-ask", "review-collapsed", "review-mechanical", "review-gate", "review-flat"
     "review-sticky", "review-syntax", "review-done", "review-working", "review-newer", "review-v2",
     "images-loading", "saved-images", "saved-full", "doc-comment", "margin", "node-comment", "mermaid-diff", "decision-ask-narrow", "decision-long-option", "long-decisions", "plan-cancel"
+    "decisions-scrolled", "decisions-scrolled-narrow"
     "plan-cancelled", "full-accepted", "note-scrolled", "find-margin", "image-comments-full", "image-general", "diagram-general", "full-path-copied", "zoom-full", "diagram-zoom"
     "diagram-zoom-full", "diagram-wide", "diagram-wide-full", "diagram-alone", "html", "page-cards", "tables-full", "full-find", "delivered"
     "video-full-wide", "video-full-tall", "video-transcript-tall", "video-transcript-comments-short"
@@ -52,7 +53,7 @@ fn base(name: str) -> str {
         "node-comment" => "nodes"
         _ if name.starts_with("answer") => "decisions"
         "decision-ask-narrow" => "decision-ask"
-        "decision-long-option" | "long-decisions" | "plan-cancel" => "decisions"
+        "decisions-scrolled" | "decisions-scrolled-narrow" | "decision-long-option" | "long-decisions" | "plan-cancel" => "decisions"
         "plan-cancelled" => "cancelled"
         "full-accepted" | "note-scrolled" => "accepted"
         "find-margin" => "find"
@@ -205,6 +206,7 @@ fn then(mut a: helm.App, name: str, s: Samples) {
 /// What a scene changes of the page it starts from.
 fn more(mut a: helm.App, name: str, s: Samples) {
     match name {
+        "decisions-scrolled" | "decisions-scrolled-narrow" => { a.artifacts.full = name == "decisions-scrolled"; a.reader.go.push(.To { pane: .Artifact, y: 340.0 }) }
         "images-loading" => helm.change(mut a.artifacts.panel) { mut p => { let _ = p.images.loading.insert("helm://artifact/board/feed-after") } }
         "saved-images" => helm.change(mut a.artifacts.panel) { mut p => p.saved = .Some(.File { path: "/Users/me/Downloads/why-checkout-flakes-v3 (2).md", with_images: false }) }
         "saved-full" | "tables-full" | "diagram-wide-full" => a.artifacts.full = true

@@ -21,7 +21,7 @@ namespace helm.sample
 }
 
 /// The scenes [open] knows, by the names the Rust app has for them (`--list-scenes`).
-pub const SCENES: [str; 279] = [
+pub const SCENES: [str; 281] = [
     "dispatch", "mention", "composer-markdown", "pick-agent", "pick-agent-done", "mention-ambiguous", "reply", "stream", "dispatch-thinking"
     "avatars-pixel", "avatars-letters", "characters", "characters-creator", "agent-settings-character", "agent-settings-character-phone"
     "settings-appearance", "agents-recent", "usage-pace", "usage-low", "usage-unused", "usage-unavailable", "usage-no-login", "usage-multi"
@@ -49,6 +49,7 @@ pub const SCENES: [str; 279] = [
     "artifact-video-transcript-edit", "artifact-video-transcript-drafts", "artifact-link-missing", "artifact-images", "artifact-images-loading"
     "artifact-saved", "artifact-saved-images", "artifact-saved-full", "artifact-doc-comment", "artifact-margin", "artifact-node-comment"
     "artifact-mermaid-diff", "artifact-services", "artifact-callstack", "artifact-edit", "artifact-decisions", "artifact-decision-ask"
+    "artifact-decisions-scrolled", "artifact-decisions-scrolled-narrow"
     "artifact-decision-ask-narrow", "artifact-decision-long-option", "artifact-decision-list", "artifact-long-decisions", "artifact-plan-cancel"
     "artifact-plan-cancelled", "artifact-question", "artifact-accepted", "artifact-full-accepted", "artifact-note-scrolled", "artifact-find"
     "artifact-find-margin", "artifact-cards", "artifact-image", "artifact-image-comments", "artifact-image-comments-full", "artifact-image-general"

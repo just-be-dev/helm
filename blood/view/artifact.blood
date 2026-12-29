@@ -286,32 +286,41 @@ fn page_body(s: helm.App, mut v: ui.View<helm.Msg>, p: helm.artifacts.Panel, g: 
     if p.kind == "video" && p.got.is_some() { video_page(s, mut v, p, g); return }
     let picture = p.kind == "image" && p.got.is_some() && p.picture is .Some(.Ok(_))
     if picture && g.full { picture_stage(s, mut v, p, g); return }
+    let barred = p.doc().is_some()
+    let pad = ui.Insets { left: g.x, right: 0.0, top: if barred { FADE_H } else { 8.0 }, bottom: if g.full { 48.0 } else { 16.0 } }
+    // The page's own ground, under the bar's buttons.
+    if barred { v.rect("under-bar", ui.Box { w: .Fixed(g.w), h: .Fixed(6.0) }) }
+    v.stack("faded", ui.Box { w: .Fixed(g.w), h: .Fill }) { mut v =>
+        v.scroll(pane_key(.Artifact), ui.Box { w: .Fixed(g.w), h: .Fill, pad }) { mut v => page_flow(s, mut v, p, g, picture) }
+        if barred { fade(mut v, g.w, if g.full { INSET } else { WINDOW }) }
+    }
+}
+
+fn page_flow(s: helm.App, mut v: ui.View<helm.Msg>, p: helm.artifacts.Panel, g: Page, picture: bool) {
     let on = p.on()
-    v.scroll(pane_key(.Artifact), ui.Box { w: .Fixed(g.w), h: .Fill, pad: ui.Insets { left: g.x, right: 0.0, top: 8.0, bottom: if g.full { 48.0 } else { 16.0 } } }) { mut v =>
-        v.stack("body", ui.Box { w: .Fixed(g.w - g.x) }) { mut v =>
-            v.col("flow", ui.Box { w: .Fixed(g.doc), gap: 10.0 }) { mut v =>
-                if p.links.note is .Some(why) {
-                    v.row("link-note", row_box(6.0)) { mut v =>
-                        para(mut v, "t", why, g.doc - 70.0, SMALL_PARA, DANGER)
-                        button(mut v, "dismiss", "Dismiss", Button { kind: .Ghost }, .Artifacts(.DismissLink))
-                    }
-                }
-                let places = if on is .Some(at) { p.notes.places(at) } else { helm.annotate.Places {} }
-                if picture { image_figure(s, mut v, p, g.doc); if on is .Some(at) { image_notes(s, mut v, p, at, g.doc) }; return }
-                let text = p.kind == "markdown"
-                if on is .Some(at) && g.margin == 0.0 { note_cards(s, mut v, "top", p, at, if text { places.top } else { open_notes(p, at) }, g.doc) }
-                shown_body(s, mut v, p, g)
-                if on is .Some(at) {
-                    if text && g.margin == 0.0 { note_cards(s, mut v, "beside", p, at, places.beside, g.doc) }
-                    earlier_cards(s, mut v, p, at, places.earlier, g.doc)
+    v.stack("body", ui.Box { w: .Fixed(g.w - g.x) }) { mut v =>
+        v.col("flow", ui.Box { w: .Fixed(g.doc), gap: 10.0 }) { mut v =>
+            if p.links.note is .Some(why) {
+                v.row("link-note", row_box(6.0)) { mut v =>
+                    para(mut v, "t", why, g.doc - 70.0, SMALL_PARA, DANGER)
+                    button(mut v, "dismiss", "Dismiss", Button { kind: .Ghost }, .Artifacts(.DismissLink))
                 }
             }
-            if on is .Some(at) && p.kind == "markdown" {
-                if g.margin > 0.0 { margin_cards(s, mut v, p, at, g.doc + MARGIN_GAP, g.margin) }
-                else if new_beside(p) is .Some(c) && s.reader.height("y/new") is .Some(y) {
-                    // It floats over the document, just under its passage.
-                    v.col("float", ui.Box { w: .Fixed(g.doc), pad: ui.Insets { top: y + 6.0, left: 0.0, right: 0.0, bottom: 0.0 } }) { mut v => new_card(s, mut v, c, 0, g.doc) }
-                }
+            let places = if on is .Some(at) { p.notes.places(at) } else { helm.annotate.Places {} }
+            if picture { image_figure(s, mut v, p, g.doc); if on is .Some(at) { image_notes(s, mut v, p, at, g.doc) }; return }
+            let text = p.kind == "markdown"
+            if on is .Some(at) && g.margin == 0.0 { note_cards(s, mut v, "top", p, at, if text { places.top } else { open_notes(p, at) }, g.doc) }
+            shown_body(s, mut v, p, g)
+            if on is .Some(at) {
+                if text && g.margin == 0.0 { note_cards(s, mut v, "beside", p, at, places.beside, g.doc) }
+                earlier_cards(s, mut v, p, at, places.earlier, g.doc)
+            }
+        }
+        if on is .Some(at) && p.kind == "markdown" {
+            if g.margin > 0.0 { margin_cards(s, mut v, p, at, g.doc + MARGIN_GAP, g.margin) }
+            else if new_beside(p) is .Some(c) && s.reader.height("y/new") is .Some(y) {
+                // It floats over the document, just under its passage.
+                v.col("float", ui.Box { w: .Fixed(g.doc), pad: ui.Insets { top: y + 6.0, left: 0.0, right: 0.0, bottom: 0.0 } }) { mut v => new_card(s, mut v, c, 0, g.doc) }
             }
         }
     }

@@ -295,8 +295,8 @@ fn scroll_to<M>(mut w: ui.Scene<M>, p: helm.reader.Pane, y: f32) -> bool {
 /// Scrolls pane `p` so that `r` (in the window) is in it: not at all when it is, else to a third of its height.
 fn show_in<M>(mut w: ui.Scene<M>, p: helm.reader.Pane, r: ui.Rect) {
     let .Some(box_) = rect_as(w, pane_key(p)) else { return }
-    // A hunk's head stays over the top of the review.
-    let head: f32 = if p == .Review { HUNK_HEAD + HUNK_AT } else { 8.0 }
+    // A hunk's head stays over the top of the review, and a document fades out under its bar.
+    let head: f32 = if p == .Review { HUNK_HEAD + HUNK_AT } else if p == .Artifact && drawn_as(w, FADE).is_some() { FADE_H } else { 8.0 }
     if r.y >= box_.y + head && std.f32.min(r.bottom(), r.y + 80.0) <= box_.bottom() - 8.0 { return }
     let .Some(id) = drawn_as(w, pane_key(p)) else { return }
     let _ = scroll_to(mut w, p, w.scroll_of(id) + r.y - box_.y - box_.h / 3.0)
