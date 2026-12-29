@@ -1,7 +1,8 @@
 /**
- * `helm app`: open the Helm app (WP10, `app/`). On macOS it opens `Helm.app` from
- * `~/Applications` or `/Applications` (`mise run app:install` puts it there); elsewhere, or before
- * it is installed, it starts the checkout's release build, `app/target/release/helm-app`.
+ * `helm app`: open the Helm app. On macOS it opens `Helm.app` from `~/Applications` or
+ * `/Applications` (`mise run app:install` puts it there), or before it is installed the checkout's
+ * build of the Blood app, `blood/out/helm`. Elsewhere it starts the Rust app's release build,
+ * `app/target/release/helm-app`.
  */
 
 import { spawn } from "node:child_process";
@@ -19,7 +20,8 @@ export function appCandidates(
 ): { bundle: string[]; binary: string } {
 	const home = env.HOME && env.HOME.length > 0 ? env.HOME : homedir();
 	const bundle = platform === "darwin" ? [join(home, "Applications", "Helm.app"), "/Applications/Helm.app"] : [];
-	const binary = fileURLToPath(new URL("../../app/target/release/helm-app", import.meta.url));
+	const build = platform === "darwin" ? "blood/out/helm" : "app/target/release/helm-app";
+	const binary = fileURLToPath(new URL(`../../${build}`, import.meta.url));
 	return { bundle, binary };
 }
 

@@ -69,8 +69,8 @@ guess.
 
 ## The Helm app (optional)
 
-A native desktop window for Orchestrator, written in Rust with [Rune](https://github.com/anomalyco/rune)
-(`app/`).
+A native desktop window for Orchestrator, written in [Blood](https://github.com/anomalyco/blood) (`blood/`). On
+macOS it needs Blood's toolchain; Linux still gets the older Rust app (`app/`, `mise run app:build`).
 
 ```sh
 mise run app:install   # build and install ~/Applications/Helm.app

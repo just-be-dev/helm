@@ -23,6 +23,10 @@ test "when helmd is started" {
         ("one start", started, .Wait)
         ("then a timeout", timed_out, .GiveUp)
         ("then nothing", helm.client.Down { failed: true, ..timed_out }, .Wait)
+        ("the installed app starts it", helm.client.Down { starts: true, ..down }, .Start)
+        ("and after a restart that took too long", helm.client.Down { starts: true, down_for: 11_000, ..later }, .Start)
+        ("but not one stopped on purpose", helm.client.Down { starts: true, stopped: true, ..down }, .Wait)
+        ("nor again when that failed", helm.client.Down { starts: true, failed: true, ..down }, .Wait)
         ("until Retry", helm.client.Down { failed: true, retry: true, ..timed_out }, .Start)
     ]
     for (what, d, want) in cases { std.test.assert_eq(what, d.next(), want) }

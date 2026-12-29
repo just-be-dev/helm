@@ -27,7 +27,8 @@ src/cli/                 helm subcommands, doctor (WP5)
 test/                    unit tests next to a fake Pi child and a fake classifier
 docs/                    DESIGN.md, PLAN.md, user docs (WP6)
 src/daemon/dispatch-host/  helmd hosts Orchestrator as a Pi child for the app (WP10)
-app/                     the Helm app: Rust + Rune desktop client of helmd (WP10)
+blood/                   the Helm app: desktop client of helmd, in Blood
+app/                     the Rust app it replaced: Linux, and the way back on macOS (WP10)
 ```
 
 ## Packages

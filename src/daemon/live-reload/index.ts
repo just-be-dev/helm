@@ -10,8 +10,9 @@
  * 2. `dev.reload { phase: "ready" }`: the terminal Orchestrator `/reload`s itself when idle; if only the
  *    extension changed, helmd's Pi children and the hosted Orchestrator stop as soon as they are idle
  *    and start on the new code with their next message (`ctx.lifecycle.recycle`);
- * 3. the app: `dev.appInstallCommand` when app/ changed and the app is installed (a failed build
- *    leaves the installed app alone; the running app relaunches itself when its binary changes);
+ * 3. the app: `dev.appInstallCommand` when what it is built from changed (`isAppFile`: blood/, the
+ *    protocol) and it is installed. A failed build or a missing Blood toolchain leaves the installed
+ *    app alone, and so does live reload after `mise run app:install-rust` (`rustAppKept`);
  * 4. helmd: when its own code changed, a restart once nothing runs (`ctx.lifecycle.restart`),
  *    deferred to a quiet moment (no agent turn, no tool call running; at most `QUIET_WAIT_MS`).
  *
@@ -43,6 +44,7 @@ import {
 	classifyChanges,
 	commitLog,
 	daemonFiles,
+	isRustFile,
 	runtimeDepsDiffer,
 } from "./classify.ts";
 import { type Change, ChangeDetector } from "./detector.ts";
@@ -79,6 +81,8 @@ export interface LiveReloadOptions {
 	run?: CommandRunner;
 	/** Whether the Helm app is installed (only then is it rebuilt). Default: ~/Applications/Helm.app on macOS. */
 	appInstalled?: () => boolean;
+	/** Whether the user went back to the Rust app, which live reload then leaves alone. Default: `rustAppKept`. */
+	rustAppKept?: () => boolean;
 	/**
 	 * The HELM_HOME the installed app uses when opened from the Dock or Finder (no HELM_HOME in its
 	 * environment). Only the helmd on that home and its default socket rebuilds the app. Default: ~/.helm.
@@ -107,6 +111,11 @@ export function defaultCheckoutRoot(): string | undefined {
 /** Only macOS has an installed `Helm.app` to rebuild; elsewhere live reload skips the app. */
 export function defaultAppInstalled(platform: NodeJS.Platform = process.platform, home = homedir()): boolean {
 	return platform === "darwin" && existsSync(join(home, "Applications", "Helm.app"));
+}
+
+/** Whether `mise run app:install-rust` put the installed app there; `mise run app:install` ends that. */
+export function rustAppKept(home = homedir()): boolean {
+	return existsSync(join(home, "Applications", ".Helm.app.rust"));
 }
 
 /** The production seed command: scripts/app-seed.sh through mise. */
@@ -343,10 +352,8 @@ export class LiveReload {
 		// A helmd restart below stops every child anyway.
 		if (parts.extension && !parts.daemon) this.ctx.lifecycle.recycle(range);
 
-		if (parts.app) {
-			await this.installApp(change, parts, config, run, logPath, range);
-			this.warmSeed(`app/ changed in ${range}`);
-		}
+		if (parts.app) await this.installApp(change, parts, config, run, logPath, range);
+		if (files === undefined || files.some(isRustFile)) this.warmSeed(`app/ changed in ${range}`);
 
 		if (parts.daemon) {
 			// First a quiet moment (no agent turn, no tool call running; at most 10 minutes), then running
@@ -414,13 +421,16 @@ export class LiveReload {
 		// the new app connects to this helmd. Another helmd (a test's, or one on a second HELM_HOME)
 		// would take the user's app over: Agents 0 and a Orchestrator that cannot start.
 		const appsHelmd = this.isAppsHelmd();
-		if (!config.dev.appInstall || !installed || !appsHelmd) {
+		const rust = (this.options.rustAppKept ?? (() => rustAppKept()))();
+		if (!config.dev.appInstall || !installed || !appsHelmd || rust) {
 			const why = !config.dev.appInstall
 				? "dev.appInstall is off"
 				: !installed
 					? "Helm.app is not installed"
-					: `this helmd (${this.ctx.paths.socket}) is not the one Helm.app connects to`;
-			this.ctx.log.info(`live reload: app/ changed; not rebuilding the app (${why})`);
+					: !appsHelmd
+						? `this helmd (${this.ctx.paths.socket}) is not the one Helm.app connects to`
+						: "the Rust app was installed with app:install-rust; mise run app:install ends that";
+			this.ctx.log.info(`live reload: the app changed; not rebuilding the app (${why})`);
 			return;
 		}
 		this.ctx.log.info(`live reload: rebuilding the app: ${config.dev.appInstallCommand}`);

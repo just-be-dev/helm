@@ -91,7 +91,7 @@ test "sending goes to the Helm agent, and the file is not offered again" {
         a.effects.clear()
         helm.update(mut a, .Crash(.To(.Agent("helm"))), NOW)
         let params = answer(mut a, "dispatch.send", .Err(helm.request.Failure { code: 5, message: "helmd is down" }))
-        assert params.starts_with(r#"{"text":"/to helm Helm Blood.app crashed (a Blood trap)."#)
+        assert params.starts_with(r#"{"text":"/to helm Helm.app crashed (a Blood trap)."#)
         // It stays, with the reason.
         assert a.crash.strip() is .Some(strip) && strip.error == .Some("Not sent: helmd is down") && !a.crash.sending
         assert helm.crash.read(path) is .Some(f) && f.sent_at is .None

@@ -101,14 +101,26 @@ pub fn Desk.quit(mut d: Desk, a: helm.App) needs { std.sys.Fs, std.sys.Clock } {
     d.reload.quit(helm.reload.capture(a), helm.time.now_ms(), { img => helm.reload.image_bytes(a, img) }) ?? ()
 }
 
+/// The window is up: tells the installer that opened this app (`scripts/mac-app`), which puts the old one back when it
+/// hears nothing. `dir`: `RUNE_READY_DIR`; `id`: the bundle's. The file is the one Rune's apps write.
+pub fn Desk.ready(dir: str, id: str) needs { std.sys.Fs, std.sys.Process } {
+    if dir.is_empty() || id.is_empty() { return }
+    let pid = std.sys.Process.pid()
+    // Renamed into place: the installer never reads half of it.
+    std.sys.write_text("$dir/.$id.$pid", "{\"pid\":$pid,\"bundle_id\":\"$id\"}\n") ?? ()
+    std.sys.Fs.rename("$dir/.$id.$pid", "$dir/$id.$pid") ?? ()
+}
+
 /// The built-in sounds, beside the fonts the window loads from its folder.
 const SOUNDS: str = "../app/assets/sounds"
 
 /// Puts back what the last run left: the drafts, the view, and the failures the user acknowledged.
-pub fn Desk.restore(d: Desk, mut a: helm.App) needs { std.sys.Fs } {
+pub fn Desk.restore(mut d: Desk, mut a: helm.App) needs { std.sys.Fs } {
     a.sounds.library.assets = SOUNDS
     a.sounds.library.system = helm.sound.system_sounds()
-    if helm.reload.take(d.paths.restore, a.now) is .Some(taken) { helm.reload.restore(mut a, taken) }
+    let _ = helm.reload.back_up_rust(d.paths.restore, [d.paths.markup_draft.clone(), d.paths.acked.clone()], a.now)
+    if helm.reload.read(d.paths.restore, a.now) is .Some(taken) { helm.reload.restore(mut a, taken) }
+    d.reload.restored(helm.reload.capture(a), a.now, { img => helm.reload.image_bytes(a, img) }) ?? ()
     if helm.markup.draft.load(d.paths.markup_draft) is .Some((marks, pngs)) { helm.markup.restore(mut a, marks, pngs) }
     let text = std.sys.Fs.read_text(d.paths.acked) ?? "[]"
     let keys: Vec<str> = std.json.decode<Vec<str>>(text) ?? []

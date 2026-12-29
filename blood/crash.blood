@@ -144,8 +144,8 @@ pub fn app_frames(backtrace: str) -> str {
 /// The message to the Helm agent: what crashed, where, and what the user was doing.
 pub fn message(crashes: Vec<Report>) -> str {
     let n = crashes.len()
-    let out = if n == 1 { "Helm Blood.app crashed (a Blood trap). Find the root cause and fix it in blood/, with a regression test that reproduces it. The crash report, captured by the app:\n" }
-        else { "Helm Blood.app crashed (Blood traps). Find the root cause of each and fix it in blood/, with a regression test that reproduces it. The crash reports, captured by the app, newest first:\n" }
+    let out = if n == 1 { "Helm.app crashed (a Blood trap). Find the root cause and fix it in blood/, with a regression test that reproduces it. The crash report, captured by the app:\n" }
+        else { "Helm.app crashed (Blood traps). Find the root cause of each and fix it in blood/, with a regression test that reproduces it. The crash reports, captured by the app, newest first:\n" }
     for i in 0..n {
         let (path, f) = (crashes[i].path.clone(), crashes[i].file.clone())
         if n > 1 { out.push("\n## Crash ${i + 1} of $n\n") }

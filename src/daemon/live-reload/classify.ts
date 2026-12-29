@@ -73,6 +73,23 @@ export function checkoutClosures(root: string): Closures {
 export const ALL_PARTS: ReloadParts = { daemon: true, extension: true, app: true, deps: true };
 
 /**
+ * What the installed app (blood/) is built from: its code, the protocol (its types are generated
+ * from it), the pictures and sounds it shares with the Rust app, and the scripts that pack and
+ * install it. Not the Rust app: nothing installs that one by itself.
+ */
+export function isAppFile(file: string): boolean {
+	return (
+		["blood/", "src/protocol/", "app/assets/", "scripts/mac-app/"].some((dir) => file.startsWith(dir)) ||
+		["scripts/blood-bundle.sh", "scripts/blood-install.sh", "scripts/app-install.sh"].includes(file)
+	);
+}
+
+/** The Rust app's code: new worktrees get a warm Cargo target of it (worktree-seed.ts). */
+export function isRustFile(file: string): boolean {
+	return file.startsWith("app/") && !file.startsWith("app/assets/");
+}
+
+/**
  * Classify changed paths (relative to the checkout root). `undefined` (the diff could not be
  * computed, e.g. history was rewritten) means everything changed.
  */
@@ -85,8 +102,8 @@ export function classifyChanges(
 	if (files === undefined) return { ...ALL_PARTS };
 	const parts: ReloadParts = { daemon: false, extension: false, app: false, deps: false };
 	for (const file of files) {
-		if (file.startsWith("app/")) parts.app = true;
-		else if (file === "package.json" || file === "package-lock.json") parts.deps = true;
+		if (isAppFile(file)) parts.app = true;
+		if (file === "package.json" || file === "package-lock.json") parts.deps = true;
 		else if (file.startsWith("src/")) {
 			const abs = resolve(root, file);
 			// Read from disk at each use (src/store/templates.ts): the next agent created gets the new text.
