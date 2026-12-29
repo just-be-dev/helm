@@ -14,6 +14,21 @@ test "every scene of the Rust app opens" {
     }
 }
 
+test "a scene with a size of its own is a scene, once, and its size can be read" {
+    let seen: Vec<str> = []
+    for (size, names) in helm.sample.SIZES {
+        let (w, h) = helm.flags.size(size)?
+        assert w >= 320.0 && h >= 240.0
+        for name in names.split(" ") {
+            assert helm.sample.SCENES.any({ s => s == name })
+            assert !seen.contains(name)
+            seen.push(name.clone())
+        }
+    }
+    assert helm.sample.size_of("costs") == .Some("1180x1500")
+    assert helm.sample.size_of("dispatch").is_none()
+}
+
 test "a proposed command is written out wherever its card is" {
     provide { std.sys.Host } {
         for name in ["proposed-agent", "proposed-panel"] {

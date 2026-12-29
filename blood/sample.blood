@@ -66,6 +66,57 @@ pub const SCENES: [str; 281] = [
     "artifact-answer-earlier-full", "artifact-answer-earlier-open-full", "artifact-answer-earlier-full-narrow"
 ]
 
+/// The size of a scene's picture, where the window's own (1180x760) shows too little of it or isn't the point:
+/// the sizes the Rust app's pictures had.
+pub const SIZES: [(str, str); 40] = [
+    ("520x900", "needs-context-narrow")
+    ("640x760", "waiting-narrow")
+    ("640x1000", "artifact-video-full-tall")
+    ("720x760", "crash-report-narrow")
+    ("760x1100", "artifact-video-transcript-tall")
+    ("1100x340", "review-sticky")
+    ("1100x800", "artifact-answer-full-narrow artifact-answer-open-full-narrow")
+    ("1100x1100", "sounds artifact-decision-ask-narrow")
+    ("1100x1500", "agent-mcp-many agent-lease-settings profiles-machines profiles-expired")
+    ("1100x1600", "agent-settings")
+    ("1100x1900", "agent-threads")
+    ("1100x2000", "artifact-answer-earlier-full-narrow")
+    ("1100x2600", "settings-threads")
+    ("1180x600", "artifact-video-transcript-comments-short")
+    ("1180x739", "artifact-video-transcript-comments")
+    ("1180x900", "artifact-tables")
+    ("1180x1000", "cards proposed artifact-video-transcript artifact-page-cards feed feed-cards feed-quiet feed-failed crash-report")
+    ("1180x1000", "feed-acked quote feed-transcript")
+    ("1180x1100", "feed-flagged feed-since")
+    ("1180x1200", "feed-days")
+    ("1180x1400", "characters")
+    ("1180x1500", "settings-notifications costs costs-profile long-costs")
+    ("1180x1700", "costs-extra")
+    ("1180x2200", "settings-helper-models agent-mcp")
+    ("1400x860", "artifact-video-chat artifact-video-transcript-full artifact-video-transcript-comment artifact-video-transcript-edit")
+    ("1400x860", "artifact-video-transcript-drafts artifact-image-comments-full artifact-image-general")
+    ("1400x1100", "artifact-decision-ask")
+    ("1512x520", "artifact-note-scrolled")
+    ("1512x950", "artifact-full-accepted")
+    ("1600x1000", "review review-callstack review-services review-refs review-gallery review-group review-diagram review-diagram-group")
+    ("1600x1000", "review-mermaid-diff review-mermaid-diff-group review-find review-full review-docked review-range review-comment")
+    ("1600x1000", "review-follow-up review-ask review-collapsed review-mechanical review-gate review-syntax review-done review-working")
+    ("1600x1000", "review-newer")
+    ("1600x1100", "artifact-video-full artifact-video-hover artifact-saved-full artifact-doc-comment artifact-margin artifact-node-comment")
+    ("1600x1100", "artifact-edit artifact-question artifact-accepted artifact-find-margin")
+    ("1728x1084", "artifact-answer artifact-answer-full artifact-answer-open artifact-answer-open-full artifact-answer-earlier-open-full")
+    ("1728x2000", "artifact-answer-earlier-full")
+    ("1728x2200", "artifact-answer-earlier")
+    ("1920x1000", "artifact-tables-full")
+    ("1920x1050", "markup-bottom-left")
+]
+
+/// The size of the scene's picture when it isn't the window's own, as `--size` takes it.
+pub fn size_of(name: str) -> Option<str> {
+    for (size, names) in SIZES { if names.split(" ").contains(name) { return .Some(size.clone()) } }
+    .None
+}
+
 /// No scene has this name.
 @derive(Eq, Show) pub struct NoScene { pub name: str }
 

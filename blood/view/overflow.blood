@@ -1,0 +1,39 @@
+/// What is wider than the part that holds it, in the scene just laid out: `--overflow`, for `mise run app:overflow`.
+///
+/// Ported from `app/scripts/overflow.py`, which reads Rune's element tree.
+namespace helm.view.overflow
+
+/// How far past the edge counts, in points.
+const SLACK: f32 = 1.0
+
+/// A line for every node that ends right of its parent. What is only a drawing (`View.decorative`) may: an agent's face in
+/// the sidebar stands 4 points in its row's padding.
+pub fn lines<M>(w: ui.Scene<M>, names: helm.view.pick.Names) -> Vec<str> {
+    let d = w.slab.v.decl
+    let s = w.slab.shown
+    let out: Vec<str> = []
+    for i in 0..d.len() {
+        let p = d.parent[i].to_u64()
+        if p >= i || i >= s.presented.len() || s.alpha[i] <= 0.01 { continue }
+        let (at, holder) = (s.presented[i], s.presented[p])
+        let past = at.right() - holder.right()
+        if at.w <= 0.0 || holder.w < 1.0 || past <= SLACK { continue }
+        if d.marks.any({ m => m.decorative && m.node.to_u64() == i }) { continue }
+        let path = std.text.join([x.0.clone() for x in names.chain(d, i)], "/")
+        let said = helm.text.clip(std.text.join(helm.view.pick.words_in(d, i, d.end[i].to_u64(), { _ => true }), " · "), 60)
+        out.push("${helm.view.pick.role(d, i)} \"$said\" ends ${helm.text.fixed(past.to_f64(), 0)}pt past what holds it, in $path")
+    }
+    out
+}
+
+/// [lines] of the window.
+pub fn of(mut r: ui.app.Runner<helm.visitor.stage.Win, helm.Msg>, a: helm.App) -> Vec<str> needs { ui.WindowHost } {
+    let .Some(ix) = r.find_slot(.Main) else { return [] }
+    let slot = r.take_slot(ix)
+    let out: Vec<str> = []
+    if move slot is .Some(s) {
+        out = lines(s.session.scene, helm.view.pick.Names.of(a))
+        r.restore_slot(ix, move s)
+    }
+    out
+}

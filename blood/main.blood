@@ -25,9 +25,10 @@ pub fn main() -> u8 {
 fn run() -> u8 needs { ui.WindowHost, ui.desktop.Host, helm.mac.Window, helm.mac.System, helm.mac.Player, helm.mac.Frames, helm.crash_log.Stderr, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Poll, std.tasks.Tasks } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
     let flags = helm.flags.parse(std.os.args()) catch { helm.flags.Wrong { why } => { std.sys.Stdio.eprintln("helm-blood: $why (see helm-blood --help)"); return 2 } }
     if flags.help { std.sys.Stdio.write_out(helm.flags.HELP)?; return 0 }
-    if flags.list_scenes { for name in helm.sample.SCENES { std.sys.Stdio.write_out("$name\n")? }; return 0 }
+    if flags.list_scenes { for name in helm.sample.SCENES { std.sys.Stdio.write_out("$name ${helm.sample.size_of(name) ?? "-"}\n")? }; return 0 }
     let (snap, scene, light) = (flags.snap, flags.scene, flags.light)
-    let (width, height) = flags.size ?? (WIDTH, HEIGHT)
+    let own: Option<(f32, f32)> = if snap && helm.sample.size_of(scene) is .Some(s) { try helm.flags.size(s) } else { .None }
+    let (width, height) = flags.size ?? own ?? (WIDTH, HEIGHT)
     let size = ui.Size { w: width, h: height }
     let sample = match std.sys.Env.var("HELM_SAMPLE") ?? "" { "1" => true, "0" => false, _ => snap || !scene.is_empty() || flags.sample }
     let wires = helm.desk.Wires.open()?
@@ -40,8 +41,11 @@ fn run() -> u8 needs { ui.WindowHost, ui.desktop.Host, helm.mac.Window, helm.mac
     if sample {
         let app = helm.sample.open("${files.root}/sample", scene) catch { helm.sample.NoScene { name } => { std.sys.Stdio.eprintln("no scene $name"); return 2 }, _ => ? }
         app.light = light
-        show(mut app, helm.desk.Desk.sample(paths), wires, images, files.clone(), helm.crash_log.Log {}, size, true, snap)
-        return 0
+        let wide: Vec<str> = []
+        show(mut app, helm.desk.Desk.sample(paths), wires, images, files.clone(), helm.crash_log.Log {}, size, true, snap, mut wide)
+        if !flags.overflow { return 0 }
+        for line in wide { std.sys.Stdio.write_out("overflow: $line\n")? }
+        return if wide.is_empty() { 0 } else { 1 }
     }
     let app = App.new()
     app.light = light
@@ -65,7 +69,8 @@ fn run() -> u8 needs { ui.WindowHost, ui.desktop.Host, helm.mac.Window, helm.mac
         defer beside.cancel()
         let pictures = fork { images.run() }
         defer pictures.cancel()
-        show(mut app, move desk, wires, images, files.clone(), move log, size, false, snap)
+        let wide: Vec<str> = []
+        show(mut app, move desk, wires, images, files.clone(), move log, size, false, snap, mut wide)
     }
     0
 }
@@ -76,8 +81,9 @@ fn zone() -> i64 needs { std.sys.Process } {
     if out is .Some(o) { helm.time.parse_offset(o.stdout.trim()) ?? 0 } else { 0 }
 }
 
-/// Runs the window until it closes. `still`: the clock is the sample's, and pictures are read at once.
-fn show(mut app: App, move desk: helm.desk.Desk, wires: helm.desk.Wires, images: helm.images.Loader, files: helm.bundle.Files, move log: helm.crash_log.Log, size: ui.Size, still: bool, snap: bool) needs { ui.WindowHost, ui.desktop.Host, helm.mac.Window, helm.mac.System, helm.mac.Player, helm.mac.Frames, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, std.sys.Net } {
+/// Runs the window until it closes. `still`: the clock is the sample's, and pictures are read at once. `wide`: what is wider than what
+/// holds it once a picture (`snap`) has settled (`helm.view.overflow`).
+fn show(mut app: App, move desk: helm.desk.Desk, wires: helm.desk.Wires, images: helm.images.Loader, files: helm.bundle.Files, move log: helm.crash_log.Log, size: ui.Size, still: bool, snap: bool, mut wide: Vec<str>) needs { ui.WindowHost, ui.desktop.Host, helm.mac.Window, helm.mac.System, helm.mac.Player, helm.mac.Frames, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, std.sys.Net } {
     let r = ui.app.Runner.open<helm.visitor.stage.Win, Msg>()
     defer r.close()
     for (face, file) in helm.view.FONTS { r.font(face, "${files.root}/$file", 0) }
@@ -150,7 +156,7 @@ fn show(mut app: App, move desk: helm.desk.Desk, wires: helm.desk.Wires, images:
         if changed { r.invalidate_all(); r.wake_now() }
         turns += 1
         if turns == 1 && !still { helm.desk.Desk.ready(std.sys.Env.var("RUNE_READY_DIR") ?? "", files.id) }
-        if snap { if turns % 2 == 0 { r.invalidate_all() }; if turns == SNAP_TURNS { r.request_quit() } else { r.wake_now() } }
+        if snap { if turns % 2 == 0 { r.invalidate_all() }; if turns == SNAP_TURNS { wide = helm.view.overflow.of(mut r, app); r.request_quit() } else { r.wake_now() } }
     }
     // The new build has the drafts already.
     if !replaced { desk.quit(app) }

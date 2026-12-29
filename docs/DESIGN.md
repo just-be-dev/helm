@@ -2976,7 +2976,7 @@ rune-kit's shell with the OpenCode theme:
   Orchestrator transcript's job) and re-reads the transcript on `changed`.
 - If helmd is not running and was not stopped on purpose, the app starts it with `helm daemon
   start` (the `helm` next to the checkout it was built from, else on `PATH`; `HELM_BIN`
-  overrides). Every app build has Rune's headless tooling and scenes with sample data
+  overrides). The app draws its scenes with sample data to pictures without a window
   (`mise run app:snap`) so its look is checked without helmd.
 
 **Protocol types are generated.** The app's Rust types for the protocol live in
