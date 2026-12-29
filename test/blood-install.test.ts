@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import {
 	chmodSync,
 	cpSync,
@@ -124,6 +124,23 @@ test("an open Rust app is quit, replaced and opened again as the Blood app", { s
 		assert.equal(run.status, 0, run.output);
 		assert.deepEqual(f.log(), ["quit", "open blood"]);
 		assert.equal(f.isRust(), false);
+	} finally {
+		f.close();
+	}
+});
+
+test("an app with a message being typed is not quit until that pauses", { skip }, () => {
+	const f = fixture();
+	try {
+		// The app's busy marker, which it takes down when the typing pauses.
+		const busy = join(f.app, "../../Library/Caches/mac-app/busy", String(process.pid));
+		mkdirSync(join(busy, ".."), { recursive: true });
+		writeFileSync(busy, "");
+		const log = join(f.app, "../../log");
+		spawn("sh", ["-c", 'sleep 8; echo paused >> "$1"; rm "$2"', "sh", log, busy], { stdio: "ignore" });
+		const run = f.install();
+		assert.equal(run.status, 0, run.output);
+		assert.deepEqual(f.log(), ["paused", "quit", "open blood"]);
 	} finally {
 		f.close();
 	}
