@@ -31,6 +31,7 @@ use crate::quote::{self, To};
 use crate::state::{App, Entry, View};
 use crate::ui::{self, plain};
 use crate::view;
+use crate::waiting::AgentWait;
 
 /// The feed's own state in the app: which view, and which rows the user opened.
 #[derive(Default)]
@@ -1726,6 +1727,8 @@ fn talk_card(s: &App, k: &Kit, t: &Talk<'_>, offset: i64) -> El {
         ("answered", k.c.text_accent)
     } else if !t.replies.is_empty() {
         ("replied", k.c.text_accent)
+    } else if !waiting.is_empty() && waiting.iter().all(|(id, _)| matches!(s.agent_wait(id, 60), Some(AgentWait::On(_)))) {
+        ("waiting", k.c.text_faint)
     } else if !waiting.is_empty() {
         ("working", k.c.text_faint)
     } else if t.helm_said().next().is_some() {
@@ -1915,6 +1918,10 @@ fn talk_card(s: &App, k: &Kit, t: &Talk<'_>, offset: i64) -> El {
             continue;
         }
         let mut w = row().key(format!("{key}-wait-{id}")).gap(8.0).pl(26.0).center_y();
+        if let Some(AgentWait::On(words)) = s.agent_wait(id, 60) {
+            body = body.child(w.child(crate::waiting::ring(k, 8.0)).child(ui::line(text(words).font(k.ty.small).color(k.c.text_faint))));
+            continue;
+        }
         if running {
             w = w.child(Spinner::new().size(12.0).color(k.c.icon_muted).build(k));
         }
@@ -2011,6 +2018,9 @@ fn pending_line(s: &App, k: &Kit, key: &str, d: &ReplyDetails, q: &ReplyQuestion
     let running = q.thread_ids.iter().any(|id| s.activity_of(id).is_some())
         || s.agent_digests().iter().any(|c| c.agent_id == d.agent_id && c.agent_thread_state == "running");
     let mut r = row().key(format!("{key}-pending")).gap(8.0).center_y();
+    if let Some(words) = s.threads_wait(&q.thread_ids) {
+        return r.child(crate::waiting::ring(k, 8.0)).child(ui::line(text(words).font(k.ty.small).color(k.c.text_faint)));
+    }
     if running {
         r = r.child(Spinner::new().size(12.0).color(k.c.icon_muted).build(k));
     }

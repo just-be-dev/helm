@@ -327,6 +327,121 @@ pub fn activity(s: &mut App) {
     s.inspector.set_open(true);
 }
 
+/// A background command for the scenes: started `since` seconds ago, 40 minutes before its deadline.
+fn background(id: &str, on: &str, command: &str, since: i64) -> serde_json::Value {
+    let now = crate::activity::now_ms();
+    json!({ "id": id, "waitingOn": on, "command": command, "once": true,
+        "startedAt": crate::activity::format_iso_ms(now - since * 1000), "deadlineAt": crate::activity::format_iso_ms(now + 2400 * 1000) })
+}
+
+/// Orchestrator's feed with Board's thread board-4 open in `state`, and these background commands on.
+fn waiting_with(s: &mut App, state: &str, commands: Vec<serde_json::Value>) {
+    activity(s);
+    s.activity.retain(|a| a.thread_id != "board-agent");
+    // Nothing asks the user, so Board's row says what it waits on.
+    if let Some(st) = s.status.as_mut() {
+        st.agents.iter_mut().for_each(|a| a.digest.needs_you.clear());
+    }
+    let commands: Vec<crate::protocol::ThreadBackground> = serde_json::from_value(json!(commands)).unwrap();
+    if let Some(a) = s.activity.iter_mut().find(|a| a.thread_id == "board-4") {
+        a.state = state.into();
+        a.background = commands.clone();
+        if state == "idle" {
+            a.doing = String::new();
+            a.recent.clear();
+            a.progress = None;
+        }
+    }
+    if let Some(t) = s.thread.as_mut().and_then(|t| t.read.as_mut()).map(|r| &mut r.thread) {
+        t.state = state.into();
+        t.background = commands;
+    }
+}
+
+fn ci(s: &mut App) -> serde_json::Value {
+    s.waiting.last.insert(("board-4".into(), "bg-1".into()), "build (macos-15)  in_progress  4 of 6 checks passed".into());
+    background("bg-1", "CI for PR #10", "gh pr checks 10 --watch", 1380)
+}
+
+/// A thread whose turn ended waits on CI: the sidebar, the running box and the open thread say so.
+pub fn waiting(s: &mut App) {
+    let ci = ci(s);
+    waiting_with(s, "idle", vec![ci]);
+}
+
+/// A thread that works while a command runs in the background.
+pub fn waiting_working(s: &mut App) {
+    let ci = ci(s);
+    waiting_with(s, "running", vec![ci]);
+}
+
+/// A thread that waits on several commands at once.
+pub fn waiting_several(s: &mut App) {
+    let ci = ci(s);
+    s.waiting.last.insert(("board-4".into(), "bg-2".into()), "Uploading 212 files to staging".into());
+    waiting_with(
+        s,
+        "idle",
+        vec![
+            ci,
+            background("bg-2", "the staging deploy", "npm run deploy:staging", 140),
+            background("bg-3", "a review from Sam", "./wait-for-review 10", 45),
+        ],
+    );
+}
+
+/// Long names and output, with an unbroken word.
+pub fn waiting_long(s: &mut App) {
+    let on = "the nightly end-to-end suite on macos-15-xlarge-runner-with-a-very-long-label/helm/board-4 for PR #10 to pass";
+    s.waiting.last.insert(
+        ("board-4".into(), "bg-1".into()),
+        "https://github.com/just-be-dev/helm/actions/runs/19283746501/job/55102938475?pr=10#step:14:1022 in_progress, 118 of 240 specs passed".into(),
+    );
+    waiting_with(s, "idle", vec![background("bg-1", on, "gh run watch 19283746501 --exit-status", 5400)]);
+}
+
+/// "Stop waiting" was pressed; helmd has not answered yet.
+pub fn waiting_stopping(s: &mut App) {
+    waiting(s);
+    s.stop_waiting("board-4", "bg-1");
+}
+
+/// Nothing works: a thread waits on CI and Docs itself on a build, with a message of yours to it
+/// still open, so nothing in the window moves.
+pub fn waiting_only(s: &mut App) {
+    waiting(s);
+    s.activity.retain(|a| a.thread_id != "docs-2");
+    if let Some(a) = s.activity.iter_mut().find(|a| a.thread_id == "docs-agent") {
+        a.state = "idle".into();
+        a.doing = String::new();
+        a.background = serde_json::from_value(json!([background("bg-4", "the docs preview build", "gh run watch 88", 260)])).unwrap();
+    }
+    if let Some(st) = s.status.as_mut() {
+        for a in &mut st.agents {
+            a.running = 0;
+            a.agent_thread_state = "idle".into();
+        }
+    }
+}
+
+/// A thread whose worktree is still being made.
+pub fn thread_starting(s: &mut App) {
+    waiting_with(s, "idle", vec![]);
+    let now = crate::activity::now_ms();
+    s.activity.retain(|a| a.agent_id != "docs");
+    if let Some(a) = s.activity.iter_mut().find(|a| a.thread_id == "board-4") {
+        a.doing = "making its worktree".into();
+        a.doing_since = crate::activity::format_iso_ms(now - 12_000);
+        a.tool_calls = 0;
+        a.cost_usd = 0.0;
+    }
+    if let Some(t) = s.thread.as_mut().and_then(|t| t.read.as_mut()).map(|r| &mut r.thread) {
+        t.worktree = None;
+        t.usage = Default::default();
+        t.worktree_pending = Some(crate::activity::format_iso_ms(now - 12_000));
+    }
+}
+
 pub fn dialog(s: &mut App) {
     dispatch(s);
     s.dispatch.dialogs.push(

@@ -40,6 +40,8 @@ pub struct ThreadActivity {
     pub progress: Option<crate::protocol::ThreadProgress>,
     /// A cheap model's few words on what it is doing (`models.activity`), from this run.
     pub summary: Option<ActivitySummary>,
+    /// Its background commands (`Thread.background`): idle with one, it waits on it.
+    pub background: Vec<crate::protocol::ThreadBackground>,
 }
 
 /// A model-written summary of what a thread is doing (`ThreadActivity.summary`).
@@ -86,6 +88,12 @@ impl ThreadActivity {
         if self.paused() {
             return NowLine::Step(String::new());
         }
+        if self.waits() {
+            return NowLine::Step(format!("Waiting on {}", crate::waiting::what(&self.background)));
+        }
+        if self.left_on() {
+            return NowLine::Step(format!("Background: {}", crate::waiting::what(&self.background)));
+        }
         if let Some(p) = &self.progress {
             return NowLine::Progress(p.text.clone());
         }
@@ -108,9 +116,29 @@ impl ThreadActivity {
         self.state == "paused"
     }
 
+    /// Its worktree is still being made; its first turn starts after that.
+    pub fn starting(&self) -> bool {
+        self.state == "idle" && self.doing == "making its worktree"
+    }
+
+    /// Its turn is over with a background command on: it goes on when that ends.
+    pub fn waits(&self) -> bool {
+        self.state == "idle" && !self.background.is_empty() && !self.queued() && !self.starting()
+    }
+
+    /// Stopped, failed or asking you something, with a background command still on.
+    pub fn left_on(&self) -> bool {
+        !self.background.is_empty() && !matches!(self.state.as_str(), "running" | "idle" | "paused") && !self.queued()
+    }
+
+    /// In a turn now: not waiting for anything first.
+    pub fn working(&self) -> bool {
+        !(self.queued() || self.paused() || self.starting() || self.waits() || self.left_on())
+    }
+
     /// The model working rather than a tool: drawn quieter.
     pub fn quiet(&self) -> bool {
-        self.queued() || self.paused() || matches!(self.doing.as_str(), "thinking" | "writing" | "starting")
+        !self.working() || matches!(self.doing.as_str(), "thinking" | "writing" | "starting")
     }
 
     /// How long the current tool step has run ("21m"), and whether that is long (20 minutes or
@@ -127,8 +155,14 @@ impl ThreadActivity {
         Some((text, now_ms - start >= LONG_STEP_MS))
     }
 
-    /// Right column: "12m · $1.84", or "queued 1m".
+    /// Right column: "12m · $1.84", "queued 1m", or how long the command it waits on has run.
     pub fn info(&self, now_ms: i64) -> String {
+        if self.waits() || self.left_on() {
+            return crate::waiting::since(&self.background, now_ms);
+        }
+        if self.starting() {
+            return format!("starting {}", elapsed(Some(&self.doing_since), now_ms));
+        }
         if self.queued() {
             return format!("queued {}", elapsed(Some(&self.doing_since), now_ms));
         }
@@ -266,10 +300,22 @@ pub fn step_line(step: &ActivityStep, now_ms: i64) -> String {
 pub fn strip_title(threads: &[ThreadActivity]) -> String {
     let queued = threads.iter().filter(|t| t.queued()).count();
     let paused = threads.iter().filter(|t| t.paused()).count();
-    let running = threads.len() - queued - paused;
+    let starting = threads.iter().filter(|t| t.starting()).count();
+    let waiting = threads.iter().filter(|t| t.waits()).count();
+    let left_on = threads.iter().filter(|t| t.left_on()).count();
+    let running = threads.iter().filter(|t| t.working()).count();
     let mut parts = Vec::new();
     if running > 0 {
         parts.push(format!("{running} running"));
+    }
+    if starting > 0 {
+        parts.push(format!("{starting} starting"));
+    }
+    if waiting > 0 {
+        parts.push(format!("{waiting} waiting"));
+    }
+    if left_on > 0 {
+        parts.push(format!("{left_on} with a command in the background"));
     }
     if queued > 0 {
         parts.push(format!("{queued} queued"));

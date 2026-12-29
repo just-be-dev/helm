@@ -230,6 +230,8 @@ pub struct App {
     pub compose: crate::thread_compose::Compose,
     /// How a message reaches a run, and cancelling one command (`steer.rs`).
     pub steer: crate::steer::Steer,
+    /// Background commands: their last output lines, and those being stopped (`waiting.rs`).
+    pub waiting: crate::waiting::Waiting,
     /// Commenting on text selected in a conversation (`quote.rs`).
     pub quote: crate::quote::Quote,
     /// A file drag is over the composer.
@@ -340,6 +342,7 @@ impl Default for App {
             file_refs: Vec::new(),
             compose: Default::default(),
             steer: Default::default(),
+            waiting: Default::default(),
             quote: Default::default(),
             drop_over: false,
             viewing: None,
@@ -416,6 +419,7 @@ impl App {
             s.tool = None;
             s.dispatch.dialogs.clear();
             s.activity.clear();
+            s.waiting.reset();
             s.activity_sub = None;
             return;
         }
@@ -516,10 +520,11 @@ impl App {
     pub fn apply_activity(&mut self, picture: ActivityPicture) {
         if self.activity_sub.as_deref() == Some(picture.subscription_id.as_str()) {
             self.activity = picture.threads;
+            self.waiting.keep(&self.activity);
         }
     }
 
-    /// The activity of one thread, while it runs.
+    /// The activity of one thread, while it runs, waits or starts.
     pub fn activity_of(&self, thread_id: &str) -> Option<&ThreadActivity> {
         self.activity.iter().find(|a| a.thread_id == thread_id)
     }
@@ -636,7 +641,7 @@ impl App {
         }
         if let (Some(open), Some(thread)) = (&self.thread, &event.thread_id)
             && &open.id == thread
-            && matches!(event.kind.as_str(), "thread.state" | "thread.reply" | "agent.reply")
+            && matches!(event.kind.as_str(), "thread.state" | "thread.background" | "thread.reply" | "agent.reply")
         {
             let id = open.id.clone();
             self.load_thread(&id);

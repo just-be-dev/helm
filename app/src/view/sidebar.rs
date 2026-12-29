@@ -7,6 +7,7 @@ use crate::state::{App, View};
 use crate::ui;
 use crate::view::CHAT;
 use crate::view::dot;
+use crate::waiting::AgentWait;
 use rune::Icon;
 use rune::{Color, El, col, el, row, text};
 use rune_kit::shell::{RowStatus, Sidebar, SidebarRow, SidebarSection};
@@ -95,6 +96,8 @@ pub enum AgentState {
     Waiting(Option<i64>),
     /// A thread of it runs, or the agent's own thread does.
     Working,
+    /// Nothing runs yet: a thread of it waits for its worktree.
+    Starting,
     /// Work is open (in progress or open tasks), nothing runs, and nothing happened for
     /// the quiet window ([`QUIET_AFTER_SECS`] by default): how long it has been quiet.
     Quiet(i64),
@@ -126,6 +129,7 @@ impl AgentState {
             AgentState::Waiting(Some(secs)) => format!("Waiting on you {}", crate::activity::waited(secs)),
             AgentState::Waiting(None) => "Waiting on you".into(),
             AgentState::Working => "Working".into(),
+            AgentState::Starting => "Starting".into(),
             AgentState::Quiet(secs) => format!("Quiet {}", crate::activity::waited(secs)),
             AgentState::Idle => "Idle".into(),
         }
@@ -146,7 +150,15 @@ pub fn agent_subtitle(c: &AgentDigest, state: AgentState) -> String {
 fn agent_row(s: &App, k: &Kit, c: &AgentDigest) -> El {
     let id = c.agent_id.clone();
     let state = AgentState::of(c, needs::now(), s.quiet_after_secs());
-    let headline = agent_subtitle(c, state);
+    // Something that waits on the user leads; then, with nothing running, what the agent waits on.
+    let wait = if matches!(state, AgentState::Waiting(_)) { None } else { s.agent_wait(&c.agent_id, 19) };
+    let state = if wait == Some(AgentWait::Starting) { AgentState::Starting } else { state };
+    let on = match wait {
+        Some(AgentWait::On(line)) => Some(line),
+        _ => None,
+    };
+    let waits = on.is_some();
+    let headline = on.unwrap_or_else(|| agent_subtitle(c, state));
     let mut r = SidebarRow::new(c.name.clone())
         .avatar(crate::avatar::agent_avatar(c, 24.0, k))
         .subtitle(headline)
@@ -156,12 +168,12 @@ fn agent_row(s: &App, k: &Kit, c: &AgentDigest) -> El {
     let delivered = crate::tasks::delivered_shown(s, &c.agent_id, c.task_counts.get("delivered").copied().unwrap_or(0) as usize);
     let open = c.digest.needs_you.iter().filter(|i| crate::needs::waits(i)).count() + delivered;
     let parked = c.digest.needs_you.iter().filter(|i| needs::listed(i) && needs::parked(i)).count();
-    let quiet = matches!(state, AgentState::Quiet(_));
+    let quiet = !waits && matches!(state, AgentState::Quiet(_));
     // The front mark of the status slot: attention (yellow), else the busy spinner, else an error.
     let status = if open > 0 {
         r = r.badge(open.to_string());
         Some(RowStatus::Attention)
-    } else if c.running > 0 {
+    } else if (c.running > 0 && !waits) || state == AgentState::Starting {
         Some(RowStatus::Busy)
     } else if c.agent_thread_state == "error" {
         Some(RowStatus::Unread)
