@@ -30,6 +30,7 @@ import {
 	Thread,
 	ThreadPause,
 	ThreadProgress,
+	ThreadBackground,
 	ThreadQuiet,
 	ThreadState,
 	ThreadUsage,
@@ -238,6 +239,8 @@ export const ThreadStateEvent = MutableStruct({
 	 * `Thread.waitingForNetwork`), or its resume after that started (`running`).
 	 */
 	networkWait: Schema.optionalKey(Schema.Literals(["waiting", "resumed"])),
+	/** The thread's background commands, when it has any: state `idle` then means it waits on them. */
+	background: Schema.optionalKey(Schema.mutable(Schema.Array(ThreadBackground))),
 }).annotate({ identifier: "ThreadStateEvent" });
 export interface ThreadStateEvent extends Schema.Schema.Type<typeof ThreadStateEvent> {}
 
@@ -288,6 +291,19 @@ export const ThreadQuietEvent = MutableStruct({
 	quiet: Schema.optionalKey(ThreadQuiet),
 }).annotate({ identifier: "ThreadQuietEvent" });
 export interface ThreadQuietEvent extends Schema.Schema.Type<typeof ThreadQuietEvent> {}
+
+/**
+ * The thread's background commands changed: one started, ended, was stopped or was started again.
+ * `background` is the new `Thread.background` (absent: none left).
+ */
+export const ThreadBackgroundEvent = MutableStruct({
+	...EventBase.fields,
+	type: Schema.Literal("thread.background"),
+	agentId: Schema.String,
+	threadId: Schema.String,
+	background: Schema.optionalKey(Schema.mutable(Schema.Array(ThreadBackground))),
+}).annotate({ identifier: "ThreadBackgroundEvent" });
+export interface ThreadBackgroundEvent extends Schema.Schema.Type<typeof ThreadBackgroundEvent> {}
 
 /**
  * An agent handed something off to another (DESIGN.md "Handoffs"): helmd wrote `handoff.path` in
@@ -649,6 +665,7 @@ export const HelmEvent = Schema.Union([
 	ThreadReportEvent,
 	ThreadProgressEvent,
 	ThreadQuietEvent,
+	ThreadBackgroundEvent,
 	ThreadArchivedEvent,
 	DigestChangedEvent,
 	TaskChangedEvent,
@@ -695,6 +712,7 @@ export const HELM_EVENT_TYPES: readonly HelmEventType[] = [
 	"thread.report",
 	"thread.progress",
 	"thread.quiet",
+	"thread.background",
 	"thread.archived",
 	"digest.changed",
 	"task.changed",

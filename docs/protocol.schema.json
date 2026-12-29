@@ -405,6 +405,40 @@
 			],
 			"additionalProperties": true
 		},
+		"ThreadBackground": {
+			"type": "object",
+			"properties": {
+				"id": {
+					"type": "string"
+				},
+				"waitingOn": {
+					"type": "string"
+				},
+				"command": {
+					"type": "string"
+				},
+				"startedAt": {
+					"type": "string"
+				},
+				"deadlineAt": {
+					"type": "string"
+				},
+				"once": {
+					"type": "boolean"
+				},
+				"restarts": {
+					"type": "number"
+				}
+			},
+			"required": [
+				"id",
+				"waitingOn",
+				"command",
+				"startedAt",
+				"deadlineAt"
+			],
+			"additionalProperties": true
+		},
 		"ThreadUsage": {
 			"type": "object",
 			"properties": {
@@ -525,6 +559,12 @@
 				},
 				"quiet": {
 					"$ref": "#/$defs/ThreadQuiet"
+				},
+				"background": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/ThreadBackground"
+					}
 				},
 				"usage": {
 					"$ref": "#/$defs/ThreadUsage"
@@ -4063,6 +4103,150 @@
 			],
 			"additionalProperties": true
 		},
+		"BackgroundStartParams": {
+			"type": "object",
+			"properties": {
+				"threadId": {
+					"type": "string"
+				},
+				"command": {
+					"type": "string"
+				},
+				"waitingOn": {
+					"type": "string"
+				},
+				"deadlineMinutes": {
+					"type": "number"
+				},
+				"once": {
+					"type": "boolean"
+				}
+			},
+			"required": [
+				"command",
+				"waitingOn"
+			],
+			"additionalProperties": true
+		},
+		"BackgroundStartResult": {
+			"type": "object",
+			"properties": {
+				"threadId": {
+					"type": "string"
+				},
+				"background": {
+					"$ref": "#/$defs/ThreadBackground"
+				}
+			},
+			"required": [
+				"threadId",
+				"background"
+			],
+			"additionalProperties": true
+		},
+		"BackgroundReadParams": {
+			"type": "object",
+			"properties": {
+				"threadId": {
+					"type": "string"
+				},
+				"id": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"id"
+			],
+			"additionalProperties": true
+		},
+		"BackgroundReadResult": {
+			"type": "object",
+			"properties": {
+				"threadId": {
+					"type": "string"
+				},
+				"id": {
+					"type": "string"
+				},
+				"waitingOn": {
+					"type": "string"
+				},
+				"command": {
+					"type": "string"
+				},
+				"running": {
+					"type": "boolean"
+				},
+				"status": {
+					"type": "string"
+				},
+				"exitCode": {
+					"type": "number"
+				},
+				"startedAt": {
+					"type": "string"
+				},
+				"deadlineAt": {
+					"type": "string"
+				},
+				"endedAt": {
+					"type": "string"
+				},
+				"output": {
+					"type": "string"
+				},
+				"outputPath": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"threadId",
+				"id",
+				"waitingOn",
+				"command",
+				"running",
+				"status",
+				"startedAt",
+				"output",
+				"outputPath"
+			],
+			"additionalProperties": true
+		},
+		"BackgroundStopParams": {
+			"type": "object",
+			"properties": {
+				"threadId": {
+					"type": "string"
+				},
+				"id": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"id"
+			],
+			"additionalProperties": true
+		},
+		"BackgroundStopResult": {
+			"type": "object",
+			"properties": {
+				"threadId": {
+					"type": "string"
+				},
+				"id": {
+					"type": "string"
+				},
+				"stopped": {
+					"type": "boolean"
+				}
+			},
+			"required": [
+				"threadId",
+				"id",
+				"stopped"
+			],
+			"additionalProperties": true
+		},
 		"ThreadPauseParams": {
 			"type": "object",
 			"properties": {
@@ -5664,6 +5848,7 @@
 				"thread.report",
 				"thread.progress",
 				"thread.quiet",
+				"thread.background",
 				"thread.archived",
 				"digest.changed",
 				"task.changed",
@@ -7898,6 +8083,12 @@
 				},
 				"summary": {
 					"$ref": "#/$defs/ActivitySummary"
+				},
+				"background": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/ThreadBackground"
+					}
 				}
 			},
 			"required": [
@@ -14590,6 +14781,54 @@
 					],
 					"additionalProperties": true
 				},
+				"background.start": {
+					"type": "object",
+					"properties": {
+						"params": {
+							"$ref": "#/$defs/BackgroundStartParams"
+						},
+						"result": {
+							"$ref": "#/$defs/BackgroundStartResult"
+						}
+					},
+					"required": [
+						"params",
+						"result"
+					],
+					"additionalProperties": true
+				},
+				"background.read": {
+					"type": "object",
+					"properties": {
+						"params": {
+							"$ref": "#/$defs/BackgroundReadParams"
+						},
+						"result": {
+							"$ref": "#/$defs/BackgroundReadResult"
+						}
+					},
+					"required": [
+						"params",
+						"result"
+					],
+					"additionalProperties": true
+				},
+				"background.stop": {
+					"type": "object",
+					"properties": {
+						"params": {
+							"$ref": "#/$defs/BackgroundStopParams"
+						},
+						"result": {
+							"$ref": "#/$defs/BackgroundStopResult"
+						}
+					},
+					"required": [
+						"params",
+						"result"
+					],
+					"additionalProperties": true
+				},
 				"thread.pause": {
 					"type": "object",
 					"properties": {
@@ -16812,6 +17051,9 @@
 				"thread.statusCheck",
 				"thread.stop",
 				"thread.cancelTool",
+				"background.start",
+				"background.read",
+				"background.stop",
 				"thread.pause",
 				"thread.resume",
 				"thread.archive",
@@ -17481,6 +17723,12 @@
 						"waiting",
 						"resumed"
 					]
+				},
+				"background": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/ThreadBackground"
+					}
 				}
 			},
 			"required": [
@@ -17642,6 +17890,43 @@
 				},
 				"quiet": {
 					"$ref": "#/$defs/ThreadQuiet"
+				}
+			},
+			"required": [
+				"seq",
+				"time",
+				"agentId",
+				"threadId",
+				"type"
+			],
+			"additionalProperties": true
+		},
+		"ThreadBackgroundEvent": {
+			"type": "object",
+			"properties": {
+				"seq": {
+					"type": "number"
+				},
+				"time": {
+					"type": "string"
+				},
+				"agentId": {
+					"type": "string"
+				},
+				"threadId": {
+					"type": "string"
+				},
+				"type": {
+					"type": "string",
+					"enum": [
+						"thread.background"
+					]
+				},
+				"background": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/ThreadBackground"
+					}
 				}
 			},
 			"required": [
@@ -18671,6 +18956,9 @@
 				},
 				{
 					"$ref": "#/$defs/ThreadQuietEvent"
+				},
+				{
+					"$ref": "#/$defs/ThreadBackgroundEvent"
 				},
 				{
 					"$ref": "#/$defs/ThreadArchivedEvent"

@@ -46,7 +46,7 @@ import { mailService } from "../mail/gate.ts";
 import { type ProjectResolution, resolveProject } from "../projects.ts";
 import { profileReadiness } from "../profiles/secrets.ts";
 import { secretsRegistryOf } from "../secrets/index.ts";
-import { schedulerOf } from "../supervisor/index.ts";
+import { backgroundOf, schedulerOf } from "../supervisor/index.ts";
 import type { PendingState } from "../supervisor/pending.ts";
 import type { Supervisor } from "../supervisor/supervisor.ts";
 import { describeSeed, seedWorktree } from "../supervisor/worktree-seed.ts";
@@ -150,6 +150,7 @@ export async function acquireAgent(deps: AcquireDeps, params: HandoverAcquirePar
 				0,
 			);
 			await supervisor.restorePending(pending);
+			backgroundOf(ctx)?.adopt(agentId, handover.background ?? []);
 			mailService(ctx)?.adoptEntries(agentId, handover.mail);
 			rmSync(file, { force: true });
 		}
@@ -177,6 +178,8 @@ export async function acquireAgent(deps: AcquireDeps, params: HandoverAcquirePar
 			note: (id) => movedNote(from, here, cwdOf.get(id) ?? ""),
 		});
 		for (const t of threads) if (resumed.includes(t.threadId)) t.status = "resumed";
+		// A command its last machine did not hand over (it was taken without a handover) is reported lost.
+		backgroundOf(ctx)?.reportMissing(agentId);
 		await schedulerOf(ctx)?.tick();
 		// Messages forwarded to the agent while it moved: take them from its inbox now.
 		mailService(ctx)?.poke();

@@ -346,6 +346,29 @@ namespace helm.protocol
     pub context_window: Option<f64> = .None
 }
 
+/// `BackgroundReadResult`.
+@derive(std.Json, Eq, Show) pub struct BackgroundReadResult {
+    @std.Json(rename_all: "camelCase") pub thread_id: str = ""
+    pub id: str = ""
+    pub waiting_on: str = ""
+    pub command: str = ""
+    pub running: bool = false
+    pub status: str = ""
+    pub exit_code: Option<i64> = .None
+    pub started_at: str = ""
+    pub deadline_at: Option<str> = .None
+    pub ended_at: Option<str> = .None
+    pub output: str = ""
+    pub output_path: str = ""
+}
+
+/// `BackgroundStopResult`.
+@derive(std.Json, Eq, Show) pub struct BackgroundStopResult {
+    @std.Json(rename_all: "camelCase") pub thread_id: str = ""
+    pub id: str = ""
+    pub stopped: bool = false
+}
+
 /// `ClassifierCandidateStatus`.
 @derive(std.Json, Eq, Show) pub struct ClassifierCandidateStatus {
     @std.Json(rename_all: "camelCase") pub model: str = ""
@@ -1474,11 +1497,23 @@ namespace helm.protocol
     pub network_error: Option<str> = .None
     pub progress: Option<ThreadProgress> = .None
     pub quiet: Option<ThreadQuiet> = .None
+    pub background: Vec<ThreadBackground> = []
     pub usage: ThreadUsage = ThreadUsage {}
     pub created_at: str = ""
     pub updated_at: str = ""
     pub last_turn_at: Option<str> = .None
     pub archived_at: Option<str> = .None
+}
+
+/// `ThreadBackground`.
+@derive(std.Json, Eq, Show) pub struct ThreadBackground {
+    @std.Json(rename_all: "camelCase") pub id: str = ""
+    pub waiting_on: str = ""
+    pub command: str = ""
+    pub started_at: str = ""
+    pub deadline_at: str = ""
+    pub once: bool = false
+    pub restarts: Option<u32> = .None
 }
 
 /// `AgentGetResult.threadCounts`.

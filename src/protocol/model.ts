@@ -340,6 +340,31 @@ export const ThreadProgress = MutableStruct({
 }).annotate({ identifier: "ThreadProgress" });
 export interface ThreadProgress extends Schema.Schema.Type<typeof ThreadProgress> {}
 
+/** Default and longest deadline of a background command, in minutes. */
+export const BACKGROUND_DEADLINE_MINUTES = 30;
+export const BACKGROUND_MAX_DEADLINE_MINUTES = 180;
+
+/**
+ * A command helmd runs for a thread (docs/DESIGN.md "Background commands"), listed until its result
+ * is on its way to the thread. An `idle` thread with one waits on it: it has not finished.
+ */
+export const ThreadBackground = MutableStruct({
+	/** Names the command within its thread (`background.read`, `background.stop`). */
+	id: Schema.String,
+	/** What the thread waits on, for the user: reads after "Waiting on", e.g. "CI for PR #10". */
+	waitingOn: Schema.String,
+	command: Schema.String,
+	/** ISO time it was first started. */
+	startedAt: Schema.String,
+	/** ISO time helmd ends it. Moves on by the time neither helmd nor the command ran. */
+	deadlineAt: Schema.String,
+	/** It must not run twice: never started again after it was killed. */
+	once: Schema.optionalKey(Schema.Boolean),
+	/** How often helmd started it again after it was killed without an exit status. Absent: never. */
+	restarts: Schema.optionalKey(Schema.Finite),
+}).annotate({ identifier: "ThreadBackground" });
+export interface ThreadBackground extends Schema.Schema.Type<typeof ThreadBackground> {}
+
 export const Thread = MutableStruct({
 	/** e.g. "board-12" for thread, "board-agent" for the agent's own thread. */
 	id: Schema.String,
@@ -404,6 +429,11 @@ export const Thread = MutableStruct({
 	progress: Schema.optionalKey(ThreadProgress),
 	/** Set by helmd while the thread is quiet (docs/DESIGN.md "Quiet threads"); see `ThreadQuiet`. */
 	quiet: Schema.optionalKey(ThreadQuiet),
+	/**
+	 * Commands helmd runs for the thread, oldest first; absent when there are none. With state
+	 * `idle` the thread waits on them (its report is held); in any other state they run alongside.
+	 */
+	background: Schema.optionalKey(Schema.mutable(Schema.Array(ThreadBackground))),
 	usage: ThreadUsage,
 	createdAt: Schema.String,
 	updatedAt: Schema.String,

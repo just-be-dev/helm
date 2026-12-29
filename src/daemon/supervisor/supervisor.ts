@@ -23,7 +23,7 @@
  */
 
 import { randomUUID } from "node:crypto";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { extensionEntryPath } from "../../client/ensure-daemon.ts";
 import { cancelDialog } from "../../pi-child/rpc-child.ts";
 import type { PiChild, PiChildEvent, PromptImage, SettledRun } from "../../pi-child/types.ts";
@@ -34,7 +34,7 @@ import {
 	compactionSettings,
 	threadExcludeToolArgs,
 } from "../../protocol/config.ts";
-import { ENV, LEGACY_ENV } from "../../protocol/env.ts";
+import { ENV, LEGACY_ENV, withoutGitRepoEnv } from "../../protocol/env.ts";
 import { ErrorCode, HelmError, invalidState, notFound } from "../../protocol/errors.ts";
 import type {
 	DeliveryMode,
@@ -79,6 +79,7 @@ import {
 	RESUME_AFTER_RESTART_NOTE,
 	type ReportItem,
 	reportMessage,
+	resultMark,
 } from "./messages.ts";
 import { digestsOf } from "./digests.ts";
 import { Mutex } from "./mutex.ts";
@@ -223,6 +224,10 @@ interface ActiveRun {
 	queued: Delivery[];
 	/** User message ids of an interrupted predecessor, answered by this run. */
 	carriedUserIds: string[];
+	/** Background results the run starts with, until Pi accepted its prompt (`Delivery.background`). */
+	starting: Delivery[];
+	/** The user or the agent wrote while the thread waited on a background command: the reply is reported. */
+	answersInWait: boolean;
 	abortReason?: AbortReason;
 	stoppedBy?: Actor;
 	/** For agent runs: the digest when the run started (for `needsYouChanged`). */
@@ -316,6 +321,26 @@ function isStartFailure(error: string | undefined): boolean {
 function runUserIds(run: ActiveRun): string[] {
 	const own = run.deliveries.filter((d) => d.source === "user" && d.messageId).map((d) => d.messageId as string);
 	return [...new Set([...run.carriedUserIds, ...own])];
+}
+
+/** A message someone waits on an answer to, as opposed to helm's own notes. */
+function asksThread(d: Delivery): boolean {
+	return d.source === "user" || d.source === "agent" || d.source === "schedule";
+}
+
+/** Whether the session file holds the result a delivery carries: the run took it before helmd stopped. */
+function deliveredResult(sessionFile: string | undefined, d: Delivery): boolean {
+	if (!sessionFile || !d.background?.length) return false;
+	try {
+		const session = readFileSync(sessionFile, "utf8");
+		return d.background.every((id) => session.includes(resultMark(id)));
+	} catch {
+		return false;
+	}
+}
+
+function carriesBackground(d: Delivery): boolean {
+	return (d.background?.length ?? 0) > 0;
 }
 
 function combine(deliveries: Delivery[]): string {
@@ -564,6 +589,7 @@ export class Supervisor {
 			};
 			if (after.state === "needs_input" && after.needs) event.needs = after.needs;
 			if (after.state === "error" && after.error) event.error = after.error;
+			if (after.background?.length) event.background = after.background;
 			if (after.pause) event.pause = after.pause;
 			if (after.state === "paused" && after.pause?.reason === "restart") event.restart = "paused";
 			if (after.state === "running" && patch.resumedAfterRestart) event.restart = "resumed";
@@ -658,6 +684,99 @@ export class Supervisor {
 		});
 	}
 
+	/**
+	 * Hand a thread the result of its background command `id` (background.ts), exactly once: the
+	 * message is on disk before `commit` (sync) clears the command's entry, and stays there until Pi
+	 * has it. A running turn gets it after its current tool call; an idle thread is woken, through the
+	 * run slots like for any message; a stopped one gets it with its next turn. An agent's result
+	 * counts toward its report wakes. Throws, with nothing done, while helmd shuts down.
+	 */
+	async deliverBackground(threadId: string, id: string, text: string, commit: () => void): Promise<void> {
+		const r = this.runner(threadId);
+		await r.lock.run(async () => {
+			if (this.closing) throw new HelmError(ErrorCode.Unavailable, "helmd is shutting down");
+			const thread = this.thread(threadId);
+			if (r.retired || thread.state === "archived") {
+				commit();
+				return;
+			}
+			const time = new Date(this.clock.now()).toISOString();
+			const d: Delivery = { text, mode: "steer", source: "system", background: [id], time };
+			if (r.run && r.child?.status === "ready") {
+				r.pending.inflight.push(d);
+				this.persist(r);
+				commit();
+				try {
+					this.publishAgentMessage(thread, d, await this.deliverLocked(r, d));
+				} catch (error) {
+					this.log.warn(`${r.id}: background result kept for the next run: ${errorMessage(error)}`);
+				} finally {
+					// deliverLocked put it where it belongs now (the run's queue, the inbox, deferred).
+					r.pending.inflight = r.run ? this.unconsumed(r, r.run) : [];
+					this.persist(r);
+				}
+				return;
+			}
+			const stopped = thread.state === "stopped";
+			if (thread.role === "agent") {
+				const item: ReportItem = {
+					kind: "background",
+					backgroundId: id,
+					threadId,
+					name: thread.name,
+					state: "idle",
+					text,
+					time,
+				};
+				if (stopped) item.quiet = true;
+				r.pending.reports.push(item);
+			} else (stopped ? r.pending.deferred : r.pending.inbox).push(d);
+			this.persist(r);
+			commit();
+			if (!stopped) await this.drainLocked(r);
+		});
+	}
+
+	/** Whether the result of background command `id` is saved for the thread already (helmd stopped before clearing its entry). */
+	hasBackgroundResult(threadId: string, id: string): boolean {
+		const p = this.runner(threadId).pending;
+		return (
+			[...p.inbox, ...p.deferred, ...p.inflight].some((d) => d.background?.includes(id)) ||
+			p.reports.some((item) => item.backgroundId === id)
+		);
+	}
+
+	/** Whether the thread is being archived or deleted. */
+	isRetired(threadId: string): boolean {
+		return this.runners.get(threadId)?.retired === true;
+	}
+
+	/**
+	 * What an idle thread waits on: its background commands, or a result of one that starts its next
+	 * turn already (it ended in the same moment as the turn).
+	 */
+	private waitsInBackground(r: ThreadRunner, stranded: Delivery[] = []): string[] {
+		const thread = this.ctx.store.getThread(r.id);
+		if (!thread || (r.run === undefined && thread.state !== "idle" && thread.state !== "paused")) return [];
+		const coming = [...stranded, ...r.pending.inbox, ...r.attach, ...(r.run?.deliveries ?? [])];
+		return [
+			...(thread.background ?? []).map((b) => b.waitingOn),
+			...(coming.some(carriesBackground) ? ["a background command's result"] : []),
+		];
+	}
+
+	/**
+	 * Environment for a command helmd runs for a thread: the login and secrets its Pi gets, without
+	 * what identifies the Pi process (role, token) or records its shells (`shells.ts`).
+	 */
+	async commandEnv(thread: Thread): Promise<NodeJS.ProcessEnv> {
+		const profile = this.ctx.store.getAgent(thread.agentId)?.profile;
+		const secrets = await materializeProfileSecrets(this.ctx, secretsRegistryOf(this.ctx), profile);
+		const env: NodeJS.ProcessEnv = { ...withoutGitRepoEnv(process.env), ...secrets, ...this.piDirEnv(thread).env };
+		for (const name of [ENV.role, ENV.token, ENV.threadId, ENV.agentId, LEGACY_ENV.agentId]) delete env[name];
+		return { ...env, [ENV.home]: this.ctx.paths.home, [ENV.socket]: this.ctx.paths.socket };
+	}
+
 	private assertDeliverable(thread: Thread): void {
 		if (thread.state === "archived") throw invalidState(`thread ${thread.id} is archived`);
 		const agent = this.ctx.store.getAgent(thread.agentId);
@@ -721,6 +840,7 @@ export class Supervisor {
 			// If the run settled while Pi answered, its finishRun is queued behind us and will look
 			// for this message in Pi's queue (recoverStranded).
 			const current = r.run ?? (run.finished ? undefined : run);
+			if (current && asksThread(d) && thread.background?.length) current.answersInWait = true;
 			if (disposition === "queued" && current) {
 				current.deliveries.push(d);
 				current.queued.push(d);
@@ -1094,8 +1214,16 @@ export class Supervisor {
 				time: new Date(this.clock.now()).toISOString(),
 				reportThreadIds: [...new Set(items.map((item) => item.threadId))],
 			};
+			const results = items.flatMap((item) => (item.backgroundId ? [item.backgroundId] : []));
+			if (results.length > 0) report.background = results;
 			all.push(report);
 			this.publishAgentMessage(thread, report, "started");
+		}
+		// Background results stay on disk until Pi has them: helmd stopping mid-start must not lose one.
+		const results = all.filter(carriesBackground);
+		if (results.length > 0) {
+			r.pending.inflight = [...results];
+			this.persist(r);
 		}
 		this.clearWakeWindow(r); // this run takes everything the window held
 		this.clearIdleTimer(r);
@@ -1104,6 +1232,7 @@ export class Supervisor {
 		try {
 			child = await this.ensureChild(r, thread);
 		} catch (error) {
+			r.pending.inflight = [];
 			this.failStart(r, all, `could not start Pi: ${errorMessage(error)}`);
 			throw new HelmError(ErrorCode.PiError, `${r.id}: could not start Pi: ${errorMessage(error)}`);
 		}
@@ -1112,6 +1241,8 @@ export class Supervisor {
 		const carriedIds = [...new Set([...(carry.userIds ?? []), ...(r.pending.runUserIds ?? [])])];
 		const run = this.newRun(all, carriedIds);
 		if (thread.role === "agent") run.digestBefore = carry.digestBefore ?? this.ctx.store.getDigest(thread.agentId);
+		run.starting = results;
+		run.answersInWait = (thread.background?.length ?? 0) > 0 && all.some(asksThread);
 		r.run = run;
 		this.setRunUserIds(r, run);
 		const resumed = all.some((d) => d.resume);
@@ -1142,8 +1273,13 @@ export class Supervisor {
 			if (r.run === run) r.run = undefined;
 			run.finished = true;
 			run.resolveEnded();
+			r.pending.inflight = [];
 			this.failStart(r, all, `Pi refused the message: ${errorMessage(error)}`);
 			throw new HelmError(ErrorCode.PiError, `${r.id}: Pi refused the message: ${errorMessage(error)}`);
+		}
+		if (run.starting.length > 0) {
+			run.starting = [];
+			this.saveInflight(r);
 		}
 		if (disposition === "handled" && r.run === run && !child.busy) {
 			// An extension consumed the prompt; no run started.
@@ -1257,6 +1393,8 @@ export class Supervisor {
 			deliveries: [...deliveries],
 			queued: [],
 			carriedUserIds,
+			starting: [],
+			answersInWait: false,
 			dialogNoticeSent: false,
 			reportFiles: [],
 			threadTouched: [],
@@ -1286,6 +1424,7 @@ export class Supervisor {
 
 	/** Messages queued into the run that Pi has not consumed, as far as helmd can tell. */
 	private unconsumed(r: ThreadRunner, run: ActiveRun): Delivery[] {
+		if (run.starting.length > 0) return [...run.starting, ...run.queued];
 		if (!r.lastQueue) return [...run.queued]; // no queue_update seen (fake child): assume none consumed
 		const left = [...r.lastQueue.steering, ...r.lastQueue.followUp];
 		return run.queued.filter((d) => {
@@ -1431,8 +1570,11 @@ export class Supervisor {
 	async stopThread(threadId: string, by: Actor): Promise<Thread> {
 		const r = this.runner(threadId);
 		return r.lock.run(async () => {
+			const slept = !r.run && this.waitsInBackground(r).length > 0;
 			await this.stopLocked(r, by);
 			const thread = this.thread(threadId);
+			// Its report was held for the wait, and a background result does not wake a stopped thread.
+			if (slept && by === "user" && thread.state !== "archived") this.reportStop(thread);
 			if (thread.state !== "archived" && thread.state !== "stopped") this.updateThread(threadId, { state: "stopped" });
 			this.armIdleTimer(r);
 			return this.thread(threadId);
@@ -2109,7 +2251,13 @@ export class Supervisor {
 			if (run.abortReason === "stop") {
 				if (run.stoppedBy === "user") this.reportStop(thread);
 			} else if (run.abortReason !== "release") {
-				this.reportThreadRun(r, thread, run, settled, state, statePatch.error);
+				const waits = state === "idle" || state === "paused" ? this.waitsInBackground(r, stranded) : [];
+				if (waits.length > 0 && !run.answersInWait) {
+					// It ended its turn to wait on a background command: not finished. The report of the turn
+					// that takes the result follows, with this run's files.
+					r.reportFiles.push(...run.reportFiles.splice(0));
+					this.log.info(`${r.id}: report held, waiting on ${waits.join("; ")}`);
+				} else this.reportThreadRun(r, thread, run, settled, state, statePatch.error, waits);
 			}
 		} else if (!aborted) {
 			// A failed run with no text still ends the user's wait: the reply carries the error.
@@ -2237,7 +2385,7 @@ export class Supervisor {
 	private threadBusy(threadId: string): boolean {
 		const t = this.ctx.store.getThread(threadId);
 		if (!t || t.state === "archived") return false;
-		if (t.state === "running" || t.state === "needs_input" || t.queuedSince) return true;
+		if (t.state === "running" || t.state === "needs_input" || t.queuedSince || t.background?.length) return true;
 		const r = this.runners.get(threadId);
 		return !!r && (r.run !== undefined || r.pending.inbox.length > 0);
 	}
@@ -2323,6 +2471,7 @@ export class Supervisor {
 		settled: SettledRun | undefined,
 		state: ThreadState,
 		error: string | undefined,
+		waits: string[] = [],
 	): void {
 		const text = settled?.text ?? "";
 		const normalized = normalizeText(text);
@@ -2340,7 +2489,8 @@ export class Supervisor {
 		if (state === "needs_input" && thread.needs) item.needs = thread.needs;
 		if (error) item.error = error;
 		if (run.reportFiles.length > 0) item.files = [...run.reportFiles];
-		const taskNote = this.taskReportNote?.(thread.id, state);
+		if (waits.length > 0) item.waiting = waits;
+		const taskNote = waits.length > 0 ? undefined : this.taskReportNote?.(thread.id, state);
 		if (taskNote) item.task = taskNote;
 		this.guardedReport(r, thread, item, run.deliveries, talkOnly && state !== "needs_input");
 	}
@@ -2645,6 +2795,9 @@ export class Supervisor {
 				const r = this.runner(threadId);
 				// Messages that were inside a Pi process when helmd stopped go out again.
 				if (r.pending.inflight.length > 0) {
+					// Except a background result Pi has already: its session file tells.
+					const sessionFile = this.ctx.store.getThread(threadId)?.sessionFile;
+					r.pending.inflight = r.pending.inflight.filter((d) => !deliveredResult(sessionFile, d));
 					r.pending.inbox.unshift(...r.pending.inflight);
 					r.pending.inflight = [];
 					this.persist(r);

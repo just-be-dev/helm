@@ -26,6 +26,8 @@ export const ROOTS: readonly string[] = [
 	"AgentMcpResult",
 	"SettingsMcpResult",
 	"ThreadReadResult",
+	"BackgroundReadResult",
+	"BackgroundStopResult",
 	"ReplyQuestion",
 	// digests, needs-you items, commands
 	"NeedsYouHistoryResult",
@@ -109,6 +111,7 @@ export const INTEGERS: Readonly<Record<string, "u32" | "u64" | "i64" | "usize" |
 	subscribers: "u32",
 	pending: "u32",
 	"ThreadCounts.total": "u32",
+	"ThreadBackground.restarts": "u32",
 	pid: "u32",
 	version: "u32",
 	line: "u32",

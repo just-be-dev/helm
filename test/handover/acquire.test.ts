@@ -307,6 +307,54 @@ describe("handover.acquire", () => {
 		await refused(B.client.request("handover.acquire", { agentId: "board" }, SLOW), /already runs on this machine/);
 	});
 
+	it(
+		"background commands end on alpha and start again on beta; a once command is reported lost",
+		GIT_HEAVY,
+		async () => {
+			const m = await setup();
+			cloneOnBeta(m);
+			const now = () => new Date("2026-03-02T10:30:00Z");
+			const B = await machine(m.b, now);
+			const A = await machine(m.a, now);
+			await A.client.request("agent.create", { name: "Board", purpose: "p", projectDir: m.projA });
+			await waitFor(() => A.supervisor.thread("board-agent").state === "idle");
+			const { thread } = await A.client.request("thread.start", { agentId: "board", name: "Work", task: "go" });
+			await waitFor(() => A.supervisor.thread(thread.id).state === "idle");
+			await waitFor(() => existsSync(thread.worktree?.path ?? "") && A.supervisor.busyThreads().length === 0);
+			const ran = join(m.root, "ran");
+			const child = await A.child("thread", thread.id);
+			const start = async (command: string, once?: boolean) =>
+				(
+					await child.request("background.start", {
+						command,
+						waitingOn: once ? "the deploy" : "the watch",
+						...(once ? { once } : {}),
+					})
+				).background;
+			const watch = await start(`echo "watch $$" >> ${ran}; sleep 60`);
+			await start(`echo "deploy $$" >> ${ran}; sleep 61`, true);
+			const lines = () => (existsSync(ran) ? readFileSync(ran, "utf8").trim().split("\n") : []);
+			await waitFor(() => lines().length === 2);
+			await A.client.request("handover.release", { agentId: "board", to: "beta" }, SLOW);
+			for (const line of lines()) assert.throws(() => process.kill(Number(line.split(" ")[1]), 0), `${line} is gone`);
+			await new Promise((resolve) => setTimeout(resolve, 1500));
+			assert.equal(lines().length, 2, "alpha does not start them again");
+
+			await B.client.request("handover.acquire", { agentId: "board" }, SLOW);
+			await waitFor(() => lines().length === 3);
+			assert.match(lines()[2] ?? "", /^watch/);
+			const here = B.supervisor.thread(thread.id);
+			assert.deepEqual(
+				here.background?.map((b) => [b.id, b.restarts]),
+				[[watch.id, undefined]],
+			);
+			const told = () => B.world.history(here.sessionFile).filter((x) => /was lost/.test(x.text) && x.role === "user");
+			await waitFor(() => told().length === 1);
+			assert.match(told()[0]?.text ?? "", /the deploy.*moves to another machine/s);
+			assert.equal((await B.client.request("background.stop", { threadId: thread.id, id: watch.id })).stopped, true);
+		},
+	);
+
 	async function releasedToBeta(): Promise<{ m: Machines; B: Harness; id: string }> {
 		const m = await setup("work");
 		const B = await machine(m.b, () => new Date("2026-03-02T09:00:00Z"));

@@ -104,6 +104,7 @@ import {
 } from "./messages.ts";
 import { handoffFileId, handoffMarkdown, handoffMessage, handoffRequestMessage } from "./handoffs.ts";
 import { Mutex } from "./mutex.ts";
+import type { BackgroundCommands } from "./background.ts";
 import type { Scheduler } from "./scheduler.ts";
 import { SeenMessages } from "./seen-messages.ts";
 import type { Actor, Supervisor } from "./supervisor.ts";
@@ -128,6 +129,7 @@ export interface SupervisorParts {
 	supervisor: Supervisor;
 	digests: Digests;
 	scheduler: Scheduler;
+	background: BackgroundCommands;
 }
 
 /** Upper bound on `thread.read` `maxItemChars`: one reply stays a bounded socket line. */
@@ -223,7 +225,7 @@ export interface SupervisorHandlers {
 }
 
 export function registerSupervisorHandlers(ctx: DaemonContext, parts: SupervisorParts): SupervisorHandlers {
-	const { supervisor: sup, digests, scheduler } = parts;
+	const { supervisor: sup, digests, scheduler, background } = parts;
 	const store = ctx.store;
 	const reg = ctx.handlers;
 	/** Serializes thread creation per agent (id allocation, thread limit, worktree). */
@@ -816,7 +818,10 @@ export function registerSupervisorHandlers(ctx: DaemonContext, parts: Supervisor
 		if (agent.state === "archived") return { agent };
 		const now = new Date().toISOString();
 		const archived = store.saveAgent({ ...agent, state: "archived", archivedAt: now, updatedAt: now });
-		for (const thread of store.listThreads({ agentId: agent.id })) await sup.park(thread.id, "helm");
+		for (const thread of store.listThreads({ agentId: agent.id })) {
+			await sup.park(thread.id, "helm");
+			await background.stopAll(thread.id, "Its agent was archived.");
+		}
 		publishAgent(archived, "archived");
 		return { agent: archived };
 	});
@@ -839,6 +844,7 @@ export function registerSupervisorHandlers(ctx: DaemonContext, parts: Supervisor
 		const keptWorktrees: string[] = [];
 		for (const { id } of threads) {
 			await sup.retire(id, "helm");
+			await background.forget(id);
 			const thread = sup.thread(id); // its worktree may have been made meanwhile
 			if (thread.state !== "archived") {
 				const archived = sup.updateThread(thread.id, { state: "archived", archivedAt: now, queuedSince: undefined });
@@ -1395,7 +1401,29 @@ export function registerSupervisorHandlers(ctx: DaemonContext, parts: Supervisor
 	reg.register("thread.stop", async (params, h) => {
 		const thread = scopedThread(h, params.threadId, "write");
 		if (thread.state === "archived") throw invalidState(`thread ${thread.id} is archived`);
+		// Its background commands go on; their results wait for its next turn.
 		return { thread: await sup.stopThread(thread.id, actorOf(h)) };
+	});
+
+	// Background commands (docs/DESIGN.md "Background commands"). An agent reads and stops its threads'
+	// too; it starts them only for itself.
+	const backgroundThread = (h: HandlerContext, threadId: string | undefined): Thread => {
+		const own = h.conn.role === "agent" && (threadId === undefined || threadId === h.conn.threadId);
+		return scopedThread(h, threadId, own ? "read" : "write");
+	};
+	reg.register("background.start", async (params, h) => {
+		const thread = backgroundThread(h, params.threadId);
+		if (thread.id !== h.conn.threadId) throw forbidden("a background command runs for the caller's own thread");
+		return { threadId: thread.id, background: await background.startCommand(thread, params) };
+	});
+	reg.register("background.read", (params, h) =>
+		background.read(backgroundThread(h, params.threadId).id, requireString(params.id, "id")),
+	);
+	reg.register("background.stop", async (params, h) => {
+		const thread = backgroundThread(h, params.threadId);
+		const id = requireString(params.id, "id");
+		const by = thread.id === h.conn.threadId ? "self" : actorOf(h) === "agent" ? "agent" : "user";
+		return { threadId: thread.id, id, stopped: await background.stop(thread.id, id, by) };
 	});
 
 	// Pauses (docs/DESIGN.md "Pause"): one thread, or `all` the caller may touch (the user, from the CLI, the app or
@@ -1484,6 +1512,8 @@ export function registerSupervisorHandlers(ctx: DaemonContext, parts: Supervisor
 	/** Stop and archive a thread (optionally removing its worktree), publish `thread.archived`. */
 	async function archiveThread(before: Thread, dropWorktree: boolean): Promise<Thread> {
 		const { dropped } = await sup.retire(before.id, "helm");
+		// Before the worktree goes: they run in it.
+		await background.forget(before.id);
 		// Its worktree may have been made meanwhile. One that was not is thrown away by `retire`.
 		const thread = sup.thread(before.id);
 		if (dropped.length > 0) ctx.log.info(`${thread.id}: archived with ${dropped.length} undelivered message(s)`);
@@ -1585,6 +1615,8 @@ export function registerSupervisorHandlers(ctx: DaemonContext, parts: Supervisor
 			info.note = branchNote;
 		} else if (thread.heldBy || thread.queuedSince || !RESTING.includes(thread.state)) {
 			info.note = `thread is ${thread.heldBy ? "held by helm open" : thread.queuedSince ? "waiting to run" : thread.state}; archive it when its work is done`;
+		} else if (thread.background?.length) {
+			info.note = `thread waits on ${thread.background.map((b) => b.waitingOn).join("; ")}; archive it when its work is done`;
 		} else if (merged) {
 			info.removable = true;
 			info.note = `thread is ${thread.state} and its work is merged: it will be archived; ${branchNote}`;
@@ -1616,6 +1648,7 @@ export function registerSupervisorHandlers(ctx: DaemonContext, parts: Supervisor
 		let archived = false;
 		if (thread.state !== "archived") {
 			await sup.retire(thread.id, "helm");
+			await background.forget(thread.id);
 			const now = new Date().toISOString();
 			const done = sup.updateThread(thread.id, {
 				state: "archived",

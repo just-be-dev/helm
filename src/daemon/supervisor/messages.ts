@@ -169,9 +169,13 @@ export function movedPartNote(part: string, to: Pick<Agent, "name">): string {
 export interface ReportItem {
 	/**
 	 * `tasks`: not a thread report but helmd telling the agent that tasks became ready (`text` is
-	 * the list); `threadId` is then the agent's own thread. Absent: a thread report.
+	 * the list); `threadId` is then the agent's own thread. `background`: the result of the agent's own
+	 * background command `backgroundId` (`text`). Absent: a thread report.
 	 */
-	kind?: "tasks";
+	kind?: "tasks" | "background";
+	backgroundId?: string;
+	/** What the thread still waits on (background commands): it answered, but has not finished. */
+	waiting?: string[];
 	threadId: string;
 	name: string;
 	state: ThreadState;
@@ -192,7 +196,13 @@ export interface ReportItem {
 	time: string;
 }
 
+/** How the message with a background command's result begins; the id makes it unique in a session. */
+export function resultMark(id: string): string {
+	return `[helm] Background command ${id} `;
+}
+
 function stateLabel(item: ReportItem): string {
+	if (item.waiting && item.state === "idle") return "replied, and still waits";
 	switch (item.state) {
 		case "idle":
 			return "finished its turn";
@@ -217,7 +227,10 @@ function isArtifactEntry(file: string): boolean {
 }
 
 export function reportMessage(items: ReportItem[]): string {
-	const workThread = items.filter((item) => item.kind !== "tasks").length;
+	const results = items.filter((item) => item.kind === "background");
+	// Results alone need no header: each text is a whole `[helm]` message.
+	if (results.length === items.length) return items.map((item) => item.text).join("\n\n");
+	const workThread = items.filter((item) => item.kind === undefined).length;
 	const header =
 		workThread === 0
 			? "[helm] Tasks"
@@ -225,7 +238,11 @@ export function reportMessage(items: ReportItem[]): string {
 				? "[helm] Thread report"
 				: `[helm] Thread reports (${items.length}, batched)`;
 	const blocks = items.map((item) =>
-		item.kind === "tasks" ? `## ${item.quiet ? "Task changes" : "Tasks now ready"}\n\n${item.text}` : threadBlock(item),
+		item.kind === "background"
+			? item.text
+			: item.kind === "tasks"
+				? `## ${item.quiet ? "Task changes" : "Tasks now ready"}\n\n${item.text}`
+				: threadBlock(item),
 	);
 	return [header, ...blocks].join("\n\n");
 }
@@ -233,6 +250,7 @@ export function reportMessage(items: ReportItem[]): string {
 function threadBlock(item: ReportItem): string {
 	const lines = [`## ${item.name} (\`${item.threadId}\`) ${stateLabel(item)}`];
 	if (item.run) lines.push(`Ran on: ${item.run}`);
+	if (item.waiting) lines.push(`Still waiting on: ${item.waiting.join("; ")}. It reports again when that ends.`);
 	if (item.note) lines.push(`Note: ${item.note}`);
 	if (item.needs) lines.push(`Question: ${item.needs}`);
 	if (item.error) lines.push(`Error: ${item.error}`);

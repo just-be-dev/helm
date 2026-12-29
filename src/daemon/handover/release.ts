@@ -32,6 +32,8 @@ import { mailService } from "../mail/gate.ts";
 import type { DeliveredEntry } from "../mail/service.ts";
 import { normalizeRemote, projectRemoteOf } from "../projects.ts";
 import { secretsRegistryOf } from "../secrets/index.ts";
+import type { BackgroundEntry } from "../supervisor/background.ts";
+import { backgroundOf } from "../supervisor/index.ts";
 import type { PendingState } from "../supervisor/pending.ts";
 import type { Supervisor } from "../supervisor/supervisor.ts";
 import { git, pushBranch, pushRemoteName, wipCommit } from "../supervisor/worktrees.ts";
@@ -61,6 +63,8 @@ export interface HandoverFile {
 	 * deliver them again if they are still in the agent's inbox.
 	 */
 	mail?: Record<string, DeliveredEntry>;
+	/** Background commands the target starts again. */
+	background?: BackgroundEntry[];
 }
 
 export function handoverFilePath(ctx: DaemonContext, agentId: string): string {
@@ -127,6 +131,10 @@ export async function releaseAgent(deps: ReleaseDeps, params: HandoverReleasePar
 	let taken: Record<string, PendingState> | undefined;
 	const file = handoverFilePath(ctx, agentId);
 	try {
+		// Background commands end here and start again on the target; one that must not run twice is
+		// reported to its thread instead, with the waiting messages below.
+		const background = (await backgroundOf(ctx)?.suspend(agentId)) ?? [];
+
 		// 3. Thread branches.
 		const branches: HandoverBranch[] = [];
 		for (const thread of ctx.store.listThreads({ agentId, includeArchived: true })) {
@@ -156,6 +164,7 @@ export async function releaseAgent(deps: ReleaseDeps, params: HandoverReleasePar
 			home: ctx.paths.home,
 			...(delivered && Object.keys(delivered).length > 0 ? { mail: delivered } : {}),
 		};
+		if (background.length > 0) handover.background = background;
 		if (agent.projectDir) {
 			handover.projectDir = agent.projectDir;
 			const projectRemote = projectRemoteOf(agent.projectDir);
@@ -173,6 +182,7 @@ export async function releaseAgent(deps: ReleaseDeps, params: HandoverReleasePar
 		// 6. Lease.
 		const lease = await leases.release(agentId, { handoverTo: to });
 		supervisor.endHandover(agentId, { cancelled: false });
+		backgroundOf(ctx)?.moved(agentId);
 
 		// 7. Secrets.
 		secretsRegistryOf(ctx)?.clearCaches();

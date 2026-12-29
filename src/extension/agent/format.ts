@@ -44,6 +44,10 @@ function stateText(thread: Thread): string {
 	if (thread.state === "needs_input" && thread.needs) text += ` (asks: ${firstLine(thread.needs, 200)})`;
 	if (thread.state === "error" && thread.error) text += ` (${firstLine(thread.error, 200)})`;
 	if (thread.queuedSince) text += " (waiting for a slot)";
+	if (thread.background?.length) {
+		const waits = thread.background.map((b) => b.waitingOn).join("; ");
+		text += thread.state === "idle" ? ` (not finished: waiting on ${waits})` : ` (in the background: ${waits})`;
+	}
 	if (thread.heldBy) text += ` (held by ${thread.heldBy})`;
 	return text;
 }

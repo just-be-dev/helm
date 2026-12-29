@@ -153,7 +153,7 @@ export const TaskInfo = MutableStruct({
 export interface TaskInfo extends Schema.Schema.Type<typeof TaskInfo> {}
 
 /** The phase of an active task, from its thread. */
-export function threadPhase(thread: Pick<Thread, "state" | "lastTurnAt"> | undefined): TaskPhase {
+export function threadPhase(thread: Pick<Thread, "state" | "lastTurnAt" | "background"> | undefined): TaskPhase {
 	if (!thread) return "stopped";
 	switch (thread.state) {
 		case "running":
@@ -170,6 +170,8 @@ export function threadPhase(thread: Pick<Thread, "state" | "lastTurnAt"> | undef
 		case "archived":
 			return "reported";
 		case "idle":
+			// Waiting on a background command: it goes on when that ends.
+			if (thread.background?.length) return "running";
 			// Idle before its first turn: it is about to start (or waits for a slot).
 			return thread.lastTurnAt ? "reported" : "running";
 	}
@@ -182,7 +184,7 @@ export function threadPhase(thread: Pick<Thread, "state" | "lastTurnAt"> | undef
 export function taskPhase(
 	task: Task,
 	lookup: (id: string) => Task | undefined,
-	thread: Pick<Thread, "state" | "lastTurnAt"> | undefined,
+	thread: Pick<Thread, "state" | "lastTurnAt" | "background"> | undefined,
 ): TaskPhase {
 	switch (task.status) {
 		case "done":

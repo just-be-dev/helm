@@ -427,6 +427,33 @@ pub struct AvailableModel {
     pub context_window: Option<f64>,
 }
 
+/// `BackgroundReadResult`.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct BackgroundReadResult {
+    pub thread_id: String,
+    pub id: String,
+    pub waiting_on: String,
+    pub command: String,
+    pub running: bool,
+    pub status: String,
+    pub exit_code: Option<i64>,
+    pub started_at: String,
+    pub deadline_at: Option<String>,
+    pub ended_at: Option<String>,
+    pub output: String,
+    pub output_path: String,
+}
+
+/// `BackgroundStopResult`.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct BackgroundStopResult {
+    pub thread_id: String,
+    pub id: String,
+    pub stopped: bool,
+}
+
 /// `ClassifierCandidateStatus`.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
@@ -1785,11 +1812,25 @@ pub struct Thread {
     pub network_error: Option<String>,
     pub progress: Option<ThreadProgress>,
     pub quiet: Option<ThreadQuiet>,
+    pub background: Vec<ThreadBackground>,
     pub usage: ThreadUsage,
     pub created_at: String,
     pub updated_at: String,
     pub last_turn_at: Option<String>,
     pub archived_at: Option<String>,
+}
+
+/// `ThreadBackground`.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ThreadBackground {
+    pub id: String,
+    pub waiting_on: String,
+    pub command: String,
+    pub started_at: String,
+    pub deadline_at: String,
+    pub once: bool,
+    pub restarts: Option<u32>,
 }
 
 /// `AgentGetResult.threadCounts`.

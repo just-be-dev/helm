@@ -14,6 +14,7 @@ import { ActivityTracker } from "./activity.ts";
 import { registerActivityHandlers } from "./activity-handlers.ts";
 import { ActivitySummarizer } from "./activity-summary.ts";
 import { registerArtifactHandlers } from "./artifact-handlers.ts";
+import { BackgroundCommands, type BackgroundOptions } from "./background.ts";
 import { registerCommandHandlers } from "./commands.ts";
 import { Digests } from "./digests.ts";
 import { registerSupervisorHandlers, type SupervisorHandlers } from "./handlers.ts";
@@ -39,6 +40,8 @@ export interface SupervisorPluginOptions extends SupervisorOptions {
 	/** ffprobe and ffmpeg for video artifacts (tests turn them off or point them elsewhere). */
 	videoTools?: VideoTools;
 	/** How often proposed commands' result directories are checked (default 1000 ms). */
+	/** Background commands: tick and kill grace (tests). */
+	background?: BackgroundOptions;
 	commandPollMs?: number;
 	/** How long a run's `pid` must be gone without an `exit` before it counts as lost (tests). */
 	commandPidGoneMs?: number;
@@ -60,7 +63,15 @@ export interface SupervisorPluginOptions extends SupervisorOptions {
 	}) => void;
 }
 
-const running = new WeakMap<DaemonContext, { supervisor: Supervisor; scheduler: Scheduler }>();
+const running = new WeakMap<
+	DaemonContext,
+	{ supervisor: Supervisor; scheduler: Scheduler; background: BackgroundCommands }
+>();
+
+/** The background commands of a running helmd (a handover ends the agent's). */
+export function backgroundOf(ctx: DaemonContext): BackgroundCommands | undefined {
+	return running.get(ctx)?.background;
+}
 
 /** The supervisor of a running helmd, for plugins loaded after it (handover). */
 export function supervisorOf(ctx: DaemonContext): Supervisor | undefined {
@@ -87,7 +98,8 @@ export function supervisorPlugin(options: SupervisorPluginOptions = {}): DaemonP
 			now: supervisor.options.now,
 			tickMs: supervisor.options.schedulerTickMs,
 		});
-		const handlers = registerSupervisorHandlers(ctx, { supervisor, digests, scheduler });
+		const background = new BackgroundCommands(ctx, supervisor, options.background);
+		const handlers = registerSupervisorHandlers(ctx, { supervisor, digests, scheduler, background });
 		const offArtifacts = registerArtifactHandlers(
 			ctx,
 			supervisor,
@@ -123,19 +135,22 @@ export function supervisorPlugin(options: SupervisorPluginOptions = {}): DaemonP
 		const off = ctx.onEvent((event) => {
 			if (event.type !== "daemon.started") return;
 			try {
+				background.load();
 				supervisor.recover(event.interrupted);
 			} catch (error) {
 				ctx.log.error("restart recovery failed", error);
 			}
+			background.start();
 			digests.refreshInProgress();
 			digests.writeGlobal();
 			scheduler.start();
 		});
 
-		running.set(ctx, { supervisor, scheduler });
+		running.set(ctx, { supervisor, scheduler, background });
 		options.onReady?.({ supervisor, scheduler, digests, activity, ctx });
 		return async (shutdown) => {
 			running.delete(ctx);
+			background.dispose();
 			off();
 			offCommands();
 			offBusy();

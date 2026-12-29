@@ -333,6 +333,8 @@ export function threadLifecycle(event: ThreadEvent, state: DispatchState, catchU
 				return [];
 			}
 			if (event.prev !== "running") return [];
+			// It ended its turn to wait on a background command: not finished.
+			if (event.state === "idle" && event.background?.length) return [];
 			const since = known.runningSince;
 			known.runningSince = undefined;
 			if (event.state === "idle") {
