@@ -57,6 +57,7 @@ pub fn show(mut a: helm.App, name: str, data: helm.sample.Data) -> bool fails { 
         "crash-report" | "crash-report-narrow" => "feed"
         "offline" | "dispatch" | "composer" | "composer-markdown" => "mention"
         "waiting" | "waiting-working" | "waiting-several" | "waiting-long" | "waiting-narrow" | "waiting-stopping" | "waiting-only" | "thread-starting" => "activity"
+        "sidebar-marks-working" | "sidebar-marks-working-narrow" => "pulls"
         _ => name
     }
     a.close_side()
@@ -116,6 +117,8 @@ pub fn show(mut a: helm.App, name: str, data: helm.sample.Data) -> bool fails { 
             let _ = a.composer.images.add("pasted image.png", picture(80, 80, 0x32328c, 0x78c8e6))
             typed(mut a, "@b the checkout shows this after the last deploy")
         }
+        "sidebar-marks-working" => marks(mut a)
+        "sidebar-marks-working-narrow" => { marks(mut a); a.window.sidebar = helm.window.SIDEBAR.0 }
         "quote" => {
             a.selection.at = ui.Rect.new(520.0, 420.0, 180.0, 18.0)
             a.quote.note = .Some(helm.quote.Passage { source: "", to: .Agent(helm.quote.ReplyTarget { agent_id: "docs", agent_name: "Docs" }), text: "The install guide is drafted" })
@@ -259,4 +262,28 @@ pub fn says(mut a: helm.App, name: str, data: helm.sample.Data) -> bool fails { 
     if s.limits is .Some(l) { a.limits.logins = .Some(l.logins.clone()) }
     if s.seen is .Some(mark) { a.seen.anchor = .Some(mark.clone()); a.seen.visit_at = a.now }
     true
+}
+
+/// A row for each way quiet and parked stand at a row's end, all with a pull request: beside the working animation, alone,
+/// behind the dot that waits on the user, and rows with neither.
+fn marks(mut a: helm.App) {
+    let .Some(of) = a.digests.get_cloned(0) else { return }
+    let ask = helm.protocol.DigestItem { id: "ask", text: "Which name?", asked_at: .Some("2026-12-02T17:33:00Z") }
+    let all: Vec<helm.protocol.AgentDigest> = []
+    for (name, running, quiet, parked, waits) in [
+        ("Working", 1u32, false, false, false), ("Working, parked", 1, false, true, false), ("Parked", 0, false, true, false), ("Quiet", 0, true, false, false)
+        ("Quiet, parked", 0, true, true, false), ("Waiting, parked", 0, false, true, true), ("Waiting", 0, false, false, true)
+    ] {
+        let d = of.clone()
+        d.agent_id = std.text.lower(name).replace(", ", "-")
+        d.name = name.clone()
+        d.running = running
+        d.agent_thread_state = "idle"
+        d.last_activity_at = .Some(if quiet { "2026-12-02T09:00:00Z" } else { "2026-12-02T17:39:00Z" })
+        d.digest.needs_you = []
+        if parked { d.digest.needs_you.push(helm.protocol.DigestItem { id: "parked", parked_at: .Some("2026-12-02T17:35:00Z"), ..ask.clone() }) }
+        if waits { d.digest.needs_you.push(ask.clone()) }
+        all.push(d)
+    }
+    a.digests = all
 }
