@@ -576,3 +576,19 @@ test "a comment being written follows its passage into a new version" {
         assert panel(r).notes.composer is .Some(c) && c.text == "Say which" && c.version == 4 && c.anchor is .Some(x) && x.start == at + ADDED.len()
     }
 }
+
+test "a click on a card opens it full screen; with ⌘ or ⌥ held, beside the feed" {
+    provide { std.sys.Host } {
+        for (mods, full) in [(ui.Mods {}, true), (ui.Mods { cmd: true }, false), (ui.Mods { opt: true }, false)] {
+            let r = helm.view.rig.Rig.of(helm.sample.open(helm.fixtures.path("blood/sample"), "artifact-cards")?)
+            r.app.a.artifacts.panel = .None
+            r.draw()
+            r.send(.Wheel { x: 700.0, y: 400.0, dy: 3000.0 })
+            // The first card, on its words: away from its button.
+            let at = r.at("artifacts")
+            std.test.assert_eq("the card is drawn", at.w > 0.0, true)
+            r.click_with(at.x + 60.0, at.y + 20.0, mods)
+            std.test.assert_eq("cmd ${mods.cmd}, opt ${mods.opt}: open, and full screen", (r.app.a.artifacts.panel.is_some(), r.app.a.artifacts.full), (true, full))
+        }
+    }
+}
