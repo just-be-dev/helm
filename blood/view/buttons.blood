@@ -82,7 +82,7 @@ fn action<M>(mut v: ui.View<M>, name: str, off: bool, s: Skin, on: bool, radius:
 pub fn button<M>(mut v: ui.View<M>, key: str, label: str, b: Button, move msg: M) { button_with(mut v, key, label, b, move msg) { mut _v => } }
 
 /// A button that opens something: `send` gets where the button is, for [Popup].
-pub fn opener<M>(mut v: ui.View<M>, key: str, label: str, b: Button, send: |ui.Rect| -> M) {
+pub fn opener<M: std.Storable>(mut v: ui.View<M>, key: str, label: str, b: Button, send: |ui.Rect| -> M) {
     button_with(mut v, key, label, b, send(ui.Rect.zero())) { mut v => opens(mut v, send) }
 }
 
@@ -113,7 +113,7 @@ pub fn icon_button<M>(mut v: ui.View<M>, key: str, g: Glyph, label: str, b: Butt
 }
 
 /// An icon button that opens something, as [opener] does.
-pub fn icon_opener<M>(mut v: ui.View<M>, key: str, g: Glyph, label: str, b: Button, send: |ui.Rect| -> M) {
+pub fn icon_opener<M: std.Storable>(mut v: ui.View<M>, key: str, g: Glyph, label: str, b: Button, send: |ui.Rect| -> M) {
     icon_button_with(mut v, key, g, label, b, send(ui.Rect.zero())) { mut v => opens(mut v, send) }
 }
 

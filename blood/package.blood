@@ -2,12 +2,13 @@ Package {
     name: "helm"
     version: "0.1.0"
     entry: "helm.main"
-    toolchain: "0.0.25"
+    toolchain: "0.0.26"
     deps: [
         Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
         Dep { name: "ui.app", source: .Blood, allow_ffi: true }
         Dep { name: "ui.desktop", source: .Blood, allow_ffi: true }
         Dep { name: "objc", source: .Blood, allow_ffi: true }
+        Dep { name: "motion", source: .Blood }
         Dep { name: "ui.doc", source: .Blood }
         Dep { name: "ui.tokens", source: .Blood }
         Dep { name: "md", source: .Blood }

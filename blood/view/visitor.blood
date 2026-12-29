@@ -9,7 +9,7 @@ fn visitor_title(id: u64) -> str { "Helm visitor $id" }
 const PILL_TITLE: str = "Helm visitors"
 
 fn overlay(at: helm.visitor.stage.Area) -> ui.app.WindowSpec {
-    ui.app.WindowSpec { kind: .OverlayHud { size: ui.app.Size { w: at.w, h: at.h }, origin: .Some(ui.app.Point { x: at.x, y: at.y }), level: .Floating }, capacity: 512 }
+    ui.app.WindowSpec { kind: .OverlayHud { size: ui.Size { w: at.w, h: at.h }, origin: .Some(ui.app.Point { x: at.x, y: at.y }), level: .Floating }, capacity: 512 }
 }
 
 /// Declares the windows of those who are here, and the timer for their next frame.

@@ -80,7 +80,7 @@ fn zoom_corner<M: std.Storable>(mut v: ui.View<M>, w: f32, h: f32, zoom: helm.di
 }
 
 /// −, the level, +, Fit, and what opens it on its own.
-pub fn zoom_bar<M>(mut v: ui.View<M>, key: str, level: u64, expand: bool, send: |ZoomPress| -> M) {
+pub fn zoom_bar<M: std.Storable>(mut v: ui.View<M>, key: str, level: u64, expand: bool, send: |ZoomPress| -> M) {
     let st = v.style(ui.Style { radius: 8.0, bg: .Some(ink(v, LAYER)), border: .Some(ink(v, EDGE_STRONG)), border_w: 1.0, blocks_input: true })
     v.row(key, ui.Box { w: .Hug, h: .Hug, align: .Center, gap: 2.0, pad: ui.Insets.all(2.0), style: st }) { mut v =>
         icon_button(mut v, "out", .Dash, "Zoom out", Button { kind: .Ghost, size: .Regular }, send(.Out))

@@ -1,7 +1,7 @@
 #!/bin/sh
 # Runs `blood` on the app in blood/ as a member of a checkout of Blood itself: `scripts/blood-linux.sh test apps/helm`,
 # `scripts/blood-linux.sh build helm.main -o /tmp/helm`. On Linux everything needs that: with Blood 0.0.23 `ui` didn't
-# compile there as an outside dependency (its inline assembly is refused), and 0.0.25 has not been tried.
+# compile there as an outside dependency (its inline assembly is refused), and 0.0.25 and 0.0.26 have not been tried.
 # On a Mac, run `blood` in blood/ instead: check, build and `test .` work there, only `lint` refuses seven functions of
 # Blood's own `objc` package.
 #

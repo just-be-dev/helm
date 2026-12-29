@@ -269,8 +269,8 @@ pub fn text_area<M>(mut v: ui.View<M>, key: str, a: Area, k: AreaLook, send: |mo
     }
     if k.disabled { return }
     // `View.on_input` written out: its closure can't use `v`, and only `v` can measure text.
-    if !ui.engine.mark_input_last(mut v) { return }
-    let .Some(e) = ui.engine.take_input_event(mut v) else { return }
+    if !ui.engine.mark_input_last(mut v, ui.InputMask.all()) { return }
+    let .Some(e) = ui.engine.take_input_event(mut v, ui.InputMask.all()) else { return }
     let act = react(mut v, a, k, s, e)
     // A letter is this field's, never a shortcut of what is around it.
     let letter = e.kind is .Key { key: .Char { .. }, .. } && !e.mods.cmd && !e.mods.ctrl
