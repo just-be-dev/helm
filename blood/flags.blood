@@ -1,0 +1,77 @@
+/// The command line of `helm-blood`. Read before anything else, so `--help` and a flag that isn't one never open a window.
+///
+/// Ported from the arguments of `app/src/main.rs`; the Rust app's other ones belong to Rune's tooling.
+namespace helm.flags
+
+/// What `--help` prints.
+pub const HELP: str = "Helm's window, on the helmd that runs.
+
+Usage: helm-blood [options]
+
+  --sample                 show made-up data, without helmd (or HELM_SAMPLE=1)
+  --scene NAME             show one state of the made-up data
+  --list-scenes            print the names of the scenes, and stop
+  --headless-render FILE   draw one picture into FILE (.png) and stop, without a window;
+                           of the sample, unless HELM_SAMPLE=0
+  --size WxH               how large the window opens, such as 900x700
+  --light                  use the light theme
+  -h, --help               print this, and stop
+"
+
+/// What to do, as the command line has it.
+@derive(Eq, Show) pub struct Flags {
+    pub help: bool = false
+    pub list_scenes: bool = false
+    pub sample: bool = false
+    pub scene: str = ""
+    /// Draws one picture and stops. Blood's own host writes the file.
+    pub snap: bool = false
+    pub light: bool = false
+    pub size: Option<(f32, f32)> = .None
+}
+
+/// An argument that means nothing here: what is wrong with it.
+@derive(Eq, Show) pub struct Wrong { pub why: str }
+
+/// `args`: what follows the program's name.
+pub fn parse(args: Vec<str>) -> Flags fails { Wrong } {
+    let out = Flags {}
+    let i: u64 = 0
+    while i < args.len() {
+        let flag = args[i].clone()
+        i += 1
+        match flag {
+            "--help" | "-h" => out.help = true
+            "--list-scenes" => out.list_scenes = true
+            "--sample" => out.sample = true
+            "--light" => out.light = true
+            "--scene" | "--size" | "--headless-render" | "--frames" => {
+                if i >= args.len() || args[i].is_empty() || args[i].starts_with("--") { fail Wrong { why: "$flag needs a value" } }
+                let value = args[i].clone()
+                i += 1
+                match flag {
+                    "--scene" => out.scene = value
+                    "--size" => out.size = .Some(size(value)?)
+                    "--headless-render" => out.snap = true
+                    // How long Blood's host runs for a picture.
+                    _ => {}
+                }
+            }
+            // macOS and its tools add these to an app they open: `-psn_0_123`, `-NSDocumentRevisionsDebugMode YES`.
+            _ if flag.starts_with("-psn_") => {}
+            _ if flag.starts_with("-NS") || flag.starts_with("-Apple") => i += 1
+            _ => fail Wrong { why: "there is no option $flag" }
+        }
+    }
+    out
+}
+
+/// "900x700", in points.
+fn size(s: str) -> (f32, f32) fails { Wrong } {
+    let parts = s.split("x")
+    if parts.len() == 2 {
+        let (w, h) = (std.num.parse_u64(parts[0]) ?? 0, std.num.parse_u64(parts[1]) ?? 0)
+        if w > 0 && h > 0 { return (w.to_f32(), h.to_f32()) }
+    }
+    fail Wrong { why: "--size needs a width and a height, such as 900x700, and not $s" }
+}

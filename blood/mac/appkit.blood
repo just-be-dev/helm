@@ -29,6 +29,11 @@ pub extern service AppKit {
     @objc("isKindOfClass:") priv fn is_a(o: Obj, c: objc.ObjcClass) -> bool
     fn associate(o: Obj, key: objc.ObjcSel, value: Option<Obj>, policy: u64) = "objc_setAssociatedObject"
     fn associated(o: Obj, key: objc.ObjcSel) -> Option<Obj> = "objc_getAssociatedObject"
+    @c_symbol("helm_mac_reopened") priv fn reopened_fn() -> std.ffi.CFn<fn(Obj, objc.ObjcSel, Obj, bool) -> bool>
+    /// What [reopened] took the place of: Blood's own answer.
+    @objc("helmReopen:visible:") priv fn blood_reopen(delegate: Obj, app: Obj, visible: bool) -> bool
+    fn method(c: objc.ObjcClass, name: objc.ObjcSel) -> Option<Obj> = "class_getInstanceMethod"
+    fn swap_methods(a: Obj, b: Obj) = "method_exchangeImplementations"
     fn add_method(c: objc.ObjcClass, name: objc.ObjcSel, body: objc.Imp, types: std.ffi.CStr) -> bool = "class_addMethod"
 
     @objc("stringWithUTF8String:") priv fn string(c: objc.ObjcClass, s: std.ffi.CStr) -> Option<Obj>
@@ -55,6 +60,7 @@ pub extern service AppKit {
     @objc("submenu") priv fn submenu(item: Obj) -> Option<Obj>
     @objc("itemWithTag:") priv fn tagged(menu: Obj, tag: i64) -> Option<Obj>
     @objc("addItem:") priv fn add_item(menu: Obj, item: Obj)
+    @objc("insertItem:atIndex:") priv fn insert_item(menu: Obj, item: Obj, at: i64)
     @objc("separatorItem") priv fn separator(c: objc.ObjcClass) -> Obj
     @objc("initWithTitle:action:keyEquivalent:") priv fn init_item(item: Obj, title: Obj, action: Option<objc.ObjcSel>, key: Obj) -> Obj
     @objc("setKeyEquivalentModifierMask:") priv fn set_mods(item: Obj, mask: u64)
@@ -104,6 +110,7 @@ pub extern service AppKit {
 priv const FILES: str = "NSFilenamesPboardType"
 /// A menu item's tag is this plus its place in [ITEMS]; Blood's own items have no tag.
 priv const TAG: i64 = 4000
+priv const ABOUT: i64 = 3999
 /// `NSEventModifierFlag…`
 priv const SHIFT: u64 = 1 << 17
 priv const OPTION: u64 = 1 << 19
@@ -179,6 +186,34 @@ priv fn add_items() needs { AppKit, objc.Runtime } {
     }
 }
 
+/// "About", which Blood's app menu lacks, at its top.
+priv fn add_about(title: str) needs { AppKit, objc.Runtime } {
+    let Option.Some(menu) = menu_titled(title) else { return }
+    if AppKit.tagged(menu, ABOUT) is .Some { return }
+    let item = AppKit.init_item(AppKit.alloc(AppKit.menu_item_class()), string("About $title"), .Some(sel(c"orderFrontStandardAboutPanel:")), string(""))
+    AppKit.set_tag(item, ABOUT)
+    AppKit.insert_item(menu, item, 0)
+    AppKit.insert_item(menu, AppKit.separator(AppKit.menu_item_class()), 1)
+}
+
+/// The Dock icon was clicked, or the app opened again: Blood's app delegate hears it, and its loop tells nobody. So
+/// [reopened] takes that method's place, says so in [events], and asks Blood's, which wakes the loop. Once.
+priv fn hear_reopen() needs { AppKit, objc.Runtime } {
+    let Option.Some(d) = AppKit.delegate(the_app()) else { return }
+    let (class, ours) = (AppKit.class(d), sel(c"helmReopen:visible:"))
+    let Option.Some(theirs) = AppKit.method(class, sel(c"applicationShouldHandleReopen:hasVisibleWindows:")) else { return }
+    let Option.Some(f) = objc.Imp.from_c_fn(AppKit.reopened_fn()) else { return }
+    if !AppKit.add_method(class, ours, f, c"B@:@B") { return }
+    if AppKit.method(class, ours) is .Some(added) { AppKit.swap_methods(theirs, added) }
+}
+
+@c_fn("helm_mac_reopened") pub fn reopened(this: Obj, name: objc.ObjcSel, app: Obj, visible: bool) -> bool {
+    provide { AppKit, objc.Runtime } {
+        tell(REOPEN)
+        if std.os.target() is .MacOs { AppKit.blood_reopen(this, app, visible) } else { true }
+    }
+}
+
 /// AppKit sends a drag over a window to the window's delegate when that has the methods for it.
 /// Blood's has none, so they are added to its class. No view of ours goes over Blood's: its host
 /// treats a view above its own as one that takes the mouse and the keys.
@@ -199,14 +234,14 @@ priv fn accept_drops(window: Obj) needs { AppKit, objc.Runtime } {
 
 /// `NSDragOperationCopy`: the pointer shows the plus.
 @c_fn("helm_mac_drag_entered") pub fn drag_entered(this: Obj, name: objc.ObjcSel, drag: Obj) -> u64 {
-    provide { AppKit, objc.Runtime } { tell_over(OVER) }
+    provide { AppKit, objc.Runtime } { tell(OVER) }
     1
 }
 
-@c_fn("helm_mac_drag_left") pub fn drag_left(this: Obj, name: objc.ObjcSel, drag: Obj) { provide { AppKit, objc.Runtime } { tell_over("left") } }
+@c_fn("helm_mac_drag_left") pub fn drag_left(this: Obj, name: objc.ObjcSel, drag: Obj) { provide { AppKit, objc.Runtime } { tell("left") } }
 
-/// A list of one word is files held over the window ([OVER]) or gone again.
-priv fn tell_over(word: str) needs { AppKit, objc.Runtime } {
+/// A list of one word is a click on the Dock icon ([REOPEN]), or files held over the window ([OVER]) or gone again.
+priv fn tell(word: str) needs { AppKit, objc.Runtime } {
     if !(std.os.target() is .MacOs) { return }
     let said = AppKit.array(AppKit.array_class())
     AppKit.add(said, string(word))
@@ -214,6 +249,7 @@ priv fn tell_over(word: str) needs { AppKit, objc.Runtime } {
 }
 
 priv const OVER: str = "over"
+priv const REOPEN: str = "reopen"
 
 @c_fn("helm_mac_drop_wanted") pub fn drop_wanted(this: Obj, name: objc.ObjcSel, drag: Obj) -> bool { true }
 
@@ -248,7 +284,10 @@ priv fn read_event(o: Obj) -> Option<Event> needs { AppKit } {
         let at = AppKit.location_in(o, view)
         return if by == 0.0 { .None } else { .Some(.Pinch { by, x: at.x, y: if AppKit.is_flipped(view) { at.y } else { AppKit.frame(view).size.height - at.y } }) }
     }
-    if AppKit.count(o) == 1 { return .Some(.Over(AppKit.utf8(AppKit.at(o, 0)) == .Some(OVER))) }
+    if AppKit.count(o) == 1 {
+        let word = AppKit.utf8(AppKit.at(o, 0)) ?? ""
+        return .Some(if word == REOPEN { .Reopen } else { .Over(word == OVER) })
+    }
     let (files, p) = (AppKit.at(o, 0), AppKit.point(AppKit.at(o, 1)))
     let paths: Vec<str> = []
     for i in 0..AppKit.count(files) { if AppKit.utf8(AppKit.at(files, i)) is .Some(path) { paths.push(path) } }
@@ -260,7 +299,9 @@ pub layer Window.AppKit: Window needs { AppKit, objc.Runtime, objc.AutoreleasePo
         if !(std.os.target() is .MacOs) { return false }
         objc.with_autorelease_pool() {
             let Option.Some(window) = window_titled(title) else { return false }
+            add_about(title)
             add_items()
+            hear_reopen()
             accept_drops(window)
             if AppKit.content(window) is .Some(view) {
                 AppKit.add_recognizer(view, AppKit.init_pinch(AppKit.alloc(AppKit.pinch_class()), events(), sel(c"addObject:")))

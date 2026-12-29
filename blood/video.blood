@@ -293,13 +293,14 @@ pub fn Video.range_mark(v: Video, a: f64, b: f64) -> helm.protocol.ArtifactVideo
     helm.protocol.ArtifactVideoMark { range: .Some(helm.protocol.VideoRange { start, end: std.num.max(a, b) }), ..v.moment(start) }
 }
 
-/// A mark on line `i` of the transcript: its time, its scene and the words. `edit`: the words it should have.
-pub fn Video.line_mark(v: Video, i: u64, words: str, move edit: Option<str>) -> Option<helm.protocol.ArtifactVideoMark> {
-    if i >= v.lines.len() { return .None }
-    let l = v.lines[i]
-    let out = helm.protocol.ArtifactVideoMark { range: .Some(helm.protocol.VideoRange { start: l.start, end: std.num.max(l.end, l.start) }), ..v.moment(l.start) }
+/// A mark on the lines from `first` to `last` of the transcript: their time, the scene and the words. `edit`: the words
+/// the line should have.
+pub fn Video.line_mark(v: Video, first: u64, last: u64, words: str, move edit: Option<str>) -> Option<helm.protocol.ArtifactVideoMark> {
+    if first > last || last >= v.lines.len() { return .None }
+    let l = v.lines[first]
+    let out = helm.protocol.ArtifactVideoMark { range: .Some(helm.protocol.VideoRange { start: l.start, end: std.num.max(v.lines[last].end, l.start) }), ..v.moment(l.start) }
     if l.scene.is_some() { out.scene = l.scene.clone() }
-    out.transcript = .Some(helm.protocol.VideoTranscriptMark { segment: i, r#quote: helm.text.words(words), edit })
+    out.transcript = .Some(helm.protocol.VideoTranscriptMark { segment: first, last: if last > first { .Some(last) } else { .None }, r#quote: helm.text.words(words), edit })
     .Some(out)
 }
 
@@ -367,6 +368,17 @@ pub fn line_notes(n: helm.annotate.Notes, i: u64, shown: u32) -> (Option<helm.pr
     (queued, others)
 }
 
+/// The lines of the transcript with words selected in them, the first and the last, and the words.
+pub fn picked(sel: helm.selection.Selection, docs: helm.doc.Docs) -> Option<(u64, u64, str)> {
+    if sel.parts.is_empty() {
+        let (i, (from, to)) = (helm.documents.line_of(sel.doc)?, sel.within(sel.doc)?)
+        return .Some((i, i, docs.of(sel.doc).copied(from, to)))
+    }
+    let (lines, words): (Vec<u64>, Vec<str>) = ([], [])
+    for p in sel.parts { if p.from < p.to && helm.documents.line_of(p.doc) is .Some(i) { lines.push(i); words.push(docs.of(p.doc).copied(p.from, p.to)) } }
+    if lines.is_empty() { .None } else { .Some((lines[0], lines[lines.len() - 1], std.text.join(words, " "))) }
+}
+
 /// Whether the edit says something new.
 pub fn Video.changed(v: Video) -> bool { v.edit is .Some(e) && e.segment < v.lines.len() && helm.text.words(e.text) != helm.text.words(v.lines[e.segment].text) }
 
@@ -409,7 +421,12 @@ pub fn look(mut a: helm.App) {
         if p.got is .Some(got) && !(p.video is .Some(v) && v.path == got.path) { p.video = .Some(Video.of(got)) }
         // helmd refused a queued edit: its words are in the field again.
         let refused = p.notes.refused.take()
-        if refused is .Some(m) && m.transcript is .Some(t) { helm.change(mut p.video) { mut v => v.edit = .Some(LineEdit { segment: t.segment, text: t.edit.clone() ?? "" }) } }
+        if refused is .Some(m) && m.transcript is .Some(t) {
+            // One queued before is still there: it is that which is changed.
+            let before = line_notes(p.notes, t.segment, if p.got is .Some(g) { g.version.version } else { 0 }).0
+            let draft: Option<str> = if before is .Some(c) { .Some(c.id.clone()) } else { .None }
+            helm.change(mut p.video) { mut v => v.edit = .Some(LineEdit { segment: t.segment, text: t.edit.clone() ?? "", draft: draft.clone() }) }
+        }
     }
     // The comments read like a chat: the newest is in view when they open and when one is added.
     let chat = ""
@@ -453,14 +470,14 @@ pub fn on(mut a: helm.App, move msg: Msg) {
         .Tab(tab) => v.tab = tab
         .Line(i) => if i < v.lines.len() { v.picked = .Some(i); v.followed = .Some(i); v.seek(v.lines[i].start) }
         .CommentLine(i) => if i < v.lines.len() {
-            // On the words selected in it, or all of them.
-            let (doc, words) = (a.docs.of(helm.documents.line(i)), v.lines[i].text.clone())
-            if selected.within(doc.id) is .Some((from, to)) { words = doc.copied(from, to) }
-            v.picked = .Some(i)
+            // On the words selected, when this line has some of them, or on all of the line.
+            let (first, last, words) = (i, i, v.lines[i].text.clone())
+            if picked(selected, a.docs) is .Some((begin, end, some)) && begin <= i && i <= end { first = begin; last = end; words = some }
+            v.picked = .Some(first)
             v.edit = .None
-            v.seek(v.lines[i].start)
+            v.seek(v.lines[first].start)
             a.selection = selected.none()
-            if v.line_mark(i, words, .None) is .Some(m) && p.on() is .Some(on) {
+            if v.line_mark(first, last, words, .None) is .Some(m) && p.on() is .Some(on) {
                 p.notes.start_video(on, m.clone())
                 if p.notes.composer is .Some(c) && c.video == .Some(m.clone()) && c.text.is_empty() && take_snapshot(mut a, v, m) { p.notes.composer = .Some(helm.annotate.Composer { snapshot: .Pending, ..c.clone() }) }
                 a.reader.focus = .Some(.Comment)
@@ -481,7 +498,7 @@ pub fn on(mut a: helm.App, move msg: Msg) {
         }
         .CancelEdit => v.edit = .None
         .QueueEdit => if v.changed() && v.edit.take() is .Some(e) {
-            if v.line_mark(e.segment, v.lines[e.segment].text, .Some(helm.text.words(e.text))) is .Some(m) && p.on() is .Some(on) { p.notes.queue_line(on, m, e.draft, a.now) }
+            if v.line_mark(e.segment, e.segment, v.lines[e.segment].text, .Some(helm.text.words(e.text))) is .Some(m) && p.on() is .Some(on) { p.notes.queue_line(on, m, e.draft, a.now) }
         }
         .Whole(on) => { v.whole = on; v.mark = .None; v.typed_at = .None }
         .Ask(on) => v.ask = .Some(on)

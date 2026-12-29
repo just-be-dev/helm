@@ -48,10 +48,12 @@ pub fn bind<M: std.Clone>(mut v: ui.View<M>, send: |Command| -> M) {
     Over(bool)
     /// Two fingers moved apart (above 0) or together since the last one: 0.1 is a tenth larger. Where, as for a drop.
     Pinch { by: f64, x: f64, y: f64 }
+    /// The Dock icon was clicked, or the app was opened again.
+    Reopen
 }
 
 pub service Window {
-    /// Adds the menu items and starts listening for drops and pinches on the window with this title.
+    /// Adds the menu items and starts listening for the Dock icon, and for drops and pinches on the window with this title.
     /// False when there is no such window, or no Mac.
     fn hook(title: str) -> bool
     /// Greys a menu item out, or brings it back.

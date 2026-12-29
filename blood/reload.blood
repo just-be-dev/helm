@@ -256,6 +256,9 @@ pub struct Reload {
 
 pub fn Reload.new(path: str, marker: str) -> Reload { Reload { path: path.clone(), marker: marker.clone() } }
 
+/// Whether drafts are kept at all: not on the sample.
+pub fn Reload.keeps(r: Reload) -> bool { !r.path.is_empty() }
+
 /// On every change of the app's state: notices a draft changing at once, so the busy marker is up before the installer
 /// looks.
 pub fn Reload.note(mut r: Reload, drafts: Restore, busy: Busy, now: i64) needs { std.sys.Fs } {

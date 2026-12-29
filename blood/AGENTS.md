@@ -26,6 +26,8 @@ Linux `scripts/blood-linux.sh test apps/helm` (it says what it needs).
   from the fonts' own widths (`helm.advance`), `helm.selection` is what of it is selected, and `document(..)` in
   `view/document.blood` draws it and answers the pointer. Text that is read, not typed, is drawn with these.
   `helm.text_gallery.main` shows all of it.
+- `helm.flags`: the command line. `--list-scenes` prints `helm.sample.SCENES`, one per scene of the Rust app; a test opens
+  each of them.
 - `helm.markup`: Annotate UI, which marks parts of the window and sends them to the Helm agent. `view/markup.blood` draws
   it; `view/pick.blood` finds what is under the pointer in the scene just drawn and takes the pictures. A part is named by
   its keys, which Blood UI keeps only as hashes: a new part worth naming goes in `KEYS` there.
@@ -36,8 +38,8 @@ Linux `scripts/blood-linux.sh test apps/helm` (it says what it needs).
   The main pane's pages (Settings, an agent's settings, Costs, Characters) are made of `page.blood`'s pieces;
   `helm.main --scene NAME` shows one of `helm.sample_settings.PAGES`. Their open dropdown is `App.dropdown`
   (`helm.dropdown`), their text areas `App.typing` (`helm.typing`).
-- `mac/`: `namespace helm.mac`, what the Mac does that Blood's window doesn't: menu bar items, drops, pinches, system
-  questions, banners, playing videos. `mac/bridge.blood` turns them into messages after each turn; `mac/player.blood`
+- `mac/`: `namespace helm.mac`, what the Mac does that Blood's window doesn't: menu bar items, clicks on the Dock icon,
+  drops, pinches, system questions, banners, playing videos. `mac/bridge.blood` turns them into messages after each turn; `mac/player.blood`
   hands the player what `helm.video` wants and takes its frames as textures. Tests use the `Quiet` layers. `helm.mac.tryout.main` is a window for trying it by hand on a Mac.
 
 ## Porting

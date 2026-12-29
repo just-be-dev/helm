@@ -120,10 +120,45 @@ test "menu items, drops, the app in front and banner clicks become messages" {
         a.review = .Some(helm.review.Review { thread_id: "t" })
         b.show_items("Helm", a)
         assert helm.mac.Window.next() == .Some(.Menu(.Find)) && helm.mac.Window.next() == .Some(.Menu(.Expand)) && helm.mac.Window.next() is .None
+        // The Dock icon brings a closed window back; until then Helm is not what the user looks at, whichever app is in front.
+        a.closed = true
+        helm.mac.Window.enable(.Find, true)
+        assert b.heard(a) == [helm.Msg.Focused(false), .Reopen, .Menu(.Find)]
+        a.closed = false
         // ⌥ lifts Annotate UI off the app while it picks.
         helm.update(mut a, .Focused(false), 0)
         assert b.heard(a).is_empty()
         helm.update(mut a, .Markup(.Toggle), 0)
         assert b.heard(a) == [helm.Msg.Markup(.Through(true))]
+    }
+}
+
+/// A Mac in front of everything, on which somebody clicks the Dock icon.
+layer Window.Clicked: helm.mac.Window {
+    let left: std.sync.Shared<std.sync.Mutex<Vec<helm.mac.Event>>> = std.sync.Shared.new_mutex<Vec<helm.mac.Event>>([.Reopen])
+
+    fn hook(title: str) -> bool { true }
+    fn enable(command: helm.mac.Command, on: bool) {}
+    fn next() -> Option<helm.mac.Event> { std.sync.Shared.with_mutex<Vec<helm.mac.Event>, Option<helm.mac.Event>>(left, |mut e: Vec<helm.mac.Event>| (try e.pop()).ok()) }
+}
+
+test "closing the window hides it and Helm goes on; the Dock icon brings it back" {
+    provide { std.sys.Host, Window.Clicked, helm.mac.System.Quiet, ui.desktop.Host.Memory } {
+        let (b, a) = (helm.mac.Bridge.new(), helm.App.new())
+        helm.update(mut a, .Close, 1000)
+        assert a.closed && !a.focused && a.effects.is_empty()
+        // Without its window Helm is not in front, although macOS says so.
+        let heard = b.heard(a)
+        assert heard == [helm.Msg.Reopen]
+        for m in move heard { helm.update(mut a, m, 1000) }
+        assert !a.closed && b.heard(a) == [helm.Msg.Focused(true)]
+        // So does a banner, or a visitor, which opens its item as a banner does.
+        helm.update(mut a, .Close, 1000)
+        helm.update(mut a, .Banner(.Focus), 1000)
+        assert !a.closed
+        // A reload keeps it closed.
+        helm.update(mut a, .Close, 1000)
+        a.forget()
+        assert a.closed
     }
 }

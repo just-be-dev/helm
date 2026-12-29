@@ -4,7 +4,8 @@
 /// - The menu bar: Helm's items (`mac/mac.blood`) run their messages, and those with nothing to do are grey.
 /// - Files dropped on the window go to the composer, or to the Sounds page; its edge is lit while they are held there.
 /// - A pinch zooms the diagram or the image under it.
-/// - Whether Helm is the app in front, which decides what makes a sound and what notifies (`Msg.Focused`).
+/// - A click on the Dock icon brings a closed window back.
+/// - Whether Helm is the app in front with its window open, which decides what makes a sound and what notifies (`Msg.Focused`).
 /// - ⌥ held while Annotate UI picks lifts it off the app (`helm.markup`).
 /// - A click on a banner opens what it told of (`Msg.Banner`).
 /// - Reduce Motion, and "Play user interface sound effects", as they are switched.
@@ -54,13 +55,18 @@ fn Bridge.show_items(mut b: Bridge, title: str, a: helm.App) needs { Window } {
 /// What happened since the last turn, as messages.
 fn Bridge.heard(b: Bridge, a: helm.App) -> Vec<helm.Msg> needs { Window, System, ui.desktop.Host } {
     let out: Vec<helm.Msg> = []
-    let active = System.active()
+    let active = System.active() && !a.closed
     if active != a.focused { out.push(.Focused(active)) }
     if a.markup.on && a.markup.draft.picking { let held = System.option_held(); if held != a.markup.through && (!held || a.markup.draft.editing.is_none()) { out.push(.Markup(.Through(held))) } }
     while clicked() is .Some(target) { out.push(.Banner(target)) }
     while Window.next() is .Some(e) {
         match e {
-            .Menu(command) => out.push(.Menu(command))
+            .Menu(command) => {
+                // What it does is seen in the window.
+                if a.closed { out.push(.Reopen) }
+                out.push(.Menu(command))
+            }
+            .Reopen => out.push(.Reopen)
             .Drop { paths, .. } => out.push(if a.view == .Settings && a.sounds_page.open { .Sounds(.Import(paths.clone())) } else { .Composer(.Drop(paths.clone())) })
             .Over(on) => out.push(if a.view == .Settings && a.sounds_page.open { .Sounds(.Over(on)) } else { .Composer(.DragOver(on)) })
             .Pinch { by, x, y } => out.push(.Reader(.Pinch { by, x, y }))

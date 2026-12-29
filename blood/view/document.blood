@@ -105,6 +105,8 @@ pub fn read(d: helm.doc.Doc, w: f32, look: helm.layout.Look, sel: helm.selection
         }
         .Move if mine && sel.dragging => {
             let to = sel.drag(d, helm.layout.place(d, blocks(d, w, look, o, e.y), e.x, e.y))
+            // The window's loop knows what is there (`across`).
+            if e.y < 0.0 || e.y > e.rect.h { to.parts = sel.parts.clone(); to.outside = .Some((e.rect.x + e.x, e.rect.y + e.y)) }
             if to == sel { .Take } else { chosen(to) }
         }
         .Move => {
