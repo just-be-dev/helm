@@ -1,4 +1,4 @@
-// `mise run app:try <script>… [--out DIR] [--names]`: runs the real Blood app (blood/out/release/helm-blood) on its
+// `mise run app:try <script>… [--out DIR] [--names]`: runs the real app (blood/out/release/helm-app) on its
 // made-up data with its windows off screen, does what the script says, and saves a picture of each window after each
 // step. blood/AGENTS.md "Trying the app" has the steps. The app's half is off_screen.m.
 //
@@ -37,7 +37,7 @@ import {
 } from "./steps.ts";
 
 const REPO = realpathSync(resolve(import.meta.dirname, "../.."));
-const APP = join(REPO, "blood/out/release/helm-blood");
+const APP = join(REPO, "blood/out/release/helm-app");
 const OUT = join(REPO, "blood/out/try");
 /** How long a step waits for what it names, or expects, to be there. */
 const PATIENCE = 3000;
@@ -355,7 +355,7 @@ async function run(name: string, script: Script, out: string, names: boolean): P
 		console.log(line);
 		appendFileSync(join(dir, "log.txt"), `${line}\n`);
 	};
-	log(`${name}: helm-blood --sample ${script.options.join(" ")}`);
+	log(`${name}: helm-app --sample ${script.options.join(" ")}`);
 	const app = new App(script.options, dir, log);
 	running = app;
 	const at = (): string => `${((Date.now() - began) / 1000).toFixed(1)}s`.padStart(6);

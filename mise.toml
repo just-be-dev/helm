@@ -152,8 +152,8 @@ depends = ["app:release"]
 run = "bash scripts/gate.sh bash scripts/app-snap.sh"
 
 [tasks."app:try"]
-description = "Run the real Blood app with its windows off screen on made-up data, do the steps of a script (click, type, keys, scroll, minimise, close, reopen) and save a picture after each: `mise run app:try blood/try/<name>.try… [--out DIR] [--names]`; pictures and log.txt go to blood/out/try/<name>"
-depends = ["blood:release"]
+description = "Run the real app with its windows off screen on made-up data, do the steps of a script (click, type, keys, scroll, minimise, close, reopen) and save a picture after each: `mise run app:try blood/try/<name>.try… [--out DIR] [--names]`; pictures and log.txt go to blood/out/try/<name>"
+depends = ["app:release"]
 run = "bash scripts/gate.sh node scripts/app-try/driver.ts"
 
 [tasks."review:capture"]

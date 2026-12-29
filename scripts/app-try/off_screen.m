@@ -1,4 +1,4 @@
-// Loaded into the Blood app by `mise run app:try` (DYLD_INSERT_LIBRARIES): the app runs as it is, with its real windows,
+// Loaded into the app by `mise run app:try` (DYLD_INSERT_LIBRARIES): the app runs as it is, with its real windows,
 // AppKit event queue and Metal drawing, but nothing of it reaches the user. No window is ever handed to the window
 // server to show, activation stays in this process, and the pointer, the clipboard, menus and dialogs are stand-ins.
 //

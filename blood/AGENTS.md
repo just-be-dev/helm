@@ -46,7 +46,7 @@ says how it came from the Rust app it replaced, whose code is in git history (`g
 
 ## Trying the app
 
-`mise run app:try blood/try/<flow>.try…` runs the real `helm-blood` on made-up data with its windows off screen, does the
+`mise run app:try blood/try/<flow>.try…` runs the real `helm-app` on made-up data with its windows off screen, does the
 steps of each script and saves a picture of every window after each step, in `blood/out/try/<flow>/` with `log.txt` and
 the app's own output, `app.log`. It ends with 1 when a step finds nothing to act on, something expected isn't there or
 the app crashes, and with 2 when a script can't be read. A flow takes about 10 seconds, after the build.
