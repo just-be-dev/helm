@@ -60,6 +60,7 @@ pub fn read(mut a: helm.App) {
     if helm.tray.tray(a) is .Some(tray) {
         for r in tray.rows { for i in 0..r.body.len() { docs.markdown(need(r.key, i), r.body[i]) } }
     }
+    if a.view == .Dispatch { for w in a.feed.written { docs.markdown(w.key(), if a.feed.full.contains(w.key()) { w.text.clone() } else { w.head() ?? w.text.clone() }) } }
     if a.view == .Dispatch && a.feed.transcript {
         for i in a.session.items {
             match helm.transcript.show(i, .None) ?? continue {

@@ -2534,6 +2534,15 @@ export class Supervisor {
 		if (run && !run.threadTouched.includes(threadId)) run.threadTouched.push(threadId);
 	}
 
+	/** The user messages an agent's current run answers, oldest first; none outside a run or for one no message started. */
+	userMessagesOf(agentId: string): string[] {
+		const agent = this.ctx.store.getAgent(agentId);
+		const run = agent ? this.runners.get(agent.threadId)?.run : undefined;
+		if (!run) return [];
+		const own = run.deliveries.flatMap((d) => (d.source === "user" && d.messageId ? [d.messageId] : []));
+		return [...new Set([...run.carriedUserIds, ...own])];
+	}
+
 	/**
 	 * `agent.answer`: the agent answers an open question now (its `answer_user` tool). Publishes
 	 * `agent.reply` with `question.status` "answered".

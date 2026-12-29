@@ -159,6 +159,7 @@ pub fn on_event(mut a: helm.App, e: helm.protocol.HelmEvent) {
         if e.kind is "work.changed" | "agent.reply" { helm.agent_settings.read_recent(mut a, agent) }
         if e.kind is "task.changed" | "thread.created" | "thread.state" | "thread.archived" { helm.tasks.load(mut a, agent) }
     }
+    if a.feed.mine && !shows(a, e.agent_id) && e.kind is "task.changed" | "thread.state" | "thread.archived" { helm.tasks.load(mut a, agent) }
     if shows(a, e.agent_id) || (a.view is .AgentSettings(id) && id == agent) { read_agent(mut a, agent) }
     if (reply || e.kind is "thread.state" | "thread.background") && a.thread is .Some(t) && e.thread_id == .Some(t.id.clone()) { helm.inspector.load(mut a, t.id.clone()) }
 }
@@ -272,6 +273,7 @@ pub fn apply_status(mut a: helm.App, move s: helm.protocol.StatusResult) {
     see_visitors(mut a)
     helm.terminal.attach_runs(mut a)
 
+    if a.feed.mine { helm.mine.read_tasks(mut a) }
     // Delivered tasks show in the pinned strip: read the lists of the agents whose count changed.
     for d in a.digests.clone() {
         let shown = a.tasks.of(d.agent_id).count({ t => t.phase == "delivered" })

@@ -47,6 +47,8 @@ pub fn show(mut a: helm.App, name: str, data: helm.sample.Data) -> bool fails { 
     // A scene that is another one with something typed or opened.
     let of: str = match name {
         "feed-transcript" | "feed-new-activity" | "quote" => "feed"
+        "feed-mine-narrow" | "feed-mine-news" => "feed-mine"
+        "feed-mine-empty" => "mention"
         "needs-panel" | "needs-panel-context" => if name == "needs-panel" { "needs" } else { "needs-context" }
         "task-sheet" | "task-mark-done" => "tasks"
         "task-delivered-changes" => "task-delivered"
@@ -86,6 +88,9 @@ pub fn show(mut a: helm.App, name: str, data: helm.sample.Data) -> bool fails { 
         }
         "offline" => { a.link = .Connecting { detail: "helmd is not answering (No such file or directory)" }; a.session.error = "not connected to helmd" }
         "feed-transcript" | "commands" => a.feed.transcript = true
+        "feed-mine" | "feed-mine-narrow" => a.feed.mine = true
+        "feed-mine-news" => { a.feed.mine = true; a.feed.left = .Some("") }
+        "feed-mine-empty" => { a.feed.mine = true; a.session.items.clear() }
         "feed-new-activity" => { a.feed.scrolled_up = true; a.feed.unseen = true }
         "needs-context" => a.needs_open.insert("board/n-3")
         "needs-panel" => { helm.needs.open(mut a, "board", "n1"); helm.change(mut a.need) { mut p => { p.option = .Some("Merge it"); p.text = "after the 3pm deploy" } } }

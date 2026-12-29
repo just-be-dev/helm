@@ -87,5 +87,6 @@ pub fn offers(a: helm.App, command: Command) -> bool {
         .Find => helm.find.target(a).is_some()
         .FindNext | .FindPrevious => a.find.open
         .Annotate => true
+        .Mine => a.view == .Dispatch
     }
 }

@@ -358,7 +358,7 @@ pub fn screen(a: helm.App) -> helm.markup.draft.View {
 /// Where the user is: the view, and what is open beside it.
 pub fn view_label(a: helm.App) -> str {
     let out = match a.view {
-        .Dispatch => if a.feed.transcript { "Orchestrator (transcript)" } else { "Orchestrator (feed)" }
+        .Dispatch => if a.feed.transcript { "Orchestrator (transcript)" } else if a.feed.mine { "Orchestrator (only your messages)" } else { "Orchestrator (feed)" }
         .Agent(id) => "agent ${named(a, id)}"
         .AgentSettings(id) => "agent settings of ${named(a, id)}"
         .Settings => "Settings"
@@ -506,6 +506,23 @@ pub fn message(d: helm.markup.draft.Draft, shots: Vec<Result<(), str>>) -> str {
         if r.len() == 4 { out.push("   Bounds: x ${r[0]}, y ${r[1]}, w ${r[2]}, h ${r[3]}\n") }
     }
     out
+}
+
+/// What the user typed in a message of `message`, a place each; none when it is not one.
+pub fn notes_in(text: str) -> Option<Vec<str>> {
+    if !text.starts_with("UI annotations from the Helm app") && !text.starts_with("UI question from the Helm app") { return .None }
+    let (out, note, blank): (Vec<str>, Option<Vec<str>>, bool) = ([], .None, false)
+    for l in text.lines() {
+        if note is .Some(lines) {
+            if l.starts_with("   View: ") { out.push(std.text.join(lines, "\n").trim()); note = .None }
+            else { let more = lines.clone(); more.push(std.text.strip_prefix(l, "   ") ?? l.clone()); note = .Some(more) }
+        } else if blank && l.starts_with("${out.len() + 1}. ") {
+            let first = std.text.strip_prefix(l, "${out.len() + 1}. ") ?? l.clone()
+            note = .Some([std.text.strip_prefix(first, "Question: ") ?? first.clone()])
+        }
+        blank = l.trim().is_empty()
+    }
+    if out.is_empty() { .None } else { .Some(out) }
 }
 
 /// The confirmation.

@@ -232,6 +232,64 @@ test "a thread that fills the window shows what it showed beside, and back" {
     }
 }
 
+/// A few turns of the app's loop: each scroll box of Orchestrator's looks where it is, whichever is drawn.
+fn Rig.both(mut r: Rig, mut feed: helm.view.Tail, mut mine: helm.view.Tail) {
+    for _i in 0..3 {
+        let _ = feed.turn(mut r.w)
+        let _ = mine.turn(mut r.w)
+        r.draw()
+    }
+}
+
+/// Scrolls `pane` up from its end by `by`; where it is then.
+fn Rig.up(mut r: Rig, pane: helm.Pane, by: f32) -> f32 {
+    let at = r.w.rect_of(helm.view.scroll_id(r.app, pane)) ?? ui.Rect.zero()
+    r.send(.Wheel { x: at.x + 40.0, y: at.y + 40.0, dy: -by })
+    r.w.scroll_of(helm.view.scroll_id(r.app, pane))
+}
+
+/// Other boxes scroll until the scene, which keeps a limited number of places, has let go of `pane`'s.
+fn Rig.crowd(mut r: Rig, pane: helm.Pane) {
+    for i in 0..r.w.eph.scroll_cap * 2 { let _ = r.w.eph.scroll_by(ui.key("crowd").index(i), 10.0, 100.0, r.w.now_ns) }
+    assert r.w.scroll_of(helm.view.scroll_id(r.app, pane)) == 0.0
+}
+
+test "the feed and only your messages each come back where they were left, or at their end" {
+    provide { std.sys.Host } {
+        let r = scene("feed-mine")?
+        r.send(.Resize { width: 1180.0, height: 700.0 })
+        let (feed, mine) = (helm.view.Tail.of(helm.view.scroll_id(r.app, .Feed)), helm.view.Tail.of(helm.view.scroll_id(r.app, .Mine)))
+        let switch = ui.Mods { cmd: true, shift: true }
+        r.both(mut feed, mut mine)
+        let end = r.w.scroll_of(helm.view.scroll_id(r.app, .Mine))
+        assert mine.following && end > 100.0
+        let left = r.up(.Mine, 80.0)
+        r.both(mut feed, mut mine)
+        assert !mine.following && left > 0.0 && left < end
+        r.key(.Char { ch: 109 }, switch)
+        r.both(mut feed, mut mine)
+        assert !r.app.feed.mine && feed.following
+        let bottom = r.w.scroll_of(helm.view.scroll_id(r.app, .Feed))
+        let above = r.up(.Feed, 120.0)
+        r.both(mut feed, mut mine)
+        assert !feed.following && above > 0.0 && above < bottom
+        r.crowd(.Mine)
+        r.key(.Char { ch: 109 }, switch)
+        r.both(mut feed, mut mine)
+        assert r.app.feed.mine && !mine.following
+        assert std.f32.abs(r.w.scroll_of(helm.view.scroll_id(r.app, .Mine)) - left) < 1.0
+        mine.to_end()
+        r.both(mut feed, mut mine)
+        r.crowd(.Feed)
+        r.key(.Char { ch: 109 }, switch)
+        r.both(mut feed, mut mine)
+        assert !feed.following && std.f32.abs(r.w.scroll_of(helm.view.scroll_id(r.app, .Feed)) - above) < 1.0
+        r.key(.Char { ch: 109 }, switch)
+        r.both(mut feed, mut mine)
+        assert mine.following && std.f32.abs(r.w.scroll_of(helm.view.scroll_id(r.app, .Mine)) - end) < 1.0
+    }
+}
+
 test "a running thread pauses, fills the window and goes back" {
     provide { std.sys.Host } {
         let r = open()?
