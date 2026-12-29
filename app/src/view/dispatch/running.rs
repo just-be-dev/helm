@@ -22,12 +22,15 @@ pub(crate) fn activity_strip(s: &App, k: &Kit) -> Option<El> {
         title.push(crate::dock::count_label(commands.len()));
     }
     title.retain(|t| !t.is_empty());
-    // The spinner keeps frames coming, so elapsed times stay current while something runs.
+    // The spinner keeps frames coming, so elapsed times stay current while something runs. When
+    // everything waits nothing moves, and `waiting::poll` keeps the times current.
+    let still = commands.is_empty() && !s.activity.iter().any(|a| a.working() || a.starting());
+    let mark = if still { crate::waiting::ring(k, 8.0) } else { Spinner::new().size(10.0).color(k.c.icon_muted).build(k) };
     let head = row()
         .w_full()
         .gap(8.0)
         .center_y()
-        .child(Spinner::new().size(10.0).color(k.c.icon_muted).build(k))
+        .child(mark)
         .child(ui::line(text(title.join(" · ")).key("activity-title").font(k.ty.small_medium).color(k.c.text_muted)));
     let mut list = col().key("activity").role("group").label("Activity").w_full().gap(2.0).px(12.0).py(8.0).child(head);
     let mut rows = col().w_full().gap(2.0);
@@ -49,7 +52,11 @@ pub(crate) fn activity_strip(s: &App, k: &Kit) -> Option<El> {
             .fill(if selected { k.c.surface_raised_hover } else { Color::TRANSPARENT })
             .hover_fill(k.c.surface_raised_hover)
             .on_press(move |s: &mut App| s.open_thread(&id))
-            .child(dot(if a.queued() || a.paused() { k.c.text_faint } else { k.c.text_accent }))
+            .child(if a.waits() || a.left_on() {
+                crate::waiting::ring(k, 7.0)
+            } else {
+                dot(if a.working() { k.c.text_accent } else { k.c.text_faint })
+            })
             .child(text(a.label()).font(k.ty.small_medium).color(k.c.text_base).truncate().w(150.0).shrink());
         let r = if a.paused() { r.child(Badge::new("paused").variant(BadgeVariant::Subtle).build(k)) } else { r };
         // The thread's own progress line (`progress` tool), else a fresh model summary, stands in for
@@ -64,6 +71,11 @@ pub(crate) fn activity_strip(s: &App, k: &Kit) -> Option<El> {
             .child(text(a.info(now)).font(k.ty.small.mono()).color(k.c.text_faint).truncate().max_w(120.0).shrink());
         // A command running too long (the agent was told of it too) can be ended from here.
         let r = if a.step_for(now).is_some_and(|(_, long)| long) { r.children(crate::steer::cancel_current(s, k, a)) } else { r };
+        // One command can be stopped from here; of several, each has its button in the thread.
+        let r = match a.background.as_slice() {
+            [one] if a.waits() => r.child(crate::waiting::stop_button(s, k, "box", &a.thread_id, one)),
+            _ => r,
+        };
         rows = rows.child(r);
     }
     // Every running and queued thread shows; past about ten rows the list scrolls, so Orchestrator keeps its room.

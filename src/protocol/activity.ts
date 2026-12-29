@@ -10,7 +10,7 @@
  */
 
 import * as Schema from "effect/Schema";
-import { ThreadProgress, ThreadState } from "./model.ts";
+import { ThreadBackground, ThreadProgress, ThreadState } from "./model.ts";
 import { MutableStruct } from "./schema.ts";
 
 /** helmd pushes at most one `activity` notification per this many milliseconds per subscriber. */
@@ -85,6 +85,11 @@ export const ThreadActivity = MutableStruct({
 	 * shows it when there is no progress line and it is fresh (`ACTIVITY_SUMMARY_FRESH_MS`).
 	 */
 	summary: Schema.optionalKey(ActivitySummary),
+	/**
+	 * `Thread.background`. A thread with one is in the picture also when it does not run: `doing` is
+	 * then "waiting on …" (state `idle`) or says what still runs in the background.
+	 */
+	background: Schema.optionalKey(Schema.mutable(Schema.Array(ThreadBackground))),
 }).annotate({ identifier: "ThreadActivity" });
 export interface ThreadActivity extends Schema.Schema.Type<typeof ThreadActivity> {}
 

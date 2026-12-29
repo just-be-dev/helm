@@ -109,11 +109,18 @@ impl Task {
 }
 
 impl Thread {
-    /// The state for people: "needs input", "paused for restart", "running (resumed)", …
+    /// Its turn is over with a background command on: it goes on when that ends.
+    pub fn waits(&self) -> bool {
+        self.state == "idle" && !self.background.is_empty() && self.queued_since.is_none() && self.worktree_pending.is_none()
+    }
+
+    /// The state for people: "needs input", "waiting" (on a command), "paused for restart", "running (resumed)", …
     pub fn state_label(&self) -> String {
         match self.state.as_str() {
             "paused" if self.pause.as_ref().is_some_and(|p| p.reason == "restart") => "paused for restart".into(),
             "interrupted" if self.paused_for_restart.is_some() => "paused for restart".into(),
+            "idle" if self.worktree_pending.is_some() => "starting".into(),
+            "idle" if self.waits() => "waiting".into(),
             "interrupted" if self.waiting_for_network.is_some() => "waiting for network".into(),
             "running" if self.resumed_after_restart.is_some() => "running (resumed after restart)".into(),
             s => s.replace('_', " "),

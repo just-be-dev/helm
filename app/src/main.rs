@@ -93,6 +93,7 @@ mod unix_socket;
 mod video;
 mod view;
 mod visitor;
+mod waiting;
 
 use std::sync::Arc;
 
@@ -250,7 +251,8 @@ fn poll(s: &mut App, now: f64, tx: &mut Tx) -> bool {
     let played = video::poll(s, tx);
     let expired = notice::poll(s, now, tx) | s.markup_poll(now, tx) | artifacts::poll_copied(s, now);
     let peeked = peek::poll(s, now) | review::jump_poll(s, now, tx);
-    lightbox::poll(s, now, tx) || expired || peeked || played || scene
+    let waited = waiting::poll(s, activity::now_ms(), tx);
+    lightbox::poll(s, now, tx) || waited || expired || peeked || played || scene
 }
 
 /// The app is quitting (⌘Q, the Dock, Rune's installer replacing it): keep the drafts.
@@ -316,6 +318,14 @@ const SCENE_DEFS: &[SceneDef] = &[
     scene("usage-card", sample::usage_card),
     scene("usage-card-two", sample::usage_card_two),
     scene("activity", sample::activity),
+    scene("waiting", sample::waiting),
+    scene("waiting-working", sample::waiting_working),
+    scene("waiting-several", sample::waiting_several),
+    scene("waiting-long", sample::waiting_long),
+    scene("waiting-narrow", sample::waiting_long).size(640, 760),
+    scene("waiting-stopping", sample::waiting_stopping),
+    scene("waiting-only", sample::waiting_only),
+    scene("thread-starting", sample::thread_starting),
     scene("needs", sample::needs),
     scene("needs-plan", sample::needs_plan),
     scene("needs-context", sample::needs_context),

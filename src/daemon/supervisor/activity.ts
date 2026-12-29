@@ -478,6 +478,7 @@ export class ActivityTracker {
 		if (live && t.summary) out.summary = { ...t.summary };
 		if (t?.runStartedAt) out.runStartedAt = t.runStartedAt;
 		if (t?.runEndedAt) out.runEndedAt = t.runEndedAt;
+		if (thread.background?.length) out.background = thread.background.map((b) => ({ ...b }));
 		if (live) {
 			out.doing = t.doing;
 			out.doingSince = t.doingSince;
@@ -493,6 +494,11 @@ export class ActivityTracker {
 			out.doingSince = thread.queuedSince;
 			delete out.runStartedAt;
 			delete out.runEndedAt;
+		} else if (thread.background?.length && thread.state !== "running") {
+			const waits = thread.background.map((b) => b.waitingOn).join(", ");
+			out.doing = thread.state === "idle" ? `waiting on ${waits}` : `${thread.state}; in the background: ${waits}`;
+			const since = thread.background[0]!.startedAt;
+			out.doingSince = t?.runEndedAt && t.runEndedAt > since ? t.runEndedAt : since;
 		} else if (t?.runEndedAt) {
 			out.doing = t.doing;
 			out.doingSince = t.doingSince;
@@ -506,7 +512,7 @@ export class ActivityTracker {
 	}
 
 	/**
-	 * Threads that run, wait for a slot, or are paused in the middle of a run, agents first, then by
+	 * Threads that run, have a background command, wait for a slot, or are paused in the middle of a run, agents first, then by
 	 * when they started.
 	 */
 	snapshot(filter: { agentId?: string } = {}): ThreadActivity[] {
@@ -516,6 +522,7 @@ export class ActivityTracker {
 				(thread) =>
 					thread.state === "running" ||
 					thread.queuedSince !== undefined ||
+					(thread.background?.length ?? 0) > 0 ||
 					(thread.worktreePending !== undefined && thread.state === "idle") ||
 					(thread.state === "paused" && thread.pause?.midRun === true),
 			);

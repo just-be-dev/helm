@@ -178,6 +178,20 @@ describe("quiet threads: helmd", () => {
 		for (const id of [done, paused, archived, asking]) assert.equal(quietOfThread(h, id), undefined, id);
 	});
 
+	it("skips a thread that waits on a background command", async () => {
+		const { h, clock, checks } = await setup();
+		const id = await startThread(h, "Okta", "short");
+		await waitFor(() => h.supervisor.thread(id).state === "idle");
+		const at = new Date(clock.now()).toISOString();
+		const background = [{ id: "bg-1", waitingOn: "CI", command: "true", startedAt: at, deadlineAt: at }];
+		h.supervisor.updateThread(id, { background, state: "interrupted" });
+		await clock.advance(3 * HOUR);
+		assert.equal(checks.length, 0);
+		h.supervisor.updateThread(id, { background: undefined });
+		await clock.advance(3 * HOUR);
+		await waitFor(() => checks.length === 1);
+	});
+
 	it("checks off: the thread shows as quiet without a check; an agent's override turns them on", async () => {
 		const { h, clock } = await setup({ config: { limits: { statusChecks: false } } });
 		const id = await startThread(h, "Okta", "hang");

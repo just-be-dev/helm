@@ -38,6 +38,8 @@ export interface Delivery {
 	network?: true;
 	/** helm's note that retries a run that stopped on a held credential-store lock. */
 	lock?: true;
+	/** Background commands whose results the text carries, by id: kept on disk until Pi has the message. */
+	background?: string[];
 	/** helm's note that retries a run that stopped on a login problem, after the user signed in again. */
 	login?: true;
 }

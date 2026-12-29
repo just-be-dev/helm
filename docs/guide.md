@@ -589,6 +589,7 @@ The agent's tools (all talk to `helmd`):
 | `thread_send` | Message a thread, `queue` / `steer` / `interrupt`. |
 | `thread_read`, `thread_list` | Look at a thread's state, its whole last reply (read from the session, not the 4000-character copy Helm keeps), transcript. |
 | `thread_stop`, `thread_archive` | Abort a run, or with `commandOnly` just its running shell command; archive a finished thread (keeps the worktree unless told to remove it). Archiving marks its task done. |
+| `background`, `background_read`, `background_stop` | Run a long command in the background, look at it, end it. Threads have these too. |
 | `task_plan`, `task_list`, `task_update` | Plan tasks with `blockedBy` dependencies in one call (cycles refused; nothing starts); list them by phase; mark one done (accept) or cancelled, reopen it, or edit it. When a done task unblocks others the agent is told which are ready; it starts them itself. See `docs/design/tasks.md`. |
 | `digest_done` | Add one outcome that has no task on top of the digest's done list (`text`, optional `threadId`, `link`, and a new `headline`), without resending the list. A finished task's outcome is its `task_update` `outcome`; it shows on the task and in DIGEST.md's "Recently done". |
 | `answer_user` | Deliver the answer to a question the user asked earlier and the agent handed to threads (`text`, optional `messageId` when several are open; see "What appears in the thread"). Rarely needed: the final message of the turn that reads the thread's report is delivered as the answer on its own. |
@@ -1035,6 +1036,13 @@ A thread with no work has no process: `helmd` stops a thread's Pi process `limit
   `thread_stop` and `commandOnly`. Only Pi's `bash` tool can be cancelled this way (Pi itself only
   aborts whole runs), and not when the same command runs twice at once in the thread; stop the run
   for those.
+- **Background commands.** An agent or thread hands a long command (CI, a build, a deploy) to helmd
+  with its `background` tool and goes on working, or ends its turn. It is woken once, with the exit
+  code and the end of the output. While it waits it uses no run slot, takes your messages, and is
+  not reported as finished. The command survives a helmd restart; if it is killed (a reboot), Helm
+  starts it again, except one marked `once`, such as a deploy. *Stop* ends only the turn, not the
+  command; `background_stop`, the deadline (30 minutes unless the agent asks for more, at most 180)
+  and archiving end it. At most 3 per thread and 12 per machine.
 - **Leftover processes.** helmd starts every agent and thread Pi with `BASH_ENV` pointing at
   `~/.helm/run/shells/record.sh`, so each shell Pi's bash tool starts notes its pid (= its process
   group) under `run/shells/<thread>/`. When a run ends (finished, stopped, aborted, or its Pi

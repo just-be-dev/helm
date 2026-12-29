@@ -48,6 +48,7 @@ pub fn linked(mut a: helm.App, link: helm.client.Link) {
         a.session.lost()
         a.composer.sending = false
         a.activity.clear()
+        a.waiting = helm.waiting.Waiting {}
         a.activity_sub = ""
         return
     }
@@ -99,6 +100,7 @@ pub fn heard(mut a: helm.App, method: str, params: str) {
 pub fn apply_activity(mut a: helm.App, picture: helm.activity.ActivityPicture) {
     if a.activity_sub != picture.subscription_id { return }
     a.activity = picture.threads.clone()
+    a.waiting.keep(a.activity)
     a.feed.stale = true
 }
 
@@ -160,7 +162,7 @@ pub fn on_event(mut a: helm.App, e: helm.protocol.HelmEvent) {
         if e.kind is "task.changed" | "thread.created" | "thread.state" | "thread.archived" { helm.tasks.load(mut a, agent) }
     }
     if shows(a, e.agent_id) || (a.view is .AgentSettings(id) && id == agent) { read_agent(mut a, agent) }
-    if (reply || e.kind == "thread.state") && a.thread is .Some(t) && e.thread_id == .Some(t.id.clone()) { helm.inspector.load(mut a, t.id.clone()) }
+    if (reply || e.kind is "thread.state" | "thread.background") && a.thread is .Some(t) && e.thread_id == .Some(t.id.clone()) { helm.inspector.load(mut a, t.id.clone()) }
 }
 
 /// The agent is gone from the active ones: anything of it on screen closes.

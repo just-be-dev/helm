@@ -69,6 +69,8 @@ export function statusCheckText(agentName: string, quietMs: number): string {
 function counts(thread: Thread): boolean {
 	if (thread.role !== "thread") return false;
 	if (thread.state !== "running" && thread.state !== "interrupted" && thread.state !== "error") return false;
+	// It sleeps until its background command ends, which has a deadline.
+	if (thread.state !== "running" && thread.background?.length) return false;
 	return !thread.pause && !thread.waitingForNetwork && !thread.heldBy && !thread.queuedSince;
 }
 

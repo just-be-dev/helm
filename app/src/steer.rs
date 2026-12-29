@@ -98,7 +98,7 @@ pub fn agent_target(id: &str) -> String {
 impl App {
     /// The agent's own conversation is in a run now.
     pub fn agent_runs(&self, agent_id: &str) -> bool {
-        self.activity.iter().any(|a| a.agent_id == agent_id && a.role == "agent" && a.run_ended_at.is_none() && !a.paused())
+        self.activity.iter().any(|a| a.agent_id == agent_id && a.role == "agent" && a.run_ended_at.is_none() && a.working())
     }
 
     /// End one running shell command; the thread's run goes on.

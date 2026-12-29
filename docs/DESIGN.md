@@ -640,6 +640,7 @@ Agent tools (all call `helmd`):
 | `thread_read` | A thread's state, last reply, and optionally its transcript since a Pi entry id (`sinceEntryId`). *WP9:* the last reply in full (`thread.read { fullReply }` reads the last assistant text from the session file; `Thread.lastReply` is cut at 4000 characters), clipped only past the tool's 40k output with a pointer to the session file. |
 | `thread_list` | The thread with states. |
 | `thread_stop`, `thread_archive` | Stop a turn (`commandOnly`: just its running shell command); archive a finished thread (worktree is kept unless `removeWorktree`). |
+| `background`, `background_read`, `background_stop` | Run a long command in helmd and be woken with its result; look at one; end one (see [Background commands](#background-commands)). |
 | `digest_set` | Replace the agent's structured digest. `helmd` renders `DIGEST.md` and the global digest. A headline over 100 characters is rejected (the model shortens it rather than having it cut); an item without an id whose text matches a current item keeps that item's id, so rewriting the digest does not make old needs-you items look new. *WP9:* a list the call leaves out keeps its items (an empty list clears it); a live Sonnet agent updated its headline without `needsYou` and so cleared, then re-added, an open question. |
 | `digest_done` | Add one done item on top of the list without resending it (`digest.done { add: {text, threadId?, link?}, headline? }`, USER and AGENT). An item with the same text (or id) moves to the top instead of showing twice; the list keeps the newest 10. `headline`, when given, is set in the same write. The done list holds outcomes **without a task**: a finished task's outcome is `task_update { status: "done", outcome }`, shown on the task's row in the app and, merged with the done list, as "Recently done" in DIGEST.md and the router's prompt (`recentOutcomes`). Resolved needs-you items and proposed-command cards never go to the done list; they leave the needs-you list, and their record (`needs-you-history.json`) keeps how they ended. `thread_archive` takes no done line: archiving is also used for abandoned work, and `task_update` covers accepted work. |
 | `needs_you` | Shortcut: add or resolve one needs-you item. A resolved item goes on top of `done`. |
@@ -946,7 +947,7 @@ moved to.
 
 A thread is a full Pi session with the `thread` role. The extension injects the agent's
 `THREADS.md` into the system prompt on every turn (re-read each turn, so rule changes apply) and
-adds two tools: `report` (leave a file in the Drive's `reports/`; the agent is not woken for
+adds the background tools (see Background commands), `report` (leave a file in the Drive's `reports/`; the agent is not woken for
 it, helmd lists the file's path in the thread's next report) and `ask_agent` (set the
 thread to `needs_input` with a question). The final assistant message of a turn is the
 report the agent receives. Threads cannot start Helm threads; they can use whatever
@@ -2098,6 +2099,53 @@ writes the list: `digest_set` keeps it.
   the agent view and on reply cards that mention one), and Review / Checks ↗ / Not now on a PR's
   needs-you item. Merged and closed PRs leave the sidebar after a day and the list after 30 days.
   Merging from Helm is not built yet.
+
+### Background commands
+
+A thread or agent hands helmd a long command (CI, a build, a deploy) instead of waiting for it in
+the shell (`src/daemon/supervisor/background.ts`). It goes on working, or ends its turn; the result
+comes as one `[helm]` message.
+
+- **Tools** (`src/extension/shared/background-tools.ts`, agents and threads): `background { command,
+  waitingOn, deadlineMinutes?, once? }`, `background_read { id }`, `background_stop { id }`; methods
+  `background.start`, `background.read`, `background.stop`. An agent or thread reaches only its own
+  commands. The prompts say when to use it, and not to `sleep`, poll or watch other threads.
+- **State**: `Thread.background` lists the running ones (`thread.background` events, also on
+  `thread.state`). An `idle` thread with a list waits: its task's phase stays `running`, `activity`
+  shows "waiting on …", the quiet check skips it, and it holds no run slot (its Pi is stopped like any
+  idle one). Older apps see an idle thread.
+- **Reports**: a thread's turn that ends with a command running is not reported, unless you or the
+  agent wrote to it in that turn: then its reply goes out as "replied, and still waits". An agent's
+  replies always go out.
+- **Results** join a running turn, or start one (through the inbox, so they queue for a slot). The
+  message has the exit code, the last 40 lines (3,000 characters) and the path of the whole output.
+  An agent's results come with its reports and count toward the limit of 60 wakes an hour.
+- **Exactly once**: the first of exit, stop, deadline and loss ends the entry; the message is on disk
+  before the entry is cleared, and a helmd that starts in between finds it there, or in the session,
+  and does not send it again.
+- **Records**: `agents/<id>/background/<thread>.json` (machine-local); script, output and exit code
+  in `run/background/<bg-id>/`. The command runs under a small wrapper in its own process group, which starts it only
+  after helmd has the process on record, and writes the exit code to a file. So it goes on while helmd restarts.
+- **Identity** is boot id, pid and process start time together: after a reboot a reused pid is
+  neither taken for the command nor signalled.
+- **Killed without an exit code** (reboot, crash): what is left of it is ended, then it starts again
+  with the same id and the thread is not woken; after 5 restarts it is reported lost. A `once`
+  command is never started again: its thread is told to check its effect. Time when neither helmd nor
+  the command ran does not count toward the deadline.
+- **Ending one**: `background.stop` from the user or the agent ("Stop waiting") ends the whole process group
+  and tells the thread to go on without it; the thread's own `background_stop` is silent. The normal
+  Stop (`thread.stop`) leaves commands running; their results wait for the thread's next turn.
+  Archive and delete end them before the worktree goes, without a message.
+- **In the app** (`app/src/waiting.rs`, `blood/waiting.blood`): an idle thread with a command on *waits*. Its row in
+  the running box, the open thread, the talk card and, with nothing of the agent running, the agent's sidebar row say
+  "Waiting on <waitingOn>" with the time the command has run and a still ring; no spinner, no warning colour. Stop
+  waiting is in the running box (for one command) and on each command's card in the open thread, which also shows the
+  deadline and the last output line (`background.read` every 5 s, only while the thread is open). A working thread's
+  commands are listed as "Background: …". A thread whose worktree is still being made is "starting", not waiting.
+- **Handover**: release ends them and puts them into `handover.json`; acquire starts them again once
+  the worktree is there, and reports `once` commands as lost.
+- **Limits**: 3 per thread, 12 per machine; deadline 30 minutes by default, at most 180; 50 MB of
+  output. After three in a row that each ended within a minute, new ones are refused for ten minutes.
 
 ### Quiet threads
 

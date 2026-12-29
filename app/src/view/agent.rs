@@ -311,11 +311,13 @@ fn thread_row(s: &App, k: &Kit, t: &Thread) -> El {
     let mut title = row()
         .gap(8.0)
         .center_y()
-        .child(dot(if (t.paused_for_restart.is_some() || t.waiting_for_network.is_some()) && t.state == "interrupted" {
-            k.c.text_faint
+        .child(if t.waits() {
+            crate::waiting::ring(k, 7.0)
+        } else if (t.paused_for_restart.is_some() || t.waiting_for_network.is_some()) && t.state == "interrupted" {
+            dot(k.c.text_faint)
         } else {
-            state_color(k, &t.state)
-        }))
+            dot(state_color(k, &t.state))
+        })
         .child(ui::line(text(t.name.clone()).font(k.ty.ui_medium).color(k.c.text_base)));
     if t.role == "agent" {
         title = title.child(Badge::new("agent").variant(BadgeVariant::Subtle).build(k));

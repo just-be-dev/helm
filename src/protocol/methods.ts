@@ -137,6 +137,7 @@ import {
 	ScheduleSpec,
 	ThinkingLevel,
 	Thread,
+	ThreadBackground,
 	ThreadProgress,
 	ThreadState,
 	ThreadUsage,
@@ -1048,6 +1049,75 @@ export const ThreadCancelToolResult = MutableStruct({
 }).annotate({ identifier: "ThreadCancelToolResult" });
 export interface ThreadCancelToolResult extends Schema.Schema.Type<typeof ThreadCancelToolResult> {}
 
+/**
+ * Run a shell command for a thread in helmd (docs/DESIGN.md "Background commands"): it outlives the
+ * turn and helmd, and its result reaches the thread as one `[helm]` message. `InvalidState` at the
+ * limits (3 per thread, 12 per machine).
+ */
+export const BackgroundStartParams = MutableStruct({
+	/** Default (and for a thread or agent the only choice): the caller's own thread. */
+	threadId: Schema.optionalKey(Schema.String),
+	/** Runs with bash in the thread's working directory. */
+	command: Schema.String,
+	/** Reads after "Waiting on", e.g. "CI for PR #10". */
+	waitingOn: Schema.String,
+	/** Default `BACKGROUND_DEADLINE_MINUTES`, at most `BACKGROUND_MAX_DEADLINE_MINUTES`. */
+	deadlineMinutes: Schema.optionalKey(Schema.Finite),
+	/** It must not run twice: when it is killed, the thread is told instead of helmd starting it again. */
+	once: Schema.optionalKey(Schema.Boolean),
+}).annotate({ identifier: "BackgroundStartParams" });
+export interface BackgroundStartParams extends Schema.Schema.Type<typeof BackgroundStartParams> {}
+export const BackgroundStartResult = MutableStruct({
+	threadId: Schema.String,
+	background: ThreadBackground,
+}).annotate({ identifier: "BackgroundStartResult" });
+export interface BackgroundStartResult extends Schema.Schema.Type<typeof BackgroundStartResult> {}
+
+/** The output so far of a background command, or the end of one that ended recently. */
+export const BackgroundReadParams = MutableStruct({
+	/** Default: the caller's own thread. */
+	threadId: Schema.optionalKey(Schema.String),
+	id: Schema.String,
+}).annotate({ identifier: "BackgroundReadParams" });
+export interface BackgroundReadParams extends Schema.Schema.Type<typeof BackgroundReadParams> {}
+export const BackgroundReadResult = MutableStruct({
+	threadId: Schema.String,
+	id: Schema.String,
+	waitingOn: Schema.String,
+	command: Schema.String,
+	running: Schema.Boolean,
+	/** Plain words: "running", "exit 0", "stopped", "deadline passed", "too much output", "lost". */
+	status: Schema.String,
+	exitCode: Schema.optionalKey(Schema.Finite),
+	startedAt: Schema.String,
+	/** While it runs. */
+	deadlineAt: Schema.optionalKey(Schema.String),
+	endedAt: Schema.optionalKey(Schema.String),
+	/** The last lines of stdout and stderr together, as plain text. */
+	output: Schema.String,
+	/** The whole output, on helmd's machine. */
+	outputPath: Schema.String,
+}).annotate({ identifier: "BackgroundReadResult" });
+export interface BackgroundReadResult extends Schema.Schema.Type<typeof BackgroundReadResult> {}
+
+/**
+ * End a background command. By its own thread: no message follows. By the user ("Stop waiting") or
+ * the thread's agent: the thread gets a `[helm]` message to go on without it.
+ */
+export const BackgroundStopParams = MutableStruct({
+	/** Default: the caller's own thread. */
+	threadId: Schema.optionalKey(Schema.String),
+	id: Schema.String,
+}).annotate({ identifier: "BackgroundStopParams" });
+export interface BackgroundStopParams extends Schema.Schema.Type<typeof BackgroundStopParams> {}
+export const BackgroundStopResult = MutableStruct({
+	threadId: Schema.String,
+	id: Schema.String,
+	/** False: it had ended already (its result is on its way or delivered). */
+	stopped: Schema.Boolean,
+}).annotate({ identifier: "BackgroundStopResult" });
+export interface BackgroundStopResult extends Schema.Schema.Type<typeof BackgroundStopResult> {}
+
 export const ThreadArchiveParams = MutableStruct({
 	threadId: Schema.String,
 	/** Default false: the worktree is kept. */
@@ -1772,6 +1842,18 @@ export const HelmMethods = Schema.Struct({
 		params: ThreadCancelToolParams,
 		result: ThreadCancelToolResult,
 	}),
+	"background.start": Schema.Struct({
+		params: BackgroundStartParams,
+		result: BackgroundStartResult,
+	}),
+	"background.read": Schema.Struct({
+		params: BackgroundReadParams,
+		result: BackgroundReadResult,
+	}),
+	"background.stop": Schema.Struct({
+		params: BackgroundStopParams,
+		result: BackgroundStopResult,
+	}),
 	"thread.pause": Schema.Struct({
 		params: ThreadPauseParams,
 		result: ThreadPauseResult,
@@ -2321,6 +2403,10 @@ export const METHOD_ROLES: { readonly [M in HelmMethod]: readonly HelmRole[] } =
 	"thread.send": USER_AGENT,
 	"thread.stop": USER_AGENT,
 	"thread.cancelTool": USER_AGENT,
+	// A thread or agent runs commands for its own thread only (the handler checks).
+	"background.start": ["agent", "thread"],
+	"background.read": ALL,
+	"background.stop": ALL,
 	"thread.statusCheck": USER,
 	"thread.pause": USER_AGENT,
 	"thread.resume": USER_AGENT,

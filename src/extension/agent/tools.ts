@@ -52,6 +52,7 @@ import {
 	shareFile,
 } from "./artifact-tool.ts";
 import { AGENT_CREATE_TOOL_NAME, agentCreate } from "./agent-create-tool.ts";
+import { BACKGROUND_TOOL_NAMES, backgroundTools } from "../shared/background-tools.ts";
 import { COMMAND_TOOL_NAME, proposeCommand } from "./command-tool.ts";
 import { PULL_REQUEST_TOOL_NAME, pullRequestTool } from "./pull-request-tool.ts";
 import {
@@ -982,6 +983,7 @@ export function agentTools(ctx: AgentToolContext): ToolDefinition[] {
 		notesTool(ctx),
 		deployment(ctx),
 		proposeCommand(ctx),
+		...backgroundTools(ctx),
 		pullRequestTool(ctx),
 		schedule(ctx),
 		agentList(ctx),
@@ -1017,6 +1019,7 @@ export const AGENT_TOOL_NAMES = [
 	NOTES_TOOL_NAME,
 	"deployment",
 	COMMAND_TOOL_NAME,
+	...BACKGROUND_TOOL_NAMES,
 	PULL_REQUEST_TOOL_NAME,
 	"schedule",
 	"agent_list",

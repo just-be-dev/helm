@@ -1,7 +1,7 @@
 /// The sample's scenes: every name the Rust app has, and what must be there for them to draw.
 namespace helm.sample_tests
 
-const SCENES: [str; 252] = [
+const SCENES: [str; 260] = [
     "dispatch", "mention", "composer-markdown", "pick-agent", "pick-agent-done", "mention-ambiguous", "reply", "stream", "dispatch-thinking"
     "avatars-pixel", "avatars-letters", "characters", "characters-creator", "agent-settings-character", "agent-settings-character-phone"
     "settings-appearance", "agents-recent", "usage-pace", "usage-low", "usage-unused", "usage-unavailable", "usage-no-login", "usage-multi"
@@ -37,6 +37,7 @@ const SCENES: [str; 252] = [
     "artifact-tables", "artifact-tables-full", "artifact-full-find", "thread-files", "feed", "feed-long", "feed-new-activity", "feed-notice-actions"
     "feed-transfer-offer", "feed-cards", "feed-flagged", "feed-quiet", "feed-days", "feed-since", "feed-question", "feed-question-answered", "feed-failed"
     "crash-report", "crash-report-narrow", "feed-acked", "quote", "feed-transcript", "feed-peek"
+    "waiting", "waiting-working", "waiting-several", "waiting-long", "waiting-narrow", "waiting-stopping", "waiting-only", "thread-starting"
 ]
 
 fn scene(name: str) -> helm.App needs { std.sys.Fs, std.sys.Env } fails { std.sys.IoError, std.Malformed, std.json.Bad, helm.sample.NoScene } { helm.sample.open(helm.fixtures.path("blood/sample"), name)? }

@@ -646,9 +646,12 @@ pub fn transcript(s: &App, k: &Kit, open: &OpenThread, live: Option<&ThreadActiv
     if items.is_none() && open.error.is_none() {
         list = list.child(live_row(s, k, None));
     }
-    if running {
+    // The picture is ahead of the thread's record when a turn just ended.
+    let resting = live.is_some_and(|a| a.waits() || a.left_on());
+    if (running && !resting) || live.is_some_and(|a| a.starting()) {
         list = list.child(live_row(s, k, live));
     }
+    list = list.children(live.and_then(|a| crate::waiting::cards(s, k, a)));
     list
 }
 

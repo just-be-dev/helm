@@ -112,6 +112,7 @@ pub struct App {
     pub purpose: Option<helm.purpose.Edit> = .None
     pub compose: helm.thread_compose.Compose = helm.thread_compose.Compose {}
     pub steer: helm.steer.Steer = helm.steer.Steer {}
+    pub waiting: helm.waiting.Waiting = helm.waiting.Waiting {}
     pub archive: helm.archive.Archive = helm.archive.Archive {}
     /// The "Cancel plan" confirmation.
     pub cancel_plan: Option<helm.decide.CancelPlan> = .None
@@ -233,6 +234,7 @@ pub fn App.new() -> App { App {} }
     Fix { notice: str, action: helm.protocol.DispatchNoticeAction }
     Quote(helm.quote.Msg)
     Steer(helm.steer.Msg)
+    Waiting(helm.waiting.Msg)
     Crash(helm.crash.Msg)
     Artifacts(helm.artifacts.Msg)
     /// Comments on the artifact in the panel, and its decisions.
@@ -288,6 +290,7 @@ pub fn App.new() -> App { App {} }
     Commands(helm.command.For)
     /// `thread.cancelTool`, by the call's id.
     CancelCommand(str)
+    Waiting(helm.waiting.Tag)
     Crash(helm.crash.Tag)
     Artifacts(helm.artifacts.For)
     Notes(helm.annotate.Tag)
@@ -474,6 +477,7 @@ pub fn update(mut a: App, move msg: Msg, now: i64) {
         .Fix { notice, action } => helm.notice_actions.run(mut a, notice, action)
         .Quote(m) => helm.quote.on(mut a, m)
         .Steer(m) => helm.steer.on(mut a, m)
+        .Waiting(m) => helm.waiting.on(mut a, m)
         .Crash(m) => helm.crash.on(mut a, m)
         .Artifacts(m) => helm.artifacts.on(mut a, m)
         .Notes(m) => helm.annotate.act(mut a, m)
@@ -571,6 +575,7 @@ fn replied(mut a: App, move tag: Tag, reply: Reply) {
         .Needs(t) => helm.needs.replied(mut a, t, reply)
         .Commands(t) => helm.command.replied(mut a, t, reply)
         .CancelCommand(call) => helm.steer.replied(mut a, call, reply)
+        .Waiting(t) => helm.waiting.replied(mut a, t, reply)
         .Crash(t) => helm.crash.replied(mut a, t, reply)
         .Artifacts(t) => helm.artifacts.replied(mut a, t, reply)
         .Notes(t) => helm.annotate.replied(mut a, t, reply)
@@ -602,6 +607,7 @@ fn tick(mut a: App) {
     helm.visitor.stage.demo_leaves(mut a)
     let _ = a.visitors.admit(a.focused, a.now)
     helm.costs.poll(mut a)
+    helm.waiting.tick(mut a)
     // Whether the feed is in front of the user, for "Since you left".
     let looking = a.connected() && a.view == .Dispatch && a.focused
     let line = a.seen.line_after()
@@ -680,7 +686,7 @@ pub fn App.agent_state(a: App, agent_id: str) -> str { if a.digest(agent_id) is 
 pub fn App.agent_error(a: App, agent_id: str) -> Option<str> { a.digest(agent_id)?.agent_thread_error }
 pub fn App.agent_name(a: App, agent_id: str) -> str { if a.digest(agent_id) is .Some(d) { d.name.clone() } else { agent_id.clone() } }
 
-/// The activity of one thread, while it runs.
+/// The activity of one thread, while it runs, waits or starts.
 pub fn App.activity_of(a: App, thread_id: str) -> Option<helm.activity.ThreadActivity> { a.activity.find { t => t.thread_id == thread_id } }
 
 /// A needs-you item, while it is on its agent's list.

@@ -46,6 +46,7 @@ history.db*
 
 # Per machine inside the travelling directories.
 /agents/*/pending/
+/agents/*/background/
 /profiles/*/
 /profiles/machine.local.json
 /profiles/profiles.json.v1

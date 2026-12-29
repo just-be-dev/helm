@@ -1,0 +1,90 @@
+namespace helm.waiting_tests
+
+fn scene(name: str) -> helm.App needs { std.sys.Fs, std.sys.Env } fails { std.sys.IoError, std.Malformed, std.json.Bad, helm.sample.NoScene } { helm.sample.open(helm.fixtures.path("blood/sample"), name)? }
+
+fn board4(a: helm.App) -> helm.activity.ThreadActivity { a.activity_of("board-4") ?? helm.activity.ThreadActivity {} }
+
+fn step(a: helm.App) -> str { if board4(a).now_line(a.now) is .Step(t) { t } else { "" } }
+
+fn row(a: helm.App, agent: str) -> helm.agent_state.AgentState { helm.agent_state.now(a, a.digest(agent) ?? helm.protocol.AgentDigest {}) }
+
+test "an idle thread with a command waits, and the agent's row says so" {
+    provide { std.sys.Host } {
+        let a = scene("waiting")?
+        assert board4(a).waits() && !board4(a).working()
+        assert step(a) == "Waiting on CI for PR #10"
+        assert board4(a).info(a.now) == "23m"
+        assert helm.waiting.agent_wait(a, "board", 60) == .Some(.On("Waiting on CI for PR #10 · 23m"))
+        assert row(a, "board") is .On(_)
+        // What waits on the user leads.
+        for i in 0..a.digests.len() { a.digests[i].digest.needs_you = [helm.protocol.DigestItem { id: "n", text: "Merge?" }] }
+        assert row(a, "board") is .Waiting(_)
+    }
+}
+
+test "a working, queued or starting thread does not wait" {
+    provide { std.sys.Host } {
+        let a = scene("waiting-working")?
+        assert board4(a).working() && !board4(a).waits()
+        assert helm.waiting.agent_wait(a, "board", 60) is .None
+        let queued = board4(scene("waiting")?)
+        queued.run_started_at = .None
+        queued.doing = "waiting for a free slot"
+        assert queued.queued() && !queued.waits()
+        let starting = scene("thread-starting")?
+        assert board4(starting).starting() && !board4(starting).waits()
+        assert board4(starting).info(starting.now) == "starting 12s"
+        assert helm.waiting.agent_wait(starting, "board", 60) == .Some(.Starting)
+        assert helm.activity.strip_title(starting.activity) == "1 starting"
+        let stopped = scene("waiting")?
+        stopped.activity[0].state = "error"
+        assert board4(stopped).left_on() && step(stopped) == "Background: CI for PR #10"
+    }
+}
+
+test "several commands: their count and the oldest's time" {
+    provide { std.sys.Host } {
+        let a = scene("waiting-several")?
+        assert helm.waiting.agent_wait(a, "board", 60) == .Some(.On("Waiting on 3 commands · 23m"))
+        assert step(a) == "Waiting on CI for PR #10, the staging deploy, a review from Sam"
+    }
+}
+
+test "an agent that waits itself is said in the sidebar and its card" {
+    provide { std.sys.Host } {
+        let a = scene("waiting-only")?
+        assert helm.waiting.agent_wait(a, "docs", 60) == .Some(.On("Waiting on the docs preview build · 4m"))
+        assert helm.waiting.agent_wait(a, "ops", 60) is .None
+        assert helm.waiting.threads_wait(a, ["board-4"]) == .Some("board-4 waits on CI for PR #10 · 23m")
+        assert helm.activity.strip_title(a.activity) == "2 waiting"
+    }
+}
+
+test "Stop waiting asks once, and stays pressed until the command is gone" {
+    provide { std.sys.Host } {
+        let a = scene("waiting")?
+        let stop: helm.waiting.Msg = .Stop { thread: "board-4", id: "bg-1" }
+        helm.update(mut a, .Waiting(stop.clone()), a.now)
+        helm.update(mut a, .Waiting(stop.clone()), a.now)
+        assert a.calls.count({ c => c.request.method == "background.stop" }) == 1
+        assert a.waiting.stopping.contains("board-4/bg-1")
+        a.waiting.keep([])
+        assert a.waiting.stopping.is_empty() && a.waiting.last.is_empty()
+    }
+}
+
+fn reads(a: helm.App) -> u64 { a.calls.count({ c => c.request.method == "background.read" }) }
+
+test "the open thread's output is read every few seconds" {
+    provide { std.sys.Host } {
+        let a = scene("waiting")?
+        helm.waiting.tick(mut a)
+        helm.waiting.tick(mut a)
+        assert reads(a) == 1
+        // Not again while that read is out.
+        a.now += helm.waiting.EVERY_MS
+        helm.waiting.tick(mut a)
+        assert reads(a) == 1
+        assert helm.waiting.last_line("one\ntwo  \n\n") == "two"
+    }
+}

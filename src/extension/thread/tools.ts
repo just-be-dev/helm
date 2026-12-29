@@ -19,6 +19,7 @@ import {
 	shareFile,
 } from "../agent/artifact-tool.ts";
 import { MECHANICAL_KINDS, REVIEW_FILE_LIMITS, REVIEW_LIMITS, type ReviewSkeleton } from "../../protocol/review.ts";
+import { BACKGROUND_TOOL_NAMES, backgroundTools } from "../shared/background-tools.ts";
 import { COMMAND_TOOL_NAME, proposeCommand } from "../agent/command-tool.ts";
 import { PULL_REQUEST_TOOL_NAME, pullRequestTool } from "../agent/pull-request-tool.ts";
 import { type ClientSource, callHelm, defineHelmTool, textResult } from "../agent/tool-kit.ts";
@@ -366,6 +367,7 @@ export function threadTools(ctx: ThreadToolContext): ToolDefinition[] {
 		shareFile(ctx),
 		progress(ctx),
 		proposeCommand(ctx),
+		...backgroundTools(ctx),
 		pullRequestTool(ctx),
 		historySearch(ctx, "thread"),
 		historyRead(ctx),
@@ -383,6 +385,7 @@ export const THREAD_TOOL_NAMES = [
 	SHARE_FILE_TOOL_NAME,
 	PROGRESS_TOOL_NAME,
 	COMMAND_TOOL_NAME,
+	...BACKGROUND_TOOL_NAMES,
 	PULL_REQUEST_TOOL_NAME,
 	HISTORY_SEARCH_TOOL_NAME,
 	HISTORY_READ_TOOL_NAME,

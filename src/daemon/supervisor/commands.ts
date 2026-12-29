@@ -73,14 +73,14 @@ export function commandTitle(command: string, title: string | undefined): string
 }
 
 /** The command for a one-line mention in a note: its first line, shortened. */
-function mention(command: string): string {
+export function mention(command: string): string {
 	const first = command.trim().split("\n")[0]!.trim();
 	const shown = first.length > 80 ? `${first.slice(0, 79)}…` : first;
 	return `\`${shown.replace(/`/g, "'")}\`${command.trim().includes("\n") ? " (and more lines)" : ""}`;
 }
 
 /** `path` with the home directory as `~`. */
-function tilde(path: string): string {
+export function tilde(path: string): string {
 	const home = homedir();
 	if (path === home) return "~";
 	return path.startsWith(`${home}/`) ? `~/${path.slice(home.length + 1)}` : path;
@@ -152,7 +152,7 @@ export function outputTail(text: string): string {
 }
 
 /** The end of a file, as text (at most `TRANSCRIPT_READ_BYTES`); empty when it cannot be read. */
-function readEnd(path: string): string {
+export function readEnd(path: string): string {
 	let fd: number | undefined;
 	try {
 		fd = openSync(path, "r");
