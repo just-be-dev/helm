@@ -139,5 +139,6 @@
 	"app/src/visitor/lineup.rs": "bb79e2489ec55379bb1e206c1bca6b3f6a471bca",
 	"app/src/visitor/stage.rs": "812797e07da787f23b6e7c6ecaeeae82d1f868c6",
 	"app/src/waiting.rs": "181b6b22c8f9aec17cad83c19927741c437554ea",
-	"app/src/waiting/tests.rs": "11c52a10a43315ee5112e3db4cf72851d9fcf6c9"
+	"app/src/waiting/tests.rs": "11c52a10a43315ee5112e3db4cf72851d9fcf6c9",
+	"sidecar/src/main.rs": "skip: stays Rust (docs/design/blood-port.md, decision 6)"
 }

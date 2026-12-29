@@ -16,8 +16,11 @@ Status: under way. Replaces the TypeScript window planned in
    popups, and a thin Mac layer through Blood's `objc` package for dropped files, menu bar items
    and pinches. When Blood grows one of these, ours goes.
 5. **Bugs found in the Rust are fixed in the port**, not carried over.
-6. **`sidecar/` stays Rust for now.** helmd starts it, not the app, and it is built on iroh, which
-   Blood has nothing like.
+6. **`sidecar/` stays Rust.** helmd starts it, not the app, and it is built on iroh, which gives it
+   NAT traversal, relays and verified, resumable transfer; Blood 0.0.26 has plain QUIC but none of
+   those. iroh's C interface (`iroh-c-ffi`) works from Blood, but leaves out `iroh-blobs` and the
+   peer's key (our allowlist), and still compiles all of iroh. Look again when it covers those with
+   prebuilt libraries, or when Blood gets NAT traversal.
 
 ## How it is built
 
