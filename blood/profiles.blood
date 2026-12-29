@@ -241,7 +241,7 @@ priv fn button(id: str, roster: Vec<helm.protocol.Agent>) -> AgentButton {
 
 /// The line under Pi's own login; "" for the others.
 pub fn builtin_note(c: helm.protocol.ProfileInfo) -> str {
-    if c.builtin { "Pi's own agent directory, ${c.agent_dir}: change its credentials with pi auth login, or /login in Pi." } else { "" }
+    if c.builtin { "Pi's own agent directory, ${c.agent_dir}: sign in to Claude with helm profile login main; the rest with pi auth login, or /login in Pi." } else { "" }
 }
 
 /// The badges beside the name.

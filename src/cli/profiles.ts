@@ -3,7 +3,7 @@
  * `src/protocol/profiles.ts`). helmd keeps them; this only asks it.
  *
  * API keys are never taken on the command line (they would land in shell history and `ps`):
- * `--api-key <provider>` reads the key from stdin. `login` runs Pi's own `pi auth login` in this
+ * `--api-key <provider>` reads the key from stdin. `login` signs in (`profile.login`) in this
  * terminal with the profile's agent directory, so Pi does the OAuth flow and stores (and later
  * refreshes) the subscription tokens in the profile's auth.json.
  */

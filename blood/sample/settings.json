@@ -141,18 +141,6 @@
     "thinkingCap": "off"
    },
    {
-    "id": "pi-sub-anthropic/claude-opus-5-5",
-    "provider": "pi-sub-anthropic",
-    "name": "claude-opus-5-5",
-    "contextWindow": 1000000
-   },
-   {
-    "id": "pi-sub-anthropic/claude-sonnet-5-5",
-    "provider": "pi-sub-anthropic",
-    "name": "claude-sonnet-5-5",
-    "contextWindow": 1000000
-   },
-   {
     "id": "anthropic/claude-haiku-5-5",
     "provider": "anthropic",
     "name": "claude-haiku-5-5",
@@ -1250,18 +1238,6 @@
     "name": "@cf/cloudflare/clef",
     "contextWindow": 131072,
     "thinkingCap": "off"
-   },
-   {
-    "id": "pi-sub-anthropic/claude-opus-5-5",
-    "provider": "pi-sub-anthropic",
-    "name": "claude-opus-5-5",
-    "contextWindow": 1000000
-   },
-   {
-    "id": "pi-sub-anthropic/claude-sonnet-5-5",
-    "provider": "pi-sub-anthropic",
-    "name": "claude-sonnet-5-5",
-    "contextWindow": 1000000
    }
   ]
  },
