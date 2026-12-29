@@ -2368,8 +2368,8 @@ alone. A new app that does not come up within 15 seconds is replaced by the one 
 
 **The Rust app** (`app/`, with [Rune](https://github.com/anomalyco/rune)) was Helm.app before, and
 stays as the way back: `mise run app:install-rust` installs it again, and live reload then leaves
-the app alone until you run `mise run app:install`. Both apps are the same one to macOS (name, id,
-icon, Dock entry, permissions) and share their draft files, so an unsent message, pasted images,
+the app alone until you run `mise run app:install`. Both apps have the same name, bundle
+id and icon, so the Dock entry stays, and they share their draft files, so an unsent message, pasted images,
 an open answer and a half-made annotation move along either way. The first start of the Blood app
 also copies what the Rust app left to `~/.helm/run/rust-app-backup/<time>/`. On Linux the Rust app
 is still the app: `mise run app:build` builds `app/target/release/helm-app` and `helm app` starts it.

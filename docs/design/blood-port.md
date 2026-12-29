@@ -35,8 +35,9 @@ Run it before every piece, and before deleting anything in `app/`.
 
 ## Taking over Helm.app
 
-The Blood app is installed under the Rust app's name, bundle id, icon and executable name (`helm-app`), so macOS and the
-installer see one app. It keeps its drafts, half-made annotations and acknowledged failures in the Rust app's files and
+The Blood app is installed under the Rust app's name, bundle id, icon and executable name (`helm-app`), so the Dock
+entry stays and the installer finds the running app. Both are signed ad hoc, whose signature changes with every build:
+macOS may ask again for a permission after an update, as it could with the Rust app. Neither registers `helm://` with macOS. It keeps its drafts, half-made annotations and acknowledged failures in the Rust app's files and
 formats, both ways; its first start copies what the Rust app left to `~/.helm/run/rust-app-backup/<time>/`. Settings
 are helmd's. Neither app remembers the window's size. `Helm Blood.app` and `blood:run`, to try a build, keep their own.
 
