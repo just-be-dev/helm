@@ -1,0 +1,9 @@
+# The wheel moves a list, a drag moves the edge between two panes, and a button folds the sidebar away.
+expect "Context compacted"
+scroll up 600 900,300
+expect no "Context compacted"
+scroll down 600 900,300
+expect "Context compacted"
+drag left 100 "Panel width"
+click "Hide sidebar"
+expect no "Agents 3"

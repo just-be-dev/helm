@@ -34,6 +34,10 @@ static BOOL app_active, app_hidden;
 static __weak NSWindow *key_window;
 static NSPoint pointer;
 static NSEventModifierFlags held;
+/// The window of the last press wasn't the key one of the active app.
+static BOOL behind;
+/// Where in its window the wheel turns: a wheel event made here comes out of the queue without a place of its own.
+static NSPoint wheel_at;
 static char SHOWN, MINI;
 
 static BOOL flag(NSWindow *w, char *k) { return [objc_getAssociatedObject(w, k) boolValue]; }
@@ -128,15 +132,18 @@ static void windows_in_name_only(void) {
     swap_in(W, @selector(miniaturize:), ^(NSWindow *w, id x) { minimise(w, YES); });
     swap_in(W, @selector(performMiniaturize:), ^(NSWindow *w, id x) { minimise(w, YES); });
     swap_in(W, @selector(deminiaturize:), ^(NSWindow *w, id x) { minimise(w, NO); });
+    swap_in(W, @selector(performWindowDragWithEvent:), ^(NSWindow *w, NSEvent *e) { event(@"the window was taken hold of to move it (left out)"); });
     swap_in(W, @selector(toggleFullScreen:), ^(NSWindow *w, id x) { event(@"asked for full screen (left out)"); });
     // AppKit drops a press on a window that macOS doesn't show; this hands it to the view AppKit would have chosen.
     Method sm = class_getInstanceMethod(W, @selector(sendEvent:));
     void (*send)(id, SEL, NSEvent *) = (void *)method_getImplementation(sm);
     swap_in(W, @selector(sendEvent:), ^(NSWindow *w, NSEvent *e) {
+        // A window that isn't in front only takes a press when its view says so; macOS uses the others up on bringing it forward.
         BOOL left = e.type == NSEventTypeLeftMouseDown;
         if (!left && e.type != NSEventTypeRightMouseDown) { send(w, @selector(sendEvent:), e); return; }
         NSView *frame = w.contentView.superview ?: w.contentView;
         NSView *v = [frame hitTest:[frame.superview ?: frame convertPoint:e.locationInWindow fromView:nil]];
+        if (left && behind && ![v acceptsFirstMouse:e]) return;
         if (left && [v isKindOfClass:NSButton.class]) { [(NSButton *)v performClick:nil]; return; }
         if (left && v.acceptsFirstResponder) [w makeFirstResponder:v];
         if (left) [v mouseDown:e];
@@ -176,6 +183,9 @@ static void stand_ins(void) {
     swap_class(NSPasteboard.class, @selector(generalPasteboard), ^NSPasteboard *(id s) { return board; });
     swap_class(NSEvent.class, @selector(mouseLocation), ^NSPoint(id s) { return pointer; });
     swap_class(NSEvent.class, @selector(modifierFlags), ^NSUInteger(id s) { return held; });
+    Method lm = class_getInstanceMethod(NSEvent.class, @selector(locationInWindow));
+    NSPoint (*located)(id, SEL) = (void *)method_getImplementation(lm);
+    swap_in(NSEvent.class, @selector(locationInWindow), ^NSPoint(NSEvent *e) { return e.type == NSEventTypeScrollWheel ? wheel_at : located(e, @selector(locationInWindow)); });
     for (NSString *n in @[ @"set", @"push", @"pop" ]) swap_in(NSCursor.class, NSSelectorFromString(n), ^(id s) {});
     for (NSString *n in @[ @"hide", @"unhide", @"pop" ]) swap_class(NSCursor.class, NSSelectorFromString(n), ^(id s) {});
     swap_class(NSCursor.class, @selector(setHiddenUntilMouseMoves:), ^(id s, BOOL b) {});
@@ -354,6 +364,7 @@ static NSString *mouse(Dict c) {
         : [what isEqual:@"drag"] ? (right ? NSEventTypeRightMouseDragged : NSEventTypeLeftMouseDragged)
         : down ? (right ? NSEventTypeRightMouseDown : NSEventTypeLeftMouseDown)
         : (right ? NSEventTypeRightMouseUp : NSEventTypeLeftMouseUp);
+    if (down) behind = !(app_active && key_window == w);
     // What the window server does before the app hears of a press.
     if (down && !right && !(w.styleMask & NSWindowStyleMaskNonactivatingPanel)) {
         make_key(w);
@@ -369,7 +380,7 @@ static NSString *mouse(Dict c) {
 static NSString *wheel(Dict c) {
     NSWindow *w = window_of(c);
     if (!w || !seen(w)) return @"the window isn't there to be scrolled";
-    place(w, c);
+    wheel_at = place(w, c);
     CGEventRef g = CGEventCreateScrollWheelEvent(NULL, kCGScrollEventUnitPixel, 2, [c[@"dy"] intValue], [c[@"dx"] intValue]);
     CGEventSetLocation(g, CGPointMake(pointer.x, NSMaxY(NSScreen.screens.firstObject.frame) - pointer.y));
     CGEventSetIntegerValueField(g, 91, w.windowNumber);

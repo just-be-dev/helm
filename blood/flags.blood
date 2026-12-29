@@ -64,7 +64,11 @@ pub fn parse(args: Vec<str>) -> Flags fails { Wrong } {
                 match flag {
                     "--scene" => out.scene = value
                     "--size" => out.size = .Some(size(value)?)
-                    "--visitors" => out.visitors = std.num.parse_u64(value) ?? 0
+                    "--visitors" => {
+                        let count: Option<u64> = try std.num.parse_u64(value)
+                        let .Some(n) = count else { fail Wrong { why: "--visitors needs a number, and not $value" } }
+                        out.visitors = n
+                    }
                     "--headless-render" => out.snap = true
                     // How long Blood's host runs for a picture.
                     _ => {}

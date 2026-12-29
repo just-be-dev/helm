@@ -1,0 +1,21 @@
+# A walking character brings Helm to the front, from the Dock and from behind other apps (helm-112).
+start visitors=2
+expect window "Helm visitor 1" shown
+minimise
+background
+expect window "Helm" minimised
+click "warp needs you"
+expect window "Helm" front
+
+# The bubble, and sending one off.
+background
+hover "scout needs you"
+expect "Click to open"
+right-click "scout needs you"
+expect window "Helm visitor 2" hidden
+
+# Closed, and opened again from the Dock.
+close
+expect window "Helm" hidden
+dock
+expect window "Helm" front

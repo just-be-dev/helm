@@ -44,6 +44,51 @@ says how it came from the Rust app it replaced, whose code is in git history (`g
   drops, pinches, system questions, banners, playing videos. `mac/bridge.blood` turns them into messages after each turn; `mac/player.blood`
   hands the player what `helm.video` wants and takes its frames as textures. Tests use the `Quiet` layers. `helm.mac.tryout.main` is a window for trying it by hand on a Mac.
 
+## Trying the app
+
+`mise run app:try blood/try/<flow>.try…` runs the real `helm-blood` on made-up data with its windows off screen, does the
+steps of each script and saves a picture of every window after each step, in `blood/out/try/<flow>/` with `log.txt` and
+the app's own output, `app.log`. It ends with 1 when a step finds nothing to act on, something expected isn't there or
+the app crashes, and with 2 when a script can't be read. A flow takes about 10 seconds, after the build.
+
+**When**: after any change to how something looks or responds: a click, a key, a window, a menu, what moves. Write the
+flow the user would do, with an `expect` for each thing that must follow (without one, a click that does nothing
+passes), and look at the pictures. For how one state looks, `app:snap` is quicker. Keep a flow in `blood/try/` when it
+guards something that broke; else give it on standard input (`-`).
+
+```
+start visitors=2 scene=needs size=900x700 light   # first, and only when needed
+click "Board"            # also double-click, right-click, hover
+click button "Board" #1 in "Helm"                 # button, text or field; which one; in which window
+click 300,120 in "Helm visitor 1"                 # points from the window's top left
+type "Ship it"           # \n is return
+key cmd+shift+f          # return, escape, tab, up, pagedown, …
+scroll down 200 "Feed"   # up, down, left, right; to a name or a place
+drag left 60 "Panel width"
+minimise / restore / close / dock / background    # dock: a click on the Dock icon; background: another app in front
+expect "text"  ·  expect no "text"  ·  expect window "Helm" shown|hidden|minimised|front
+expect clipboard "text"  ·  expect log "asked macOS to open https://"
+wait 500
+```
+
+Names are what VoiceOver gets (`v.describe`, or the words on a thing): the exact name wins over a start, and that over a
+part. `--names` lists what is in view at the end, as does every failure. What only a picture can name needs a
+`v.describe`. Steps wait up to 3 seconds for what they name, so `wait` is seldom needed.
+
+**What it can't judge** (say so in your report, for the user to try):
+
+- The real screen: Spaces, full screen, several displays, which window is over which, the Dock, moving the window.
+  The app is told that it is in front or minimised; macOS isn't. The title bar's buttons and views of macOS's own inside
+  the window (a playing video) aren't in the pictures.
+- Smoothness, sound, the pointer's shape, a trackpad's momentum, input methods (é by a dead key, Japanese).
+- macOS's own menus, open and share dialogs, notifications: the log says that one was asked for, and dialogs are
+  cancelled.
+- helmd: calls answer "not connected". Nor whether something is covered: a click goes to the place, whatever is on top.
+
+How it works: `scripts/app-try/off_screen.m` is loaded into the app and stands in for what would reach the user (showing
+windows, coming to the front, the clipboard, the pointer); `driver.ts` runs it in a sandbox with a home of its own;
+`steps.ts` reads the scripts. Were a window to reach the screen after all, the app is ended.
+
 ## Changes
 
 - Use Blood's packages before writing anything (`blood guide packages`, `std.sig`, `pkg.sig`).
