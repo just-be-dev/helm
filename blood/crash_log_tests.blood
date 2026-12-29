@@ -2,7 +2,7 @@ namespace helm.crash_log_tests
 
 const LOG: str = "helm run {\"version\":1,\"pid\":7,\"commit\":\"abc1234\",\"window\":[1440,900]}
 helm crumb {\"at\":\"2026-12-26T10:00:00.000Z\",\"what\":\"view Orchestrator (feed)\"}
-2026-12-26 10:00:01 Helm Blood[7] something AppKit says
+2026-12-26 10:00:01 Helm[7] something AppKit says
 helm crumb {\"at\":\"2026-12-26T10:00:02.000Z\",\"what\":\"view agent ops · thread helm-76\"}
 "
 

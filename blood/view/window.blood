@@ -72,6 +72,11 @@ fn main_pane(s: helm.App, mut v: ui.View<helm.Msg>, w: f32, full: bool) {
 const BAR: f32 = 44.0
 
 fn title(s: helm.App, full: bool) -> str {
+    let name = title_of(s, full)
+    if s.sample { "$name · sample data" } else { name }
+}
+
+fn title_of(s: helm.App, full: bool) -> str {
     if full && s.thread is .Some(t) && t.read is .Some(r) { return s.agent_name(r.thread.agent_id) }
     match s.view {
         .Dispatch => "Orchestrator"

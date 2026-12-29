@@ -70,13 +70,13 @@ snap() {
 for s in "${scenes[@]}"; do rm -f "$out"/{before,after}/"$s"-{dark,light}.png; done
 
 # After: this checkout's release build.
-after_bin="$here/blood/out/release/helm-blood"
+after_bin="$here/blood/out/release/helm-app"
 [ -x "$after_bin" ] || { echo "review:capture: build the app first (mise run blood:release)" >&2; exit 1; }
 listed="$("$after_bin" --list-scenes)"
 sizes=()
 for s in "${scenes[@]}"; do
 	size="$(awk -v s="$s" '$1 == s { print $2 }' <<<"$listed")"
-	[ -n "$size" ] || { echo "review:capture: no scene \"$s\" at HEAD (blood/out/release/helm-blood --list-scenes)" >&2; exit 1; }
+	[ -n "$size" ] || { echo "review:capture: no scene \"$s\" at HEAD (blood/out/release/helm-app --list-scenes)" >&2; exit 1; }
 	sizes+=("$size")
 	snap "$after_bin" blood "$out/after" "$s" "$size" || { echo "review:capture: scene \"$s\" could not be drawn at HEAD" >&2; exit 1; }
 done
@@ -92,7 +92,7 @@ drop_worktree
 trap drop_worktree EXIT
 git worktree add --quiet --detach "$wt" "$base"
 if git grep -q -e --headless-render "$base" -- blood/main.blood blood/flags.blood; then
-	kind=blood before_bin="$wt/blood/out/release/helm-blood"
+	kind=blood before_bin="$wt/blood/out/release/helm-app"
 	want="$(sed -n 's/^ *toolchain: "\(.*\)".*/\1/p' "$wt/blood/package.blood")"
 	echo "review:capture: building the app at ${base:0:7} (the base) with Blood $want" >&2
 	bash "$here/scripts/blood-release.sh" "$wt" || { echo "review:capture: the base did not build with Blood $want, so there is no before; the after pictures are in .review-assets/after" >&2; exit 1; }

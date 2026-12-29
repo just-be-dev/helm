@@ -2,9 +2,8 @@
 /// `app/src/client.rs`; the two sides of its shared state are two types here.
 ///
 /// `Wire.run` is the background task: it connects (and reconnects, waiting longer each time), says `hello` as a
-/// `cli` connection, writes what the window sends and reads what helmd says. The installed Helm.app starts helmd
-/// (`helm daemon start`) when it isn't running, unless `helm daemon stop` stopped it. A build that runs beside it leaves
-/// that to the user, with the Retry button of `Link.Failed`.
+/// `cli` connection, writes what the window sends and reads what helmd says. It starts helmd (`helm daemon start`) when it
+/// isn't running, unless `helm daemon stop` stopped it. When that fails, `Link.Failed` has a Retry button.
 ///
 /// `Client<Tag>` is the window's half, a plain value in the app's state: it numbers the calls, remembers what each
 /// one was for (`Tag`, the app's own type) and never waits. `Wire.next` connects the two; the window's loop calls
@@ -62,11 +61,9 @@ pub fn failure(reply: Result<str, helm.request.Failure>) -> Option<helm.request.
     pub socket: str
     pub stopped: str
     pub pid: str
-    /// Whether to start a helmd that isn't running.
-    pub starts_helmd: bool = false
     /// helmd's folder for what runs (`$HELM_HOME/run`).
     pub run: str
-    // This app's own files, in a folder of its own beside the installed Helm.app: both can run at once ([Paths.as_helm]).
+    // This app's own files.
     /// What a relaunch restores (`helm.reload`).
     pub restore: str
     /// The annotation draft; its screenshots are beside it.
@@ -75,6 +72,8 @@ pub fn failure(reply: Result<str, helm.request.Failure>) -> Option<helm.request.
     pub acked: str
     /// The app's crash reports.
     pub crashes: str
+    /// What this run writes to its error output, for a crash report (`helm.crash_log`).
+    pub last_run: str
     /// helmd's image store, read for transcript thumbnails.
     pub attachments: str
 }
@@ -83,19 +82,13 @@ pub fn failure(reply: Result<str, helm.request.Failure>) -> Option<helm.request.
 /// `~/.helm` for `HELM_HOME`: `src/store/paths.ts` does the same.
 pub fn Paths.from_env() -> Paths needs { std.sys.Env } {
     let home = std.sys.Env.var_non_empty("HELM_HOME") ?? "${std.sys.Env.var("HOME") ?? ""}/.helm"
-    let own = "$home/run/blood-app"
     Paths {
         run: "$home/run"
         socket: std.sys.Env.var_non_empty("HELM_SOCKET") ?? helm.unix_socket.path("$home/run", "helm.sock")
         stopped: "$home/run/stopped", pid: "$home/run/helmd.pid", attachments: "$home/attachments"
-        restore: "$own/restore.json", markup_draft: "$own/markup.json", acked: "$own/feed-acked.json", crashes: "$own/crashes"
+        restore: "$home/run/app-restore.json", markup_draft: "$home/run/app-markup.json", acked: "$home/run/app-feed-acked.json"
+        crashes: "$home/run/app-crashes", last_run: "$home/run/app-last-run.log"
     }
-}
-
-/// For the installed Helm.app, whichever language it is written in: the files the Rust app keeps, in its formats, and
-/// helmd started when it isn't running. Crash reports have a format of their own, so they stay apart.
-pub fn Paths.as_helm(p: Paths) -> Paths {
-    Paths { starts_helmd: true, restore: "${p.run}/app-restore.json", markup_draft: "${p.run}/app-markup.json", acked: "${p.run}/app-feed-acked.json", ..p.clone() }
 }
 
 /// The `helm` launcher: `HELM_BIN`, else the one of the checkout this program was built in, else `helm` on PATH.
@@ -298,8 +291,6 @@ pub fn Wire.next<Tag: std.Storable>(w: Wire, mut c: Client<Tag>) -> Option<Messa
     Wait
     /// Retry was pressed: run `helm daemon start` now.
     Start
-    /// helmd is not running: say so, and wait for Retry or for someone else to start it.
-    NotRunning
     /// The start did not bring helmd up: show the failure and wait for Retry.
     GiveUp
 }
@@ -319,8 +310,6 @@ pub fn Wire.next<Tag: std.Storable>(w: Wire, mut c: Client<Tag>) -> Option<Messa
     /// It is said that helmd is not running, or that a start failed; Retry is offered.
     pub failed: bool = false
     pub retry: bool = false
-    /// This app starts helmd by itself (`Paths.starts_helmd`).
-    pub starts: bool = false
 }
 
 /// After a disconnect, wait this long before saying that helmd is not running (a live-reload restart is quick).
@@ -333,7 +322,7 @@ pub fn Down.next(d: Down) -> Next {
     if d.retry { return .Start }
     if d.failed { return .Wait }
     if d.started_ago is .Some(ago) { return if ago >= START_TIMEOUT { .GiveUp } else { .Wait } }
-    if d.helmd_alive || (d.ever_connected && d.down_for < RESTART_GRACE) { .Wait } else if d.starts { .Start } else { .NotRunning }
+    if d.helmd_alive || (d.ever_connected && d.down_for < RESTART_GRACE) { .Wait } else { .Start }
 }
 
 /// Between two tries, in ms: doubled each time up to the last.
@@ -379,17 +368,13 @@ priv fn Wire.outage(w: Wire, mut o: Outage, paths: Paths, launcher: Launcher, er
     let d = Down {
         stopped: std.sys.Fs.exists(paths.stopped) ?? false, helmd_alive: pid_alive(paths.pid), ever_connected: o.ever_connected
         down_for: (now - o.since) / 1_000_000, started_ago: if o.started is .Some(at) { .Some((now - at) / 1_000_000) } else { .None }
-        failed: o.failed, retry: o.retry, starts: paths.starts_helmd
+        failed: o.failed, retry: o.retry
     }
     let command = launcher.shown.clone()
     match d.next() {
         .Wait => {
             if d.stopped { w.tell_down(mut o, .Stopped) }
             else if !d.failed && d.started_ago is .None { w.tell_down(mut o, .Connecting("helmd is not answering ($error)")) }
-        }
-        .NotRunning => {
-            o.failed = true
-            w.tell_down(mut o, .Failed { command, error: "helmd is not running" })
         }
         .GiveUp => {
             o.failed = true

@@ -13,20 +13,18 @@ test "when helmd is started" {
     let timed_out = helm.client.Down { started_ago: .Some(16_000), ..down }
     let later = helm.client.Down { ever_connected: true, ..down }
     let cases: Vec<(str, helm.client.Down, helm.client.Next)> = [
-        ("a launch without helmd says so, and leaves starting it to the user", down, .NotRunning)
+        ("a launch without helmd starts it", down, .Start)
         ("the stopped marker never starts", helm.client.Down { stopped: true, retry: true, ..down }, .Wait)
         ("a later disconnect waits", helm.client.Down { down_for: 3000, ..later }, .Wait)
-        ("then says so", helm.client.Down { down_for: 11_000, ..later }, .NotRunning)
-        ("which Retry starts", helm.client.Down { failed: true, retry: true, ..down }, .Start)
+        ("until that took too long for a restart", helm.client.Down { down_for: 11_000, ..later }, .Start)
+        ("Retry starts it", helm.client.Down { failed: true, retry: true, ..down }, .Start)
         ("a live pid means wait", helm.client.Down { helmd_alive: true, down_for: 60_000, ..later }, .Wait)
         ("also at launch", helm.client.Down { helmd_alive: true, ..down }, .Wait)
         ("one start", started, .Wait)
         ("then a timeout", timed_out, .GiveUp)
         ("then nothing", helm.client.Down { failed: true, ..timed_out }, .Wait)
-        ("the installed app starts it", helm.client.Down { starts: true, ..down }, .Start)
-        ("and after a restart that took too long", helm.client.Down { starts: true, down_for: 11_000, ..later }, .Start)
-        ("but not one stopped on purpose", helm.client.Down { starts: true, stopped: true, ..down }, .Wait)
-        ("nor again when that failed", helm.client.Down { starts: true, failed: true, ..down }, .Wait)
+        ("but not one stopped on purpose", helm.client.Down { stopped: true, ..down }, .Wait)
+        ("nor again when that failed", helm.client.Down { failed: true, ..down }, .Wait)
         ("until Retry", helm.client.Down { failed: true, retry: true, ..timed_out }, .Start)
     ]
     for (what, d, want) in cases { std.test.assert_eq(what, d.next(), want) }
@@ -35,8 +33,7 @@ test "when helmd is started" {
 test "helmd's paths follow HELM_HOME and HELM_SOCKET" {
     provide { std.sys.Env.Test } {
         std.sys.Env.Test.set("HOME", "/Users/me")
-        // The Rust app has `run/app-restore.json` and its like: two apps at once keep apart.
-        assert helm.client.Paths.from_env().restore == "/Users/me/.helm/run/blood-app/restore.json"
+        assert helm.client.Paths.from_env().restore == "/Users/me/.helm/run/app-restore.json"
         assert helm.client.Paths.from_env().socket == "/Users/me/.helm/run/helm.sock"
         std.sys.Env.Test.set("HELM_HOME", "/h")
         let p = helm.client.Paths.from_env()
@@ -251,11 +248,9 @@ test "helmd stopped on purpose, a start that fails, and Retry" {
                 let run = fork { wire.run(paths, launcher) }
                 defer run.cancel()
                 assert wait(wire, mut c) == .Link(.Stopped)
-                std.sys.Fs.remove(paths.stopped)?
                 let failed: helm.client.Message<str> = .Link(.Failed { command: "$bin daemon start", error: "exited with exit status: 3: no node" })
-                assert wait(wire, mut c) == .Link(.Failed { command: "$bin daemon start", error: "helmd is not running" })
                 assert !(std.sys.Fs.exists(dir.join("runs")?)?)
-                c.retry()
+                std.sys.Fs.remove(paths.stopped)?
                 assert wait(wire, mut c) == connecting("Starting helmd…")
                 assert wait(wire, mut c) == failed
                 c.retry()

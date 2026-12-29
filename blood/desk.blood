@@ -111,14 +111,8 @@ pub fn Desk.ready(dir: str, id: str) needs { std.sys.Fs, std.sys.Process } {
     std.sys.Fs.rename("$dir/.$id.$pid", "$dir/$id.$pid") ?? ()
 }
 
-/// The built-in sounds, beside the fonts the window loads from its folder.
-const SOUNDS: str = "../app/assets/sounds"
-
 /// Puts back what the last run left: the drafts, the view, and the failures the user acknowledged.
 pub fn Desk.restore(mut d: Desk, mut a: helm.App) needs { std.sys.Fs } {
-    a.sounds.library.assets = SOUNDS
-    a.sounds.library.system = helm.sound.system_sounds()
-    let _ = helm.reload.back_up_rust(d.paths.restore, [d.paths.markup_draft.clone(), d.paths.acked.clone()], a.now)
     if helm.reload.read(d.paths.restore, a.now) is .Some(taken) { helm.reload.restore(mut a, taken) }
     d.reload.restored(helm.reload.capture(a), a.now, { img => helm.reload.image_bytes(a, img) }) ?? ()
     if helm.markup.draft.load(d.paths.markup_draft) is .Some((marks, pngs)) { helm.markup.restore(mut a, marks, pngs) }

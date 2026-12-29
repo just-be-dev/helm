@@ -483,7 +483,7 @@ pub fn message(d: helm.markup.draft.Draft, shots: Vec<Result<(), str>>) -> str {
     let out: str = if q == 0 { "UI annotations from the Helm app ($n): the user marked $these in Helm's own UI to fix or change.\n" }
         else if q == n { "UI question from the Helm app: the user asks about $these in Helm's own UI.\nAnswer the question$s in your reply: explain how it works (read the code as needed). Don't change code or start work for it.\nThe Helm app shows your reply at the pin.\n" }
         else { "UI annotations from the Helm app ($n): the user marked these places in Helm's own UI: ${n - q} to fix or change, and $q question$s (marked Question).\nAnswer the question$s in your reply, without changing code for ${if q == 1 { "it" } else { "them" }}; the Helm app shows your reply at ${if q == 1 { "its" } else { "their" }} pin$s.\n" }
-    out.push("This is Helm Blood.app, written in Blood: a key below is the name a view in `blood/view/` gives that box.\n")
+    out.push("This is Helm's app, written in Blood: a key below is the name a view in `blood/view/` gives that box.\n")
     let (w, h): (f64, f64) = if d.window.len() == 2 { (d.window[0], d.window[1]) } else { (0.0, 0.0) }
     out.push("Window ${helm.text.fixed(w, 0)}×${helm.text.fixed(h, 0)} points; bounds are window points from its top left.\n")
     let (taken, why): (u64, Vec<str>) = (0, [])

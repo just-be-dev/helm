@@ -2,10 +2,10 @@
 # `mise run app:snap [<scene>…] [--theme dark|light|both] [--size WxH]` (behind scripts/gate.sh): pictures of the Blood
 # app's sample scenes, without a window or helmd, in blood/out/snaps/<scene>-<theme>.png, two pixels a point.
 #
-# Without a scene: first app:overflow, then all of them, dark and light, each at its own size (`helm-blood --list-scenes`, helm.sample.SIZES).
+# Without a scene: first app:overflow, then all of them, dark and light, each at its own size (`helm-app --list-scenes`, helm.sample.SIZES).
 set -euo pipefail
 cd "$(dirname "$0")/../blood"
-bin=./out/release/helm-blood
+bin=./out/release/helm-app
 themes="dark light" size=- scenes=()
 while [ $# -gt 0 ]; do
 	case "$1" in

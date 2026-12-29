@@ -23,26 +23,33 @@ pub fn main() -> u8 {
 }
 
 fn run() -> u8 needs { ui.WindowHost, ui.desktop.Host, helm.mac.Window, helm.mac.System, helm.mac.Player, helm.mac.Frames, helm.crash_log.Stderr, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Poll, std.tasks.Tasks } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
-    let flags = helm.flags.parse(std.os.args()) catch { helm.flags.Wrong { why } => { std.sys.Stdio.eprintln("helm-blood: $why (see helm-blood --help)"); return 2 } }
+    let flags = helm.flags.parse(std.os.args()) catch { helm.flags.Wrong { why } => { std.sys.Stdio.eprintln("helm-app: $why (see helm-app --help)"); return 2 } }
     if flags.help { std.sys.Stdio.write_out(helm.flags.HELP)?; return 0 }
     if flags.list_scenes { for name in helm.sample.SCENES { std.sys.Stdio.write_out("$name ${helm.sample.size_of(name) ?? "-"}\n")? }; return 0 }
     let (snap, scene, light) = (flags.snap, flags.scene, flags.light)
     let own: Option<(f32, f32)> = if snap && helm.sample.size_of(scene) is .Some(s) { try helm.flags.size(s) } else { .None }
     let (width, height) = flags.size ?? own ?? (WIDTH, HEIGHT)
     let size = ui.Size { w: width, h: height }
-    let sample = match std.sys.Env.var("HELM_SAMPLE") ?? "" { "1" => true, "0" => false, _ => snap || !scene.is_empty() || flags.sample }
     let wires = helm.desk.Wires.open()?
     defer helm.desk.Wires.close(move wires)
     let files = helm.bundle.Files.find()
     let paths = helm.client.Paths.from_env()
-    if files.id == helm.bundle.HELM { paths = paths.as_helm() }
+    let sample = snap || !scene.is_empty() || flags.sample || std.sys.Env.var("HELM_SAMPLE") == .Some("1") || !files.live()
     let images = helm.images.Loader.open()?
     defer helm.images.Loader.close(move images)
     if sample {
         let app = helm.sample.open("${files.root}/sample", scene) catch { helm.sample.NoScene { name } => { std.sys.Stdio.eprintln("no scene $name"); return 2 }, _ => ? }
+        // A picture says what it is of by itself; a window could pass for the user's own Helm.
+        app.sample = !snap
+        // The made-up visitors come and go, so the clock runs for them.
+        let guests: Option<str> = if snap { .None } else { std.sys.Env.var("HELM_APP_VISITORS_DEMO") }
+        if guests is .Some(n) {
+            app.now = helm.time.now_ms()
+            helm.visitor.stage.demo(mut app, std.num.parse_u64(n) ?? 1, (try std.num.parse_i64(std.sys.Env.var("HELM_APP_VISITORS_DEMO_LEAVE") ?? "")).ok())
+        }
         app.light = light
         let wide: Vec<str> = []
-        show(mut app, helm.desk.Desk.sample(paths), wires, images, files.clone(), helm.crash_log.Log {}, size, true, snap, mut wide)
+        show(mut app, helm.desk.Desk.sample(paths), wires, images, files.clone(), helm.crash_log.Log {}, size, guests is .None, snap, mut wide)
         if !flags.overflow { return 0 }
         for line in wide { std.sys.Stdio.write_out("overflow: $line\n")? }
         return if wide.is_empty() { 0 } else { 1 }
@@ -58,11 +65,11 @@ fn run() -> u8 needs { ui.WindowHost, ui.desktop.Host, helm.mac.Window, helm.mac
     app.terminal = helm.mac.terminal(files.root)
     // macOS shows banners of an installed app only.
     app.notifier.can_post = files.bundled
-    if std.sys.Env.var("HELM_APP_VISITORS_DEMO") is .Some(n) { helm.visitor.stage.demo(mut app, std.num.parse_u64(n) ?? 1, (try std.num.parse_i64(std.sys.Env.var("HELM_APP_VISITORS_DEMO_LEAVE") ?? "")).ok()) }
+    helm.crash_log.adopt("${paths.run}/blood-app", paths.crashes, paths.last_run)
     let desk = helm.desk.Desk.new(paths)
     desk.restore(mut app)
     let log = helm.crash_log.Log {}
-    if files.bundled { log = helm.crash_log.start(paths.crashes, helm.crash.CrashFile { pid: std.sys.Process.pid(), commit: files.commit.clone(), app_version: "0.1.0", window: [WIDTH.to_f64(), HEIGHT.to_f64()] }) }
+    if files.bundled { log = helm.crash_log.start(paths.crashes, paths.last_run, helm.crash.CrashFile { pid: std.sys.Process.pid(), commit: files.commit.clone(), app_version: "0.1.0", window: [WIDTH.to_f64(), HEIGHT.to_f64()] }) }
     let (launcher, at, host) = (helm.client.Launcher.from_env(), helm.work.Setting.from_env(), helm.remote.host_program())
     scope {
         let beside = fork { wires.run(paths, launcher, at, host) }
@@ -137,7 +144,7 @@ fn show(mut app: App, move desk: helm.desk.Desk, wires: helm.desk.Wires, images:
         if !snap { helm.view.pick.follow(mut r, mut app, std.sys.temp_dir()) }
         if !replaced && desk.watch(mut app) {
             // A build that doesn't start leaves this one running: the user is never without an app.
-            if desk.replace(app) { replaced = true; r.request_quit() } else { std.sys.Stdio.eprintln("helm-blood: the new build didn't start") }
+            if desk.replace(app) { replaced = true; r.request_quit() } else { std.sys.Stdio.eprintln("helm-app: the new build didn't start") }
         }
         if !snap && helm.view.tend_visitors(mut r, mut app) { r.invalidate_all(); r.wake_now() }
         helm.view.tend(mut r, .Main, mut app)
@@ -155,7 +162,7 @@ fn show(mut app: App, move desk: helm.desk.Desk, wires: helm.desk.Wires, images:
         }
         if changed { r.invalidate_all(); r.wake_now() }
         turns += 1
-        if turns == 1 && !still { helm.desk.Desk.ready(std.sys.Env.var("RUNE_READY_DIR") ?? "", files.id) }
+        if turns == 1 && !still { helm.desk.Desk.ready(std.sys.Env.var("RUNE_READY_DIR") ?? "", if files.bundled { helm.bundle.HELM } else { "" }) }
         if snap { if turns % 2 == 0 { r.invalidate_all() }; if turns == SNAP_TURNS { wide = helm.view.overflow.of(mut r, app); r.request_quit() } else { r.wake_now() } }
     }
     // The new build has the drafts already.

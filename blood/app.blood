@@ -41,6 +41,8 @@ pub struct App {
     pub focused: bool = true
     /// The window was closed: it is hidden, and the app goes on without it.
     pub closed: bool = false
+    /// What it shows is made up, and its window says so (a build to try, or `--sample`).
+    pub sample: bool = false
     /// A visitor or a banner was clicked: Helm's window has to come in front of everything (`helm.mac.come_forward`).
     pub front: bool = false
     pub link: helm.client.Link = helm.client.Link.Connecting { detail: "" }

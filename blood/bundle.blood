@@ -1,8 +1,8 @@
-/// Where the app's own files are: in its bundle (`Helm.app/Contents/Resources`, or `Helm Blood.app`, made by
-/// `scripts/blood-bundle.sh`), else in the checkout it was built in.
+/// Where the app's own files are: in its bundle (`Helm.app/Contents/Resources`, made by `scripts/blood-bundle.sh`),
+/// else in the checkout it was built in.
 namespace helm.bundle
 
-/// The installed app's bundle id: the Rust app's too, so macOS sees one app.
+/// The installed app's bundle id.
 pub const HELM: str = "dev.just-be.helm"
 
 pub struct Files {
@@ -10,12 +10,10 @@ pub struct Files {
     pub root: str
     /// The folder with the built-in sounds.
     pub sounds: str
-    /// In a bundle, so nobody sees its error output (`helm.crash_log`).
+    /// In an app the user can open (the packed one waits in a folder without `.app` to be installed), so nobody sees its error output (`helm.crash_log`).
     pub bundled: bool
     /// The commit it was built from, when the bundle says.
     pub commit: str = ""
-    /// The bundle's id; "" outside one.
-    pub id: str = ""
 }
 
 /// `Contents/Resources` of the bundle that `exe` runs from.
@@ -26,12 +24,16 @@ fn said(dir: str, name: str) -> str needs { std.sys.Fs } { (std.sys.Fs.read_text
 
 pub fn Files.find() -> Files needs { std.sys.Fs, std.sys.Process } {
     let exe = std.sys.Process.self_path() ?? ""
-    if resources(exe) is .Some(dir) { return Files { root: dir.clone(), sounds: "$dir/sounds", bundled: true, commit: said(dir, "commit"), id: said(dir, "id") } }
-    // `blood/out/helm`, or a program built elsewhere and run in `blood/`.
+    if resources(exe) is .Some(dir) { return Files { root: dir.clone(), sounds: "$dir/sounds", bundled: exe.contains(".app/Contents/MacOS/"), commit: said(dir, "commit") } }
+    // A program in `blood/out/`, or one built elsewhere and run in `blood/`.
     let root = "."
     if checkout() is .Some(dir) { root = "$dir/blood" }
-    Files { root, sounds: "$root/../app/assets/sounds", bundled: false }
+    Files { root, sounds: "$root/sounds", bundled: false }
 }
+
+/// Whether this program is Helm, on helmd, and not a build to try. On a Mac that is the installed app only: any other
+/// build shows made-up data, so nothing beside Helm.app reads or writes what Helm keeps. Linux has no bundle.
+pub fn Files.live(f: Files) -> bool { f.bundled || !(std.os.target() is .MacOs) }
 
 /// The checkout of Helm this program was built in: the bundle keeps its path in `checkout`.
 pub fn checkout() -> Option<str> needs { std.sys.Fs, std.sys.Process } {

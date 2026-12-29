@@ -34,7 +34,7 @@ test "finds the bundle and gates on it" {
     let exe = "/Users/me/Applications/Helm.app/Contents/MacOS/helm"
     assert helm.reload.bundle_of(exe) == .Some("/Users/me/Applications/Helm.app")
     assert helm.reload.enabled(exe, "") && !helm.reload.enabled(exe, "0")
-    let dev = "/src/helm/blood/out/helm"
+    let dev = "/src/helm/blood/out/Helm"
     assert helm.reload.bundle_of(dev) is .None
     assert !helm.reload.enabled(dev, "") && helm.reload.enabled(dev, "1")
 }

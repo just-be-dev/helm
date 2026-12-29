@@ -1,6 +1,6 @@
 /// Crash reports: what a crash leaves behind, and offering it to the Helm agent on the next launch.
 ///
-/// **A crash file** (`$HELM_HOME/run/blood-app/crashes/<time>-<pid>.json`, [CrashFile]) has the message and
+/// **A crash file** (`$HELM_HOME/run/app-crashes/<time>-<pid>.json`, [CrashFile]) has the message and
 /// location, a backtrace, the app's commit, the view and window size, and the last
 /// [TRAIL_LEN] UI actions ([Trail]): what the user did, and each change of view.
 ///
@@ -170,7 +170,7 @@ pub fn message(crashes: Vec<Report>) -> str {
 // ------------------------------------------------------------------ in the app
 
 pub struct Crashes {
-    /// `$HELM_HOME/run/blood-app/crashes`.
+    /// `$HELM_HOME/run/app-crashes`.
     pub dir: str = ""
     /// Not yet sent or dismissed, newest first.
     pub pending: Vec<Report> = []
