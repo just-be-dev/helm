@@ -16,6 +16,7 @@ import { defaultLiveReloadPlugin } from "./live-reload/index.ts";
 import { defaultAutoUpdatePlugin } from "./auto-update/index.ts";
 import { defaultGitMaintenancePlugin } from "./git-maintenance/index.ts";
 import { defaultLeasePlugin } from "./lease/index.ts";
+import { defaultMainMovesPlugin } from "./main-moves/index.ts";
 import { defaultMailPlugin } from "./mail/index.ts";
 import { defaultTransferPlugin } from "./transfer/index.ts";
 import { defaultMachinePlugin } from "./machine/index.ts";
@@ -49,6 +50,8 @@ export const defaultPlugins: DaemonPlugin[] = [
 	defaultPullsPlugin,
 	// After the supervisor: watches its threads for quiet spells and sends status checks.
 	defaultQuietPlugin,
+	// After the supervisor: tells threads when their project's main got changes to files they change.
+	defaultMainMovesPlugin,
 	defaultDispatchHostPlugin,
 	defaultSettingsPlugin,
 	defaultSecretsPlugin,

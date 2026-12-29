@@ -126,6 +126,7 @@ normal session files, `helm open <thread>` can hand one to an interactive Pi.
   run/helm.sock             JSON-RPC socket, mode 0600 (run/ is 0700, HELM_HOME itself 0700); under a
                             HELM_HOME too long for a socket path: /tmp/helm-<uid>/<hash>.sock
   run/helmd.pid, run/helmd.log   single-instance lock (pid), daemon log (run/helmd.1.log: previous part)
+  run/main-moves.json       main's last tips per repository, and the notices about them (see Main moved under a thread)
   run/stopped               present while helmd is stopped on purpose (see Supervisor, Restart)
   run/crashes/              the app's own crash reports (written by Helm.app's panic hook, not helmd;
                             `app/src/crash.rs`, guide "When the app crashes")
@@ -2182,6 +2183,34 @@ asks once before it bothers the user.
   out, or unanswered past its window), and `status` carries `quietAfterMinutes`. The line sits
   above the running strip, one unboxed row: "◌ <thread> · <agent> quiet <age> [· no answer] +N",
   Nudge (`thread.statusCheck`: a check now, from the user) and Open.
+
+### Main moved under a thread
+
+When a project's main branch gets commits that change files an unmerged thread branch changed too,
+helmd tells the thread once to rebase before it reports (`src/daemon/main-moves`). helmd only reads:
+it never fetches, rebases or touches a worktree.
+
+- **Noticing.** Every 10 s helmd reads main's ref files (local and `origin/<main>`; no git process,
+  `packed-refs` only when it changed) in each repository that has a thread worktree based on main.
+  A move counts once it held for one tick, so a burst is one move. It does not matter who moved
+  main: a merge, a push, a pull, or a fetch. Main is what `origin/HEAD` names, else `main`, else
+  `master`, else the checkout's branch. Commits main already had under its other ref are not news.
+- **Comparing.** Only after a move, git compares trees (`diff --name-only`) for what landed and what
+  the branch changed since its merge-base, and asks `git status` about the landed paths only (at most
+  2000) for uncommitted changes. Each call has a 20 s limit and no lazy fetch; a check that fails
+  three times is dropped until the next move.
+- **Not told**: no common file; a branch that has the commits; files that are the same on main
+  (merged, also by squash); an archived thread; a thread whose base is not main, or whose own
+  commits include the tip of another live thread's branch (stacked). During a rebase helmd waits.
+- **Delivery** (`Supervisor.setNotice`). A running thread gets the line after its current tool calls.
+  An idle one gets it at the start of its next turn: a notice never starts a run. If an idle
+  thread's branch waits for the user (a needs-you item with its review link, its pull request to
+  merge or an Approve option; or its task is delivered), its agent gets the line instead, also
+  without being woken. There is at most one unread notice per thread: a later move replaces it with
+  one that covers both, and it is taken back when a rebase or merge settled it.
+- **State**: `run/main-moves.json` has main's last tips per repository, the threads still to check and
+  the notices out. A move while helmd was down is seen at the next start; no notice is repeated. A
+  repository seen for the first time starts from main as it is then.
 
 ### Answering needs-you items
 

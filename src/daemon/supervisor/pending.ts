@@ -42,6 +42,11 @@ export interface Delivery {
 	background?: string[];
 	/** helm's note that retries a run that stopped on a login problem, after the user signed in again. */
 	login?: true;
+	/**
+	 * A standing notice (`Supervisor.setNotice`), by key: at most one unread per key, replaced by a newer
+	 * one, and never a reason to start a run (`drainLocked` puts it aside when nothing else waits).
+	 */
+	notice?: string;
 }
 
 export interface PendingState {
