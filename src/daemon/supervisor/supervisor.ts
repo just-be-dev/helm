@@ -47,6 +47,7 @@ import type {
 	ThreadUsage,
 	WorktreeInfo,
 } from "../../protocol/model.ts";
+import { LAST_REPLY_MAX_CHARS } from "../../protocol/model.ts";
 import { isCredentialLockError, isNetworkError, networkErrorLine } from "../../protocol/network.ts";
 import { MAIN_PROFILE_ID } from "../../protocol/profiles.ts";
 import { authErrorProvider, authHealthFor, classifyAuthError } from "../profiles/auth-health.ts";
@@ -71,6 +72,7 @@ import {
 	dialogNotice,
 	INTERRUPTED_AGENT_NOTE,
 	INTERRUPTED_THREAD_NOTE,
+	joinAnswers,
 	RESUME_AFTER_CANCELLED_RESTART_NOTE,
 	RESUME_AFTER_LOCK_NOTE,
 	RESUME_AFTER_LOGIN_NOTE,
@@ -78,6 +80,7 @@ import {
 	RESUME_AFTER_PAUSE_NOTE,
 	RESUME_AFTER_RESTART_NOTE,
 	type ReportItem,
+	reportTexts,
 	reportMessage,
 	resultMark,
 } from "./messages.ts";
@@ -238,6 +241,8 @@ interface ActiveRun {
 	/** Agent runs: threads the agent started or messaged during the run (open questions). */
 	threadTouched: string[];
 	settled?: SettledRun;
+	/** Thread runs: how many of `PendingState.answers` there were when it settled (later ones are a newer run's). */
+	answers?: number;
 	finished: boolean;
 	probing: boolean;
 	/** Consecutive probes that found Pi idle while the run was still tracked. */
@@ -1688,7 +1693,7 @@ export class Supervisor {
 			await this.stopLocked(r, by);
 			const thread = this.thread(threadId);
 			// Its report was held for the wait, and a background result does not wake a stopped thread.
-			if (slept && by === "user" && thread.state !== "archived") this.reportStop(thread);
+			if (slept && by === "user" && thread.state !== "archived") this.reportStop(r, thread);
 			if (thread.state !== "archived" && thread.state !== "stopped") this.updateThread(threadId, { state: "stopped" });
 			this.armIdleTimer(r);
 			return this.thread(threadId);
@@ -1798,7 +1803,8 @@ export class Supervisor {
 		if (r) {
 			this.clearTimers(r);
 			r.retired = true;
-			r.pending = { ...emptyPending(), reports: r.pending.reports };
+			const { reports, reported } = r.pending;
+			r.pending = { ...emptyPending(), reports, ...(reported ? { reported } : {}) };
 			this.persist(r);
 		}
 		this.runners.delete(threadId);
@@ -2089,13 +2095,15 @@ export class Supervisor {
 				this.beginUntrackedRun(r);
 				return;
 			case "answer_end":
-				if (run) this.publishAnswer(r, run, event.text, event.next);
+				if (this.ctx.store.getThread(r.id)?.role === "thread") this.keepAnswer(r, event.text);
+				else if (run) this.publishAnswer(r, run, event.text, event.next);
 				return;
 			case "settled": {
 				const current = run ?? this.newRun([]);
 				r.run = undefined;
 				r.openTools.clear();
 				current.settled = event.run;
+				current.answers = r.pending.answers?.length ?? 0;
 				this.ctx.lifecycle.quietMayHaveChanged();
 				this.background(r, "finish run", () => this.finishRun(r, current));
 				return;
@@ -2188,7 +2196,7 @@ export class Supervisor {
 		if (this.closing) return; // stays `running`; the next start marks it interrupted
 		if (run.abortReason === "stop" || run.abortReason === "release") {
 			if (!r.run) this.updateThread(r.id, { state: "stopped" });
-			if (run.abortReason === "stop" && run.stoppedBy === "user") this.reportStop(thread);
+			if (run.abortReason === "stop" && run.stoppedBy === "user") this.reportStop(r, thread);
 			return;
 		}
 		if (r.run) return;
@@ -2199,12 +2207,13 @@ export class Supervisor {
 				threadId: after.id,
 				name: after.name,
 				state: "error",
-				text: "",
+				...reportTexts(r.pending.answers ?? []),
 				error: message,
 				time: new Date(this.clock.now()).toISOString(),
 			};
 			if (lost.length > 0) item.note = `${lost.length} message(s) queued for it are kept and go with the next one.`;
 			this.guardedReport(r, after, item, run.deliveries, true);
+			this.answersReported(r);
 		}
 		if (r.pending.inbox.length > 0) await this.drainLocked(r);
 	}
@@ -2239,11 +2248,17 @@ export class Supervisor {
 		// Usage and the reply are recorded for every run, aborted or not.
 		const usage = runUsage(settled, this.billingOf(before));
 		const text = settled?.text ?? "";
+		const kept = before.role === "thread" ? (r.pending.answers ?? []).slice(0, run.answers ?? 0) : [];
+		const answers = [...kept, settled?.tailText ?? text].filter((t) => t.length > 0);
+		// A thread's last reply is what its report says: every answer since the last one.
+		const reply = kept.length > 0 ? joinAnswers(answers, LAST_REPLY_MAX_CHARS) : truncateText(text);
+		if (kept.length > 0) r.pending.reported = answers;
+		else if (text) delete r.pending.reported;
 		const patch: Partial<Thread> = {
 			usage: addUsage(before.usage, usage),
 			lastTurnAt: new Date(this.clock.now()).toISOString(),
 		};
-		if (text) patch.lastReply = truncateText(text);
+		if (reply) patch.lastReply = reply;
 		let thread = this.ctx.store.updateThread(r.id, patch);
 		// Helm's extension stopped the run at a step boundary because the thread is paused.
 		if (!run.abortReason && settled?.aborted && thread.pause) run.abortReason = "pause";
@@ -2253,7 +2268,7 @@ export class Supervisor {
 			agentId: thread.agentId,
 			threadId: thread.id,
 			role: thread.role,
-			text: truncateText(text),
+			text: reply,
 			aborted,
 			usage,
 		});
@@ -2379,15 +2394,19 @@ export class Supervisor {
 
 		if (thread.role === "thread") {
 			if (run.abortReason === "stop") {
-				if (run.stoppedBy === "user") this.reportStop(thread);
+				if (run.stoppedBy === "user") this.reportStop(r, thread);
 			} else if (run.abortReason !== "release") {
 				const waits = state === "idle" || state === "paused" ? this.waitsInBackground(r, stranded) : [];
 				if (waits.length > 0 && !run.answersInWait) {
 					// It ended its turn to wait on a background command: not finished. The report of the turn
-					// that takes the result follows, with this run's files.
+					// that takes the result follows, with this run's files and the answers it finished before
+					// its last one (`PendingState.answers`); the last one only says that it waits.
 					r.reportFiles.push(...run.reportFiles.splice(0));
 					this.log.info(`${r.id}: report held, waiting on ${waits.join("; ")}`);
-				} else this.reportThreadRun(r, thread, run, settled, state, statePatch.error, waits);
+				} else {
+					this.reportThreadRun(r, thread, run, settled, answers, state, statePatch.error, waits);
+					this.answersReported(r, kept.length);
+				}
 			}
 		} else if (!aborted) {
 			// A failed run with no text still ends the user's wait: the reply carries the error.
@@ -2444,6 +2463,36 @@ export class Supervisor {
 	}
 
 	/**
+	 * A thread finished an answer and Pi goes on in the same run with a queued message: keep the answer
+	 * on disk until a report carries it, so that neither what the thread writes next nor the end of the
+	 * run (a stop, a crash, a restart) can lose it.
+	 */
+	private keepAnswer(r: ThreadRunner, text: string): void {
+		if (this.ctx.store.getThread(r.id)?.state === "archived") return;
+		const answers = [...(r.pending.answers ?? []), text];
+		r.pending.answers = answers;
+		r.pending.reported = answers;
+		this.persist(r);
+		this.ctx.store.updateThread(r.id, { lastReply: joinAnswers(answers, LAST_REPLY_MAX_CHARS) });
+	}
+
+	/** A report with the first `count` kept answers is queued for the agent (and saved): forget them. */
+	private answersReported(r: ThreadRunner, count = Number.POSITIVE_INFINITY): void {
+		if (!r.pending.answers) return;
+		const left = r.pending.answers.slice(count);
+		if (left.length > 0) r.pending.answers = left;
+		else delete r.pending.answers;
+		this.persist(r);
+	}
+
+	/** The answers of a thread's last report in full, when it had to keep any (`PendingState.reported`). */
+	reportedAnswers(threadId: string): string[] | undefined {
+		const thread = this.thread(threadId);
+		const pending = this.runners.get(threadId)?.pending ?? loadPending(this.ctx.store, thread.agentId, threadId);
+		return pending.reported;
+	}
+
+	/**
 	 * An agent finished an answer and Pi goes on in the same run with a queued message (`next`): publish
 	 * the answer now, as if the run had settled here, so that what the agent writes about `next` cannot
 	 * replace it. The rest of the run counts as a new turn: it answers only the messages taken up from
@@ -2451,7 +2500,7 @@ export class Supervisor {
 	 */
 	private publishAnswer(r: ThreadRunner, run: ActiveRun, text: string, next: string): void {
 		const thread = this.ctx.store.getThread(r.id);
-		if (!thread || thread.role !== "agent" || thread.state === "archived") return;
+		if (!thread || thread.state === "archived") return;
 		// Pi took `next` off its queue just before this event, so it is among the ones gone from there. Its
 		// text differs from the delivery's when Pi expanded it (a skill): then it is the newest one gone.
 		const left = this.unconsumed(r, run);
@@ -2633,12 +2682,12 @@ export class Supervisor {
 		thread: Thread,
 		run: ActiveRun,
 		settled: SettledRun | undefined,
+		answers: string[],
 		state: ThreadState,
 		error: string | undefined,
 		waits: string[] = [],
 	): void {
-		const text = settled?.text ?? "";
-		const normalized = normalizeText(text);
+		const normalized = normalizeText(settled?.text ?? "");
 		// A failed run got nothing done, even when it made tool calls before failing.
 		const talkOnly = state === "error" || (settled?.assistantMessages ?? 0) <= 1 || normalized === r.lastReportText;
 		r.lastReportText = normalized;
@@ -2646,7 +2695,7 @@ export class Supervisor {
 			threadId: thread.id,
 			name: thread.name,
 			state,
-			text,
+			...reportTexts(answers),
 			time: new Date(this.clock.now()).toISOString(),
 		};
 		item.run = formatRunLine(this.ctx.store.getThread(thread.id) ?? thread);
@@ -2692,16 +2741,17 @@ export class Supervisor {
 		this.addReport(thread.agentId, item);
 	}
 
-	private reportStop(thread: Thread): void {
+	private reportStop(r: ThreadRunner, thread: Thread): void {
 		if (thread.role !== "thread") return;
 		this.addReport(thread.agentId, {
 			threadId: thread.id,
 			name: thread.name,
 			state: "stopped",
-			text: "",
+			...reportTexts(r.pending.answers ?? []),
 			note: "The user stopped this thread.",
 			time: new Date(this.clock.now()).toISOString(),
 		});
+		this.answersReported(r);
 	}
 
 	/**
@@ -2987,14 +3037,16 @@ export class Supervisor {
 			const thread = this.ctx.store.getThread(threadId);
 			if (!thread || !mine(thread.agentId)) continue;
 			if (thread.role === "thread") {
+				const r = this.runner(threadId);
 				this.addReport(thread.agentId, {
 					threadId: thread.id,
 					name: thread.name,
 					state: "interrupted",
-					text: "",
+					...reportTexts(r.pending.answers ?? []),
 					note: INTERRUPTED_THREAD_NOTE,
 					time: new Date(this.clock.now()).toISOString(),
 				});
+				this.answersReported(r);
 			} else {
 				const r = this.runner(threadId);
 				const wakes = r.pending.restartWakes ?? 0;
@@ -3398,7 +3450,8 @@ export class Supervisor {
 					p.inbox.unshift(...p.inflight);
 					p.inflight = [];
 				}
-				if (p.inbox.length > 0 || p.deferred.length > 0 || p.reports.length > 0 || p.runUserIds?.length) {
+				const kept = p.runUserIds?.length || p.answers?.length || p.reported?.length;
+				if (p.inbox.length > 0 || p.deferred.length > 0 || p.reports.length > 0 || kept) {
 					out[id] = structuredClone(p);
 				}
 				r.pending = emptyPending();
@@ -3418,6 +3471,8 @@ export class Supervisor {
 				r.pending.deferred.push(...state.deferred);
 				r.pending.reports.push(...state.reports);
 				if (state.runUserIds?.length) r.pending.runUserIds = [...(r.pending.runUserIds ?? []), ...state.runUserIds];
+				if (state.answers?.length) r.pending.answers = [...state.answers, ...(r.pending.answers ?? [])];
+				if (state.reported?.length) r.pending.reported ??= state.reported;
 				this.persist(r);
 			});
 		}

@@ -392,7 +392,10 @@ export const Thread = MutableStruct({
 	/** Absolute path of the Pi session file (`agents/<slug>/sessions/<thread-id>.jsonl`). */
 	sessionFile: Schema.String,
 	state: ThreadState,
-	/** Final assistant text of the last turn, truncated (see `LAST_REPLY_MAX_CHARS`). */
+	/**
+	 * Final assistant text of the last turn, truncated (see `LAST_REPLY_MAX_CHARS`). For a thread that
+	 * finished several answers since its last report, all of them, oldest first.
+	 */
 	lastReply: Schema.optionalKey(Schema.String),
 	/** What it waits on, when `needs_input`. */
 	needs: Schema.optionalKey(Schema.String),

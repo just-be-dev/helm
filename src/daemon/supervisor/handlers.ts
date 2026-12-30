@@ -98,6 +98,7 @@ import { askedFrom, validateDigestInput } from "./digests.ts";
 import {
 	createdAgentMessage,
 	firstAgentMessage,
+	joinAnswers,
 	movedMessageNote,
 	movedPartNote,
 	needsYouAnswerMessage,
@@ -1320,7 +1321,8 @@ export function registerSupervisorHandlers(ctx: DaemonContext, parts: Supervisor
 		const thread = scopedThread(h, params.threadId, "read");
 		const result: ThreadReadResult = { thread };
 		if (params.fullReply) {
-			const full = lastAssistantText(thread.sessionFile);
+			const answers = sup.reportedAnswers(thread.id);
+			const full = answers ? joinAnswers(answers) : lastAssistantText(thread.sessionFile);
 			if (full !== undefined) result.lastReplyFull = full;
 		}
 		if (!params.transcript) return result;

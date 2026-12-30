@@ -966,7 +966,7 @@ export const ThreadReadParams = MutableStruct({
 export interface ThreadReadParams extends Schema.Schema.Type<typeof ThreadReadParams> {}
 export const ThreadReadResult = MutableStruct({
 	thread: Thread,
-	/** With `fullReply`: the text of the thread's last assistant message that has text, uncut. */
+	/** With `fullReply`: the thread's last reply, uncut: its last assistant text, or every answer of its last report when it finished several. */
 	lastReplyFull: Schema.optionalKey(Schema.String),
 	/** `truncated`: `limit` dropped older items after `sinceEntryId`. */
 	transcript: Schema.optionalKey(
