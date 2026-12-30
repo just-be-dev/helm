@@ -96,6 +96,11 @@ interface Pending {
 }
 
 const MAX_BACKOFF_MS = 60_000;
+/** How long after its exit to wait for the rest of what it said (a child of its own may hold the pipe). */
+const LAST_WORDS_MS = 500;
+/** How long a sidecar that stopped reading has to exit by itself, so its own exit code is the one reported. */
+const DEAF_GRACE_MS = 1_000;
+const STDERR_TAIL = 2_000;
 
 /** The real sidecar: a supervised child process. */
 export class ProcessSidecar implements Sidecar {
@@ -140,7 +145,9 @@ export class ProcessSidecar implements Sidecar {
 		this.why = "starting";
 		const lines = new LineReader((line) => this.onLine(line));
 		child.stdout.on("data", (chunk: Buffer) => lines.push(chunk));
+		let stderr = "";
 		child.stderr.on("data", (chunk: Buffer) => {
+			stderr = (stderr + chunk.toString("utf8")).slice(-STDERR_TAIL);
 			const text = chunk.toString("utf8").trim();
 			if (text) this.options.log.debug(`helm-iroh: ${text.slice(0, 500)}`);
 		});
@@ -148,19 +155,35 @@ export class ProcessSidecar implements Sidecar {
 			this.why = `cannot start helm-iroh: ${error.message}`;
 			this.options.log.warn(this.why);
 		});
+		// Without a listener a write to a sidecar that is gone (EPIPE) would stop helmd. Its exit, below,
+		// fails what waits; one that lives on but no longer reads is ended, or its requests wait forever.
+		child.stdin.on("error", (error) => {
+			this.options.log.debug(`helm-iroh: cannot write to it: ${error.message}`);
+			const timer = setTimeout(() => child.kill("SIGKILL"), DEAF_GRACE_MS);
+			timer.unref();
+			child.once("exit", () => clearTimeout(timer));
+		});
 		child.on("exit", (code, signal) => {
 			if (this.child !== child) return;
 			this.child = undefined;
 			this.id = undefined;
 			const error = new Error(`helm-iroh exited (${signal ?? `code ${code}`})`);
-			for (const p of this.pending.values()) p.reject(error);
+			const pending = [...this.pending.values()];
 			this.pending.clear();
+			const waiters = this.options.restart === false && !this.stopped ? this.waiters.splice(0) : [];
+			// Its last words may arrive after its exit.
+			const fail = () => {
+				clearTimeout(timer);
+				child.off("close", fail);
+				const said = stderr.trim().split("\n").slice(-8).join("\n");
+				const reason = said ? new Error(`${error.message}: ${said}`) : error;
+				for (const p of [...pending, ...waiters]) p.reject(reason);
+			};
+			const timer = setTimeout(fail, LAST_WORDS_MS);
+			child.once("close", fail);
 			if (this.stopped) return;
 			if (this.why === "starting" || this.why === "ready") this.why = error.message;
-			if (this.options.restart === false) {
-				for (const w of this.waiters.splice(0)) w.reject(error);
-				return;
-			}
+			if (this.options.restart === false) return;
 			this.options.log.warn(`${error.message}; restarting in ${Math.round(this.backoffMs / 1000)}s`);
 			this.restartTimer = setTimeout(() => {
 				this.restartTimer = undefined;

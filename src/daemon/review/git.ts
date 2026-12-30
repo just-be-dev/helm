@@ -67,6 +67,8 @@ export function readBlobHeads(repo: string, specs: string[], maxBytes: number): 
 			}
 			resolve(result);
 		});
+		// git may exit before it reads the list (EPIPE); its exit code and stderr say why.
+		child.stdin.on("error", () => undefined);
 		child.stdin.end(`${wanted.join("\n")}\n`);
 	});
 }

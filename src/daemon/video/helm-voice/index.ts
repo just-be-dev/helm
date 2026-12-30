@@ -127,6 +127,8 @@ function runEngine(
 				reject(e);
 			}
 		});
+		// The engine may exit before it reads its lines (EPIPE); its exit code and stderr say why.
+		child.stdin.on("error", () => undefined);
 		child.stdin.end(
 			JSON.stringify({
 				model: v.model,
