@@ -190,6 +190,8 @@ export interface ReportItem {
 	state: ThreadState;
 	/** Final assistant text of the run. */
 	text: string;
+	/** Answers the thread finished before `text` and that no report carried yet, oldest first (`PendingState.answers`). */
+	earlier?: string[];
 	needs?: string;
 	error?: string;
 	/** Report files the thread wrote during the run (thread.report), and artifacts it published (Markdown links). */
@@ -260,6 +262,39 @@ export function reportMessage(items: ReportItem[]): string {
 	return [header, ...blocks].join("\n\n");
 }
 
+/** A report's texts from the answers it carries, oldest first. */
+export function reportTexts(answers: string[]): Pick<ReportItem, "text" | "earlier"> {
+	const earlier = answers.slice(0, -1);
+	return { text: answers.at(-1) ?? "", ...(earlier.length > 0 ? { earlier } : {}) };
+}
+
+/** Each answer keeps at least this much, however many share the room. */
+const MIN_ANSWER_CHARS = 100;
+
+/**
+ * Cut answers to `max` characters together: the short ones stay whole and the long ones share what is
+ * left, so a remark behind a long report takes only its own length from it.
+ */
+function fitAnswers(answers: string[], max: number): string[] {
+	const out = [...answers];
+	let room = max;
+	let left = answers.length;
+	for (const [i, answer] of [...answers.entries()].sort((a, b) => a[1].length - b[1].length)) {
+		out[i] = truncateText(answer, Math.max(MIN_ANSWER_CHARS, Math.floor(room / left)));
+		room -= out[i].length;
+		left--;
+	}
+	return out;
+}
+
+/** A thread's answers as one text, oldest first, each later one under its own line; with `max`, cut to fit. */
+export function joinAnswers(answers: string[], max?: number): string {
+	const heads = answers.map((_, i) => (i === 0 ? "" : `\n\n---\n\nLater answer (${i + 1} of ${answers.length}):\n\n`));
+	const texts = max === undefined ? answers : fitAnswers(answers, max - heads.join("").length);
+	const joined = texts.map((text, i) => `${heads[i]}${text}`).join("");
+	return max === undefined ? joined : truncateText(joined, max);
+}
+
 function threadBlock(item: ReportItem): string {
 	const lines = [`## ${item.name} (\`${item.threadId}\`) ${stateLabel(item)}`];
 	if (item.run) lines.push(`Ran on: ${item.run}`);
@@ -267,11 +302,23 @@ function threadBlock(item: ReportItem): string {
 	if (item.note) lines.push(`Note: ${item.note}`);
 	if (item.needs) lines.push(`Question: ${item.needs}`);
 	if (item.error) lines.push(`Error: ${item.error}`);
-	if (item.text) {
-		const text = truncateText(item.text, REPORT_REPLY_MAX_CHARS);
-		lines.push("", text);
-		if (text.length < item.text.length) {
-			lines.push("", `(Truncated: ${item.text.length} characters. Use thread_read on ${item.threadId} for the rest.)`);
+	const answers = [...(item.earlier ?? []), item.text].filter((text) => text.length > 0);
+	if (answers.length > 1) {
+		lines.push(
+			`It finished ${answers.length} answers since its last report, because other messages reached it after the earlier ones. All of them follow, oldest first; the result may be in an earlier one.`,
+		);
+	}
+	if (answers.length > 0) {
+		const texts = fitAnswers(answers, REPORT_REPLY_MAX_CHARS);
+		lines.push("", joinAnswers(texts));
+		const cut = answers.flatMap((answer, i) => {
+			if (texts[i] === answer) return [];
+			return answers.length === 1
+				? [`${answer.length} characters`]
+				: [`answer ${i + 1} of ${answers.length} has ${answer.length} characters`];
+		});
+		if (cut.length > 0) {
+			lines.push("", `(Truncated: ${cut.join(", ")}. Use thread_read on ${item.threadId} for the rest.)`);
 		}
 	} else if (item.state === "idle") {
 		lines.push("", "(No reply text.)");

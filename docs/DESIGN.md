@@ -225,7 +225,7 @@ interface Thread {
   model: ModelRef; thinking: ThinkingLevel;
   sessionFile: string;
   state: ThreadState;
-  lastReply?: string;    // final assistant text of the last turn, truncated
+  lastReply?: string;    // final assistant text of the last turn (a thread: see "Reports"), truncated
   needs?: string;        // what it waits on, when needs_input
   usage: { turns: number; inputTokens: number; outputTokens: number; costUsd: number };
   createdAt: string; updatedAt: string;
@@ -603,7 +603,7 @@ there; after a compaction Pi summarised itself, that message also carries the He
 *WP7:* `helm_agent` also says that every message from Helm starts with `[helm]`
 (reports, scheduled tasks, the restart note, dialog and moved-message notices) and anything
 else is from the user; that a report holds the start of the thread's final message, cut after
-2000 characters; that threads of a git project get their own worktree and branch, so
+2000 characters, or each answer since the last report when messages arrived behind one; that threads of a git project get their own worktree and branch, so
 briefs name files and goals and never send a thread to the main checkout or the main branch,
 and that merging is the agent's separate step; that thread of an agent without a project
 start in scratch directories; and that replies to the user are a few sentences of plain prose
@@ -647,7 +647,7 @@ Agent tools (all call `helmd`):
 | --- | --- |
 | `thread_start` | Start a thread: `name`, `task`, `kind` (`coding`, `simple`, `trivial`) or an explicit model, `thinking` (default by kind), `worktree` (default true when the working directory, `cwd` or else the project, is inside any git repository), `baseBranch`, `cwd`. |
 | `thread_send` | Message a thread (`queue`, `steer`, or `interrupt`). |
-| `thread_read` | A thread's state, last reply, and optionally its transcript since a Pi entry id (`sinceEntryId`). *WP9:* the last reply in full (`thread.read { fullReply }` reads the last assistant text from the session file; `Thread.lastReply` is cut at 4000 characters), clipped only past the tool's 40k output with a pointer to the session file. |
+| `thread_read` | A thread's state, last reply, and optionally its transcript since a Pi entry id (`sinceEntryId`). *WP9:* the last reply in full (`thread.read { fullReply }` reads the last assistant text from the session file, or every answer of the last report when it held several; `Thread.lastReply` is cut at 4000 characters), clipped only past the tool's 40k output with a pointer to the session file. |
 | `thread_list` | The thread with states. |
 | `thread_stop`, `thread_archive` | Stop a turn (`commandOnly`: just its running shell command); archive a finished thread (worktree is kept unless `removeWorktree`). |
 | `background`, `background_read`, `background_stop` | Run a long command in helmd and be woken with its result; look at one; end one (see [Background commands](#background-commands)). |
@@ -680,6 +680,24 @@ message. The agent then updates its notes and digest, and steers or starts threa
 needed. *WP2:* batching does not use Pi `follow_up`: helmd holds reports while the agent's
 run is going and sends them all as one message when it settles (any agent run, whatever
 started it, takes every held report along). See Supervisor for the report loop guard.
+
+A report carries **every answer the thread finished since its last report**, oldest first, each later
+one under "Later answer (2 of 3):". Pi takes a message that was queued while the thread wrote its report
+up in the same run, so the run's last text may be only a remark about a notice. helmd does not guess
+which answer is the result, and does not send each at once: that would wake the agent more than once a
+run, and before the run's state (idle, failed, a question) is known.
+
+- `answer_end` saves the answer uncut in the thread's pending file (`answers`); it leaves only once a
+  report with it is saved. So a failed or crashed run, the user's stop and a helmd restart report it
+  too; a stop or interrupt by the agent, a pause or a network wait, which report nothing, keep it for
+  the next report.
+- A run that ends waiting on a background command still holds its report. Its last text is not reported
+  (it says that the thread waits); the answers finished before that go with the next report.
+- The answers share the 2000 characters: short ones stay whole, the long ones split the rest. The report
+  names each answer that was cut, with its length, and `thread_read` returns them all in full, from
+  `reported` in the pending file.
+- `Thread.lastReply` and `thread.reply` hold the same answers, cut the same way to 4000 characters, so
+  the app's thread list and the suggested task outcome start with the first answer, not the remark.
 
 **Wake window.** An idle agent is not woken by each notification on its own: a thread report
 (finished, stopped, interrupted, a long tool call), a handoff, a task that became ready, or a
@@ -1113,7 +1131,8 @@ Fire-and-forget records (`notify`, `setStatus`, `setWidget`, …) are emitted as
   and Pi goes on in the same run with a queued message, `RpcPiChild` emits `answer_end`, and helmd
   publishes that answer as its own `agent.reply` at once; the rest of the run counts as a new turn.
   So a `[helm]` message, or another user message, taken up behind an answer never replaces it. Messages
-  steered in between tool calls share the one answer (`inReplyToAll` lists them).
+  steered in between tool calls share the one answer (`inReplyToAll` lists them). A thread's answer is
+  not sent at once but kept for its report (`PendingState.answers`, see "Reports").
 - A `[helm]` note that should not cause a turn (`noteForNextRun`: a merged or closed pull request, a
   quiet thread, the user writing to a thread directly) is never put into a running turn: it waits for
   the thread's next run. A pull request's note is dropped, when made or when it would go out, once its
@@ -1813,7 +1832,8 @@ WP2's part of helmd (`src/daemon/supervisor/`), as built:
   settles, helmd checks Pi's queue (`get_state`) and re-sends anything left stranded. The file
   also holds the user message ids of a run in progress (`runUserIds`): after helmd stopped
   mid-run, the next run lists them in `inReplyTo`, so its reply still reaches Orchestrator, and a
-  agent's restart-wake count (`restartWakes`, see Restart).
+  agent's restart-wake count (`restartWakes`, see Restart), and a thread's answers no report has
+  carried yet (`answers`) and those of its last report (`reported`, see "Reports").
 - **Reports and replies.** A thread run that settles (`idle`, `needs_input`, `error`) reports to
   its agent; aborted runs do not, and a stop reports only when the user (not the agent)
   stopped it. An agent run that settles without error publishes `agent.reply` with the

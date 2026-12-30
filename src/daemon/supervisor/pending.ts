@@ -84,6 +84,16 @@ export interface PendingState {
 	 * stopped mid-run, the first run after the restart answers them, so its reply reaches Orchestrator.
 	 */
 	runUserIds?: string[];
+	/**
+	 * Threads only: answers the thread finished before Pi took up another message in the same run, and
+	 * that no report has carried yet, oldest first and uncut. The next report starts with them.
+	 */
+	answers?: string[];
+	/**
+	 * Threads only: every answer of the last report, uncut, when there were such answers; `thread.read`
+	 * gives them as the full last reply. Gone once a run without any settles.
+	 */
+	reported?: string[];
 }
 
 export function emptyPending(): PendingState {
@@ -107,7 +117,9 @@ export function savePending(store: HelmStore, agentId: string, threadId: string,
 		state.inflight.length === 0 &&
 		!state.restartWakes &&
 		!state.networkResumes &&
-		!state.runUserIds?.length
+		!state.runUserIds?.length &&
+		!state.answers?.length &&
+		!state.reported?.length
 	) {
 		rmSync(path, { force: true });
 		return;
@@ -130,6 +142,12 @@ export function loadPending(store: HelmStore, agentId: string, threadId: string)
 		if (Array.isArray(raw.runUserIds)) {
 			const ids = raw.runUserIds.filter((id): id is string => typeof id === "string");
 			if (ids.length > 0) state.runUserIds = ids;
+		}
+		for (const key of ["answers", "reported"] as const) {
+			const list = raw[key];
+			if (!Array.isArray(list)) continue;
+			const texts = list.filter((t): t is string => typeof t === "string");
+			if (texts.length > 0) state[key] = texts;
 		}
 		return state;
 	} catch {
