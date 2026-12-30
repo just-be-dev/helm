@@ -255,3 +255,9 @@ test "a deferred answer joins its question" {
     assert kinds(f) == ["talk:c+1r+0h", "talk:a+2r+0h"]
     assert talk(f, 1).pending().is_none() && talk(f, 1).finished() && talk(f, 1).headline() == "Stripe in test mode."
 }
+
+fn told(id: str) -> helm.protocol.DispatchNotice { helm.protocol.DispatchNotice { id: id.clone(), level: "info", text: "Merged b into main.", time: at("17:30:00") } }
+
+test "a merge the user picked says that it worked" {
+    assert kinds(helm.feed.project([], [told("dev-update-1"), told("merge-2")], .None, [])) == ["notes:1"]
+}

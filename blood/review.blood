@@ -145,6 +145,8 @@ pub struct Review {
     /// cards say so instead of offering "Follow up".
     pub thread_closed: Option<str> = .None
     /// Approve was held back: the unreviewed high-risk groups; the next Approve overrides.
+    /// What the approval on its way merges: "Merging helm/board-3 into main…".
+    merging: Option<str> = .None
     pub gate: Option<Vec<str>> = .None
     /// A verdict or send in flight.
     pub busy: bool = false
@@ -356,6 +358,7 @@ fn Review.place_for(r: Review, old: helm.review.find.Step, hunks: Vec<str>) -> h
     @std.Json(omit_empty: true) verdict: str = ""
     @std.Json(rename: "override", omit_empty: true) overrides: Option<bool> = .None
     @std.Json(omit_empty: true) item_id: Option<str> = .None
+    @std.Json(omit_empty: true) merge_commit: Option<str> = .None
 }
 @derive(std.Json) struct Marks { groups: Vec<str>, hunks: Vec<str> }
 @derive(std.Json) struct CommentOut { id: str, anchor: AnchorOut, text: str }
@@ -416,7 +419,8 @@ pub fn Review.answered(mut r: Review, why: For, reply: Result<str, helm.request.
             r.sync_summary()
             if res.gate is .Some(gate) { r.gate = .Some(gate.unreviewed_high_risk.clone()); return }
             r.gate = .None
-            r.outcome = .Some(Outcome { ok: true, text: helm.review.say.verdict(kind, res) })
+            let text = if r.merging is .Some(m) && res.answered.is_some() { "Approved. $m" } else { helm.review.say.verdict(kind, res) }
+            r.outcome = .Some(Outcome { ok: true, text })
             // Approved: done, the outcome reads in the panel beside the feed. Changes requested: the work
             // starts in the background and the reader stays put.
             if kind == "approved" { r.full = false }
@@ -987,6 +991,14 @@ pub fn Review.verdict_item(r: Review, agents: Vec<helm.protocol.AgentDigest>) ->
     if linked.is_some() { linked } else { about }
 }
 
+/// The merge an approval starts at once: the item it answers offers one of the commit on screen, and the user wrote
+/// nothing that the agent should read first (src/daemon/review/plugin.ts decides the same).
+pub fn Review.merges(r: Review, agents: Vec<helm.protocol.AgentDigest>) -> Option<helm.protocol.DigestMerge> {
+    let m = r.verdict_item(agents)?.1.merge?
+    let shown = r.got is .Some(g) && g.head == m.commit && g.stale is .None
+    if shown && m.state is .None && r.drafts().is_empty() && r.summary_text().trim().is_empty() { .Some(m) } else { .None }
+}
+
 /// Approve: held back once while high-risk groups are unreviewed ("Approve anyway" then).
 pub fn Review.approve(mut r: Review, agents: Vec<helm.protocol.AgentDigest>) {
     if r.busy { return }
@@ -1007,6 +1019,11 @@ fn Review.give(mut r: Review, kind: str, overrides: bool, agents: Vec<helm.proto
     // Only the open item the footer shows is answered; a closed one is left out, and helmd sends the
     // verdict to the thread instead.
     if r.verdict_item(agents) is .Some(found) && r.item_id == .Some(found.1.id.clone()) { params.item_id = r.item_id.clone() }
+    r.merging = .None
+    if kind == "approved" && r.merges(agents) is .Some(m) {
+        params.merge_commit = .Some(m.commit.clone())
+        r.merging = .Some("Merging ${m.branch} into ${m.into}…")
+    }
     r.call("review.setState", params, .Verdict(kind.clone()))
 }
 

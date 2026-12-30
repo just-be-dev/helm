@@ -307,10 +307,11 @@ export function reviewPlugin(options: ReviewPluginOptions = {}): DaemonPlugin {
 			const summary = applied.state.summary?.trim() ?? "";
 			let note = "";
 			// An approval of exactly the commit the item offers to merge is the user's pick of it. With
-			// words of theirs it goes to the agent; helmd's own remark on an override is not a note.
+			// words of theirs, drafts included, it goes to the agent; helmd's own remark on an override is not a note.
 			const merges =
 				params.verdict === "approved" &&
 				!summary &&
+				!applied.state.comments.some((c) => !c.sentAt) &&
 				item?.merge !== undefined &&
 				item.merge.state === undefined &&
 				params.mergeCommit === item.merge.commit;

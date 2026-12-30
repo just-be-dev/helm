@@ -124,7 +124,8 @@ pub fn project(items: Vec<helm.protocol.DispatchItem>, notices: Vec<helm.protoco
             .Notice(i) => {
                 let n = notices[i]
                 // A notice with actions (a transfer offer's Accept / Dismiss) waits on the user too.
-                if shows_note(n.level, .None) || !n.actions.is_empty() {
+                // A merge the user picked is their own action: its one line shows when it worked, too.
+                if shows_note(n.level, .None) || !n.actions.is_empty() || n.id.starts_with("merge-") {
                     let notice: Option<helm.protocol.DispatchNotice> = if n.actions.is_empty() { .None } else { .Some(n.clone()) }
                     p.put_line(false, Line { key: "notice-${n.id}", text: n.text.clone(), level: n.level.clone(), time: n.time.clone(), notice })
                 }

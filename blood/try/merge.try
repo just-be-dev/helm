@@ -1,0 +1,17 @@
+# Merge on pick: the panel says exactly what Send does, and a note means the agent is asked instead (helm-120).
+start scene=needs-merge
+click button "Merge board-3"
+expect "Merge it: Merges helm/board/fix-flaky-checkout at 4be19c0 into main and pushes it."
+click button "Other…"
+expect "Board needs you"
+expect no "Merges helm/board/fix-flaky-checkout"
+click button "Pick Merge it"
+expect "Merges helm/board/fix-flaky-checkout at 4be19c0 into main and pushes it."
+click field "Add a note"
+type "Squash it"
+expect no "Merges helm/board/fix-flaky-checkout"
+key cmd+a
+type " "
+expect "Merges helm/board/fix-flaky-checkout at 4be19c0 into main and pushes it."
+click button "Pick Not yet"
+expect no "Merges helm/board/fix-flaky-checkout"

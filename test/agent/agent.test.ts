@@ -539,6 +539,16 @@ describe("agent module", () => {
 		);
 	});
 
+	it("needs_you passes a merge offer through as its own parameter, and task_update queues a task", async () => {
+		const options = [{ label: "Merge" }, { label: "Not yet" }];
+		const merge = { option: "Merge", branch: "helm/board/x", commit: "4be19c0", message: "Merge x" };
+		await runTool(api.tools, "needs_you", { action: "add", text: "Merge x?", options, merge });
+		assert.deepEqual(helm.calls.at(-1)?.params, { agentId: "board", add: { text: "Merge x?", options }, merge });
+		await runTool(api.tools, "task_update", { taskId: "board-1", autoStart: true }).catch(() => undefined);
+		const update = helm.calls.findLast((c) => c.method === "task.update");
+		assert.equal((update?.params as { autoStart?: boolean } | undefined)?.autoStart, true);
+	});
+
 	it("propose_command sends the command verbatim with an absolute cwd, and says it waits for the user", async () => {
 		const { text } = await runTool(api.tools, "propose_command", {
 			command: "mise run cloudflare:profile",

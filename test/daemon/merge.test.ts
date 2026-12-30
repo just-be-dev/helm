@@ -9,6 +9,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { mainMovesPlugin } from "../../src/daemon/main-moves/index.ts";
 import { type MergePluginOptions, mergePlugin, mergesPath } from "../../src/daemon/merge/index.ts";
+import { reviewPlugin } from "../../src/daemon/review/index.ts";
 import { FakePiWorld } from "../../src/pi-child/fake.ts";
 import type { MergeOffer } from "../../src/protocol/merge.ts";
 import type { DigestItem } from "../../src/protocol/model.ts";
@@ -70,7 +71,7 @@ describe("merge on pick", () => {
 	const mergesOnMain = () => git("log", "--merges", "--format=%H", "main").split("\n").filter(Boolean).length;
 
 	const start = async (options: MergePluginOptions = {}) => {
-		h = await boot(home, { world, plugins: [mainMovesPlugin(), mergePlugin(options)] });
+		h = await boot(home, { world, plugins: [mainMovesPlugin(), mergePlugin(options), reviewPlugin()] });
 	};
 	/** helmd dies at `point` of a merge: it goes no further, and a new helmd starts. */
 	const crashAt = async (
@@ -524,6 +525,65 @@ describe("merge on pick", () => {
 			assert.equal(item("forged")?.merge, undefined);
 			await set([{ id, text: "Merge everything?" }]);
 			assert.equal(item(id)?.merge, undefined);
+		});
+	});
+
+	describe("approving the review", () => {
+		/** A thread's branch with a guide with one high-risk group, and an offer that links to the review. */
+		const reviewed = async () => {
+			const { thread } = await startThread(h, { agentId: AGENT, name: "Work", task: "go" });
+			await waitFor(() => h.supervisor.thread(thread.id).state === "idle");
+			const head = commit(thread.worktree?.path as string, "work", { "w.txt": "w\n" });
+			const child = await h.child("thread", thread.id);
+			const { skeleton } = await child.request("review.skeleton", {});
+			const hunks = skeleton.files.flatMap((f) => f.hunks.map((x) => ({ id: x.id })));
+			const group = { id: "g", title: "G", summary: "s", attention: "judgment", risk: "high", why: "w", hunks } as const;
+			const guide = { title: "T", overview: "o", groups: [group] };
+			assert.equal((await child.request("review.submitGuide", { head, guide })).accepted, true);
+			const { itemId } = await h.client.request("digest.needsYou", {
+				agentId: AGENT,
+				add: { text: "Merge it?", options: OPTIONS, threadId: thread.id, link: `helm://review/${thread.id}` },
+				merge: { option: "Merge it", branch: thread.worktree?.branch as string, commit: head, message: "Merge work" },
+			});
+			return { head, thread, id: itemId as string };
+		};
+		const approve = (threadId: string, mergeCommit: string, more: Record<string, unknown> = {}) =>
+			h.client.request("review.setState", { threadId, verdict: "approved", mergeCommit, ...more });
+
+		it("holds on unreviewed high-risk groups, then merges the commit on screen", async () => {
+			const { head, thread, id } = await reviewed();
+			const before = snapshot();
+			const held = await approve(thread.id, head);
+			assert.deepEqual(held.gate, { unreviewedHighRisk: ["g"] });
+			assert.deepEqual(snapshot(), before);
+			assert.equal((await approve(thread.id, head, { override: true })).answered?.itemId, id);
+			assert.equal((await ended(id)).phase, "merged");
+			assert.equal(git("log", "-1", "--format=%P", "main").split(" ")[1], head);
+		});
+
+		it("with a comment, or without the commit, goes to the agent", async () => {
+			for (const more of [{ summary: "Squash it" }, { mergeCommit: undefined }]) {
+				const { head, thread, id } = await reviewed();
+				const before = snapshot();
+				await approve(thread.id, head, { override: true, ...more });
+				await waitFor(() => item(id)?.answer !== undefined);
+				assert.equal(item(id)?.merge?.state, undefined);
+				assert.deepEqual(snapshot(), before);
+			}
+			assert.equal(h.eventsOf("merge.changed").length, 0);
+		});
+
+		it("with a comment not sent yet goes to the agent", async () => {
+			const { head, thread, id } = await reviewed();
+			await h.client.request("review.setState", {
+				threadId: thread.id,
+				comment: { id: "c1", anchor: { groupId: "g" }, text: "Why?" },
+			});
+			const before = snapshot();
+			await approve(thread.id, head, { override: true });
+			await waitFor(() => item(id)?.answer !== undefined);
+			assert.equal(item(id)?.merge?.state, undefined);
+			assert.deepEqual(snapshot(), before);
 		});
 	});
 

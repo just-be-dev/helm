@@ -78,10 +78,12 @@ pub fn tray(a: helm.App) -> Option<Tray> {
     let items = helm.needs.entries(a.digests).filter { n => !helm.needs.parked(n.item) }
     let delivered = a.tasks.delivered(a.digests, a.artifacts.all())
     if items.is_empty() && delivered.is_empty() { return .None }
-    let answered = items.count { n => n.item.answer.is_some() }
-    let open = items.len() - answered + delivered.len()
+    let merging = items.count { n => helm.needs.merging(n.item) }
+    let answered = items.count { n => n.item.answer.is_some() } - merging
+    let open = items.len() - answered - merging + delivered.len()
     let title: Vec<str> = []
     if open > 0 { title.push(if open == 1 { "1 needs your call" } else { "$open need your call" }) }
+    if merging > 0 { title.push("$merging merging") }
     if answered > 0 { title.push("$answered answered, waiting for the agent") }
     // The open ones come first, the oldest at the top.
     let oldest: Option<Waited> = .None
@@ -119,6 +121,19 @@ pub fn item_row(a: helm.App, n: helm.needs.Need) -> Row {
         row.tone = .Success
         row.answered = .Some(if n.item.elicitation.is_some() { "✓ $said · ${helm.needs.WAITING_IN_BROWSER}" } else { "✓ $said · waiting for ${n.agent_name}" })
         row.waited = Waited { text: helm.needs.state_label(n.item, a.now) }
+        if helm.needs.merge_state(n.item) is .Some(merge) {
+            if helm.needs.merging(n.item) {
+                row.mark = "↻"
+                row.answered = .Some(merge)
+                row.waited.text = ""
+            } else {
+                // Nothing was merged; the agent was told why and deals with it.
+                row.mark = "⚑"
+                row.tone = .Warning
+                row.answered = .Some("waiting for ${n.agent_name}")
+                row.error = .Some(merge)
+            }
+        }
         return row
     }
     if n.item.command is .Some(c) {
@@ -130,8 +145,10 @@ pub fn item_row(a: helm.App, n: helm.needs.Need) -> Row {
         return row
     }
 
+    // Picked before, but the branch had moved on: asked again, with what is new.
+    if n.item.merge is .Some(m) { row.error = m.note.clone() }
     // An answer on its way from here, or one that failed, shows under the row.
-    if a.need is .Some(p) && p.quiet && p.agent_id == agent && p.item_id == item { row.sending = p.sending; row.error = p.error.clone() }
+    if a.need is .Some(p) && p.quiet && p.agent_id == agent && p.item_id == item { row.sending = p.sending; if p.error.is_some() || p.sending { row.error = p.error.clone() } }
     if helm.links.review(n.item.link ?? "") is .Some(review) {
         row.buttons.push(Button { label: "Review", help: "", msg: .OpenReview { thread: review, item: .Some(item.clone()) } })
     }
@@ -158,6 +175,7 @@ pub fn item_row(a: helm.App, n: helm.needs.Need) -> Row {
     })
     if !expanded { return row }
     if n.item.context is .Some(context) { row.body.push(context.clone()) }
+    if n.item.merge is .Some(m) { row.body.push("**${m.option}:** ${helm.needs.merge_line(m)}") }
     let whys: Vec<str> = []
     for i in 0..std.num.min(options.len(), OPTIONS) {
         if options[i].description is .Some(d) { whys.push("- **${options[i].label}**${if options[i].recommended { " (recommended)" } else { "" }}: $d") }
@@ -172,8 +190,10 @@ pub fn item_row(a: helm.App, n: helm.needs.Need) -> Row {
 
 fn option(n: helm.needs.Need, i: u64, main: bool, enabled: bool) -> Button {
     let o = n.item.options[i]
+    // A press on the merge option merges at once, so its hover says what.
+    let merges = if n.item.merge is .Some(m) && helm.needs.merges(n.item, .Some(o.label.clone()), false).is_some() { helm.needs.merge_line(m) } else { "" }
     Button {
-        label: o.label.clone(), help: o.description.clone() ?? "", look: if main { .Main } else { .Plain }, enabled
+        label: o.label.clone(), help: "$merges ${o.description.clone() ?? ""}".trim(), look: if main { .Main } else { .Plain }, enabled
         msg: .Needs(.Quick { agent: n.agent_id.clone(), item: n.item.id.clone(), option: o.label.clone() })
     }
 }

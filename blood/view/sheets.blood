@@ -72,7 +72,9 @@ fn need(s: helm.App, mut v: ui.View<helm.Msg>, p: helm.needs.Panel) {
         if item.thread_id is .Some(t) { refs.push("thread $t") }
         if helm.text.said(item.link) is .Some(l) { refs.push(l) }
         if !refs.is_empty() { v.text_box("refs", std.text.join(refs, " · "), .Fill, .Hug, txt(mut v, Type { lh: 16.0, ..CODE_SMALL }, MUTED)) }
-        if item.answer.is_some() {
+        if helm.needs.merge_state(item) is .Some(merge) { small(mut v, "merge-state", merge, if helm.needs.merging(item) { BODY } else { DANGER }) }
+        else if item.merge is .Some(m) && m.note is .Some(why) { small(mut v, "merge-state", why, WARN) }
+        if item.answer.is_some() && !helm.needs.merging(item) {
             let said = helm.needs.answer_text(item)
             let then = if item.elicitation.is_some() { "Opened the link; ${helm.needs.WAITING_IN_BROWSER}" } else { "Waiting for $name to resolve it" }
             small(mut v, "answered", "You answered: ${said.strip_suffix(".") catch { NotFound { .. } => said }}. $then; you can answer again.", GOOD)
@@ -81,6 +83,7 @@ fn need(s: helm.App, mut v: ui.View<helm.Msg>, p: helm.needs.Panel) {
         if helm.needs.allows_text(item) {
             area(s, mut v, .Need, AreaLook { label: "Answer", hint: if item.options.is_empty() { "Your answer" } else { "Add a note, or answer in your own words" }, w, min: 2, max: 8, send: .Return })
         }
+        if p.merge_note(item) is .Some(what) { small(mut v, "merges", what, BODY) }
         if p.error is .Some(why) { small(mut v, "error", why, DANGER) }
         actions(mut v) { mut v =>
             button(mut v, "agent", "Go to $name", QUIET, home.clone())

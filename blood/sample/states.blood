@@ -13,6 +13,7 @@ fn base(name: str) -> Option<str> {
         "avatars-letters" => .Some("mention")
         "usage-narrow" => .Some("usage-pace")
         "needs-context-narrow" => .Some("needs-context")
+        "needs-merge-panel" => .Some("needs-merge")
         "proposed-panel" | "proposed-agent" => .Some("proposed")
         "delivered-feed-open" | "delivered-feed-changes" => .Some("delivered-feed")
         "long-tasks" => .Some("tasks")
@@ -49,6 +50,7 @@ pub fn show(mut a: helm.App, name: str, data: helm.sample.Data) -> bool fails { 
         "usage-narrow" => a.window.sidebar = 200.0
         "needs-context-narrow" => { a.sidebar_open = false; a.needs_open.insert("board/n-3") }
         "needs-context-agent" => helm.needs.open(mut a, "board", "n-3")
+        "needs-merge-panel" => { helm.needs.open(mut a, "board", "n1"); helm.needs.on(mut a, .Pick("Merge it")) }
         "needs-conversation" => helm.change(mut a.thread) { mut t => if t.read is .Some(r) && r.transcript is .Some(x) { t.anchor = helm.thread.anchor_key(x.items, "k6") } }
         "sent" => a.notice = .Some(helm.notice.Notice { text: "Sent to podcast-studio.", level: .Success })
         "proposed-panel" => helm.needs.open(mut a, "ops", "n-7")

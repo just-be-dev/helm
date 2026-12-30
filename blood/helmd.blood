@@ -138,6 +138,8 @@ pub fn on_event(mut a: helm.App, e: helm.protocol.HelmEvent) {
             note(mut a, e, "usage", "warning", "")
             if a.view == .Costs { helm.costs.load(mut a) }
         }
+        // How the merge the user picked ended (src/daemon/merge); the item itself comes with `digest.changed`.
+        "merge.changed" => note(mut a, e, "merge", if e.phase == .Some("merged") { "info" } else { "warning" }, "")
         "transfer.changed" => on_transfer(mut a, e)
         "artifact.published" | "output.added" | "artifact.preview" => helm.artifacts.heard(mut a, e)
         "artifact.comment" => helm.annotate.heard(mut a, e)

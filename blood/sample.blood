@@ -19,12 +19,12 @@ namespace helm.sample
 }
 
 /// The scenes [open] knows (`--list-scenes`).
-pub const SCENES: [str; 293] = [
+pub const SCENES: [str; 299] = [
     "dispatch", "mention", "composer-markdown", "pick-agent", "pick-agent-done", "mention-ambiguous", "reply", "stream", "dispatch-thinking"
     "avatars-pixel", "avatars-letters", "characters", "characters-creator", "agent-settings-character", "agent-settings-character-phone"
     "settings-appearance", "agents-recent", "usage-pace", "usage-low", "usage-unused", "usage-unavailable", "usage-no-login", "usage-multi"
     "usage-multi-zero", "usage-narrow", "usage-card", "usage-card-two", "usage-card-waiting", "usage-card-waiting-empty", "costs-limits-waiting", "activity", "needs", "needs-plan", "needs-context", "needs-context-narrow"
-    "needs-context-agent", "needs-conversation", "pulls", "sent", "cards", "commands", "proposed", "proposed-panel", "proposed-agent", "inline-running"
+    "needs-context-agent", "needs-merge", "needs-merge-panel", "needs-merging", "needs-merged", "needs-merge-failed", "needs-merge-moved", "needs-conversation", "pulls", "sent", "cards", "commands", "proposed", "proposed-panel", "proposed-agent", "inline-running"
     "inline-link", "inline-password", "inline-fullscreen", "inline-ended", "inline-ended-expanded", "agent", "agent-purpose-edit"
     "agent-purpose-placeholder", "restart", "restart-resuming", "paused", "recent", "tasks", "task-sheet", "task-mark-done", "task-delivered"
     "task-delivered-changes", "delivered-feed", "delivered-feed-deduped", "delivered-feed-open", "delivered-feed-changes", "artifact-delivered"
