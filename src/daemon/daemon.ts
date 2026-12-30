@@ -221,6 +221,8 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Run
 			env,
 			...(options.listPiModels ? { listModels: options.listPiModels } : {}),
 		});
+		// First in, so last out: the plugins' disposers stop the children whose starts ask for a refresh.
+		disposers.push(() => providerMapper.dispose());
 		void providerMapper.refresh();
 		const ctx: DaemonContext = {
 			info,
