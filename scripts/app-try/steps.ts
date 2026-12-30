@@ -20,7 +20,7 @@ export type Action =
 	| { do: "dock" | "background" }
 	| { do: "expect"; text: string; there: boolean }
 	| { do: "expect-window"; window: string; state: WindowState }
-	| { do: "expect-clipboard" | "expect-log"; text: string };
+	| { do: "expect-clipboard" | "expect-log" | "expect-cursor"; text: string };
 
 export type Step = Action & { line: number; source: string };
 export interface Script {
@@ -204,6 +204,11 @@ function action(r: Reader): Action {
 			if (r.word("no")) return { do: "expect", there: false, text: r.text("the text") };
 			if (r.word("clipboard")) return { do: "expect-clipboard", text: r.text("the text") };
 			if (r.word("log")) return { do: "expect-log", text: r.text("the text") };
+			if (r.word("cursor")) {
+				const shape = r.word("arrow", "hand", "text");
+				if (!shape) throw new ScriptError("expect cursor which? arrow, hand or text");
+				return { do: "expect-cursor", text: shape };
+			}
 			if (!r.word("window")) return { do: "expect", there: true, text: r.text("the text") };
 			const window = r.text("the window's title");
 			const state = r.word("shown", "hidden", "minimised", "front") as WindowState | undefined;

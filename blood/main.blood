@@ -107,6 +107,7 @@ fn show(mut app: App, move desk: helm.desk.Desk, wires: helm.desk.Wires, images:
     let start = app.now
     let mac = helm.mac.Bridge.new()
     let screen = helm.mac.Screen {}
+    let resting = helm.view.Resting {}
     while r.next(mut app, { a, mut sh =>
         let least: Option<ui.Size> = if snap { .None } else { .Some(LEAST) }
         sh.window_with(.Main, "Helm", ui.app.WindowSpec { kind: .Standard { initial_size: size, min: least, visible: !a.closed } })
@@ -163,6 +164,7 @@ fn show(mut app: App, move desk: helm.desk.Desk, wires: helm.desk.Wires, images:
             let _ = r.with_window(.Main) { mut sh => if screen.show(mut app, mut sh, now) { news = true } }
             if news { r.invalidate(.Main) }
         }
+        if !snap { helm.view.rest(mut r, mut resting, mut app) }
         let changed = false
         let _ = r.with_window(.Main) { mut sh =>
             let _ = sh.set_cursor(helm.view.pointer(app))

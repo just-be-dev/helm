@@ -1,0 +1,11 @@
+# The pointer's shape follows what is under it when that goes or moves, not only when the mouse does (helm-141).
+start scene=artifact size=1180x700
+scroll down 200 1050,400
+hover 1050,672
+expect cursor hand
+scroll up 40 1050,672
+expect cursor text
+key escape
+expect no "Why checkout flakes"
+hover 432,60
+expect cursor arrow

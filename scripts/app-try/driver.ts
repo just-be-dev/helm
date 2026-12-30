@@ -314,6 +314,12 @@ async function perform(app: App, s: Step): Promise<string> {
 				return text === s.text ? {} : `the clipboard has ${JSON.stringify(text)}`;
 			});
 			return "";
+		case "expect-cursor":
+			await patiently(async () => {
+				const { text } = await app.must("cursor");
+				return text === s.text ? {} : `the pointer is ${JSON.stringify(text)}`;
+			});
+			return "";
 		case "expect-log":
 			await patiently(async () =>
 				app.events.some((e) => e.includes(s.text)) ? {} : `the app's log has no ${JSON.stringify(s.text)}`,

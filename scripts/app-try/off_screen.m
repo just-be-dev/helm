@@ -423,6 +423,25 @@ static NSString *window(Dict c) {
     return @"no such thing to do";
 }
 
+/// The pointer's shape where it is: the last of the cursor rectangles that hold it, as the app's views give them now.
+static NSString *shape;
+static void ask_cursor(NSView *v) {
+    if (v.isHidden) return;
+    [v resetCursorRects];
+    for (NSView *k in v.subviews) ask_cursor(k);
+}
+static void watch_cursor(void) {
+    swap_in(NSView.class, @selector(addCursorRect:cursor:), ^(NSView *v, NSRect r, NSCursor *c) {
+        if (!NSPointInRect([v convertPoint:[v.window convertPointFromScreen:pointer] fromView:nil], r)) return;
+        shape = c == NSCursor.pointingHandCursor ? @"hand" : c == NSCursor.IBeamCursor ? @"text" : c == NSCursor.arrowCursor ? @"arrow" : @"other";
+    });
+}
+static NSString *cursor(NSWindow *w) {
+    shape = @"arrow";
+    ask_cursor(w.contentView);
+    return shape;
+}
+
 static void obey(Dict c) {
     NSString *op = c[@"op"], *wrong = nil;
     NSMutableDictionary *out = [@{@"id" : c[@"id"]} mutableCopy];
@@ -434,6 +453,7 @@ static void obey(Dict c) {
     else if ([op isEqual:@"window"]) wrong = window(c);
     else if ([op isEqual:@"save"]) { NSWindow *w = window_of(c); wrong = w ? save(w, c[@"file"]) : @"the window is gone"; }
     else if ([op isEqual:@"clipboard"]) out[@"text"] = [board stringForType:NSPasteboardTypeString] ?: @"";
+    else if ([op isEqual:@"cursor"]) { NSWindow *w = window_of(c) ?: key_window; if (w) out[@"text"] = cursor(w); else wrong = @"no window is in front"; }
     else wrong = @"no such op";
     if (wrong) out[@"wrong"] = wrong;
     say(out);
@@ -445,6 +465,7 @@ __attribute__((constructor)) static void go(void) {
         unsetenv("DYLD_INSERT_LIBRARIES");
         windows_in_name_only();
         stand_ins();
+        watch_cursor();
         draw_without_a_screen();
         watch_the_screen();
         [NSThread detachNewThreadWithBlock:^{
