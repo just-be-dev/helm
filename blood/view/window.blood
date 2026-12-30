@@ -130,10 +130,11 @@ fn mine_switch(s: helm.App, mut v: ui.View<helm.Msg>, quiet: Button) {
 const DISPATCH_HINT: str = "Message Helm — @agent to address one, / for commands"
 
 fn dispatch_pane(s: helm.App, mut v: ui.View<helm.Msg>, w: f32) {
-    if s.feed.transcript { transcript(s, mut v, w) } else if s.feed.mine { mine(s, mut v, w) } else { feed(s, mut v, w) }
+    under_pill(mut v, w, if s.feed.scrolled_up && s.feed.unseen { .Some(.Feed(.Jump)) } else { .None }) { mut v =>
+        if s.feed.transcript { transcript(s, mut v, w) } else if s.feed.mine { mine(s, mut v, w) } else { feed(s, mut v, w) }
+    }
     v.col("pinned", ui.Box { w: .Fixed(w), pad: ui.Insets { left: 20.0, right: 20.0, top: 0.0, bottom: 0.0 } }) { mut v =>
         let inner = w - 40.0
-        new_activity(s, mut v, inner)
         strips(s, mut v, inner)
         needs(s, mut v, inner)
         quiet_line(s, mut v, inner)
@@ -192,5 +193,5 @@ fn form_id(s: helm.App, place: Option<helm.tasks.Place>) -> ui.Id {
 }
 
 /// What scrolls in a pane, for [Tail], and a row in it.
-pub fn scroll_id(s: helm.App, p: helm.Pane) -> ui.Id { match p { .Feed => card_id().child("items"), .Mine => card_id().child("mine"), .Thread => thread_id(s).child("log") } }
+pub fn scroll_id(s: helm.App, p: helm.Pane) -> ui.Id { match p { .Feed => card_id().child(UNDER_PILL).child("items"), .Mine => card_id().child(UNDER_PILL).child("mine"), .Thread => thread_id(s).child(UNDER_PILL).child("log") } }
 pub fn row_id(s: helm.App, p: helm.Pane, key: str) -> ui.Id { scroll_id(s, p).child("list").child("column").child("rows").child(key) }

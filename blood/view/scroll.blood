@@ -45,6 +45,9 @@ priv const FAR: f32 = 1.0e7
 
 pub fn Tail.of(id: ui.Id) -> Tail { Tail { id } }
 
+/// One whose reader is further up already, as a sample scene may have it.
+pub fn Tail.up(id: ui.Id) -> Tail { Tail { id, following: false, away: true } }
+
 /// Goes to the end at the next turn, and follows it.
 pub fn Tail.to_end(mut t: Tail) { t.jump = true }
 

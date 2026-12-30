@@ -1,0 +1,116 @@
+/// The "↓ New activity" button over what scrolls: in the feed and in a thread, wide and narrow.
+namespace helm.pill_tests
+
+const VIEWS: [(str, helm.Pane); 2] = [("feed-new-activity", .Feed), ("thread-new-activity", .Thread)]
+const WIDTHS: [f32; 2] = [1180.0, 640.0]
+
+/// Low enough for either list to scroll.
+fn open(scene: str, w: f32) -> helm.view.rig.Rig needs { std.sys.Fs, std.sys.Env } fails { std.sys.IoError, std.Malformed, std.json.Bad, helm.sample.NoScene } {
+    let r = helm.view.rig.Rig.of(helm.sample.open(helm.fixtures.path("blood/sample"), scene)?)
+    r.send(.Resize { width: w, height: 600.0 })
+    r.w.invalidate()
+    r.draw()
+    r
+}
+
+fn list(r: helm.view.rig.Rig, pane: helm.Pane) -> ui.Rect { r.w.rect_of(helm.view.scroll_id(r.app.a, pane)) ?? ui.Rect.zero() }
+fn place(r: helm.view.rig.Rig, pane: helm.Pane) -> f32 { r.w.scroll_of(helm.view.scroll_id(r.app.a, pane)) }
+fn pill(r: helm.view.rig.Rig) -> ui.Rect { r.at("new-activity") }
+
+/// The user has seen it all, wherever they are.
+fn seen(mut r: helm.view.rig.Rig) {
+    r.app.a.feed.unseen = false
+    helm.change(mut r.app.a.thread) { mut t => t.seen = t.entries() }
+    r.w.invalidate()
+    r.draw()
+}
+
+test "the button lies over what scrolls, which stays as it is when the button goes" {
+    provide { std.sys.Host } {
+        for (scene, pane) in VIEWS {
+            for w in WIDTHS {
+                let r = open(scene, w)?
+                let (at, b) = (list(r, pane), pill(r))
+                std.test.assert_eq("$scene $w: only as wide as its words", b.w > 60.0 && b.w < 200.0, true)
+                std.test.assert_eq("$scene $w: in the middle", std.f32.abs(b.x + b.w / 2.0 - at.x - at.w / 2.0) < 1.0, true)
+                std.test.assert_eq("$scene $w: over the end of the list, with a gap", at.bottom() - b.bottom(), 6.0)
+                r.send(.Wheel { x: at.x + 40.0, y: at.y + 40.0, dy: 30.0 })
+                let y = place(r, pane)
+                std.test.assert_eq("$scene $w: scrolled", y > 0.0, true)
+                seen(mut r)
+                std.test.assert_eq("$scene $w: gone", pill(r).w, 0.0)
+                std.test.assert_eq("$scene $w: the list as before", list(r, pane), at)
+                std.test.assert_eq("$scene $w: its place as before", place(r, pane), y)
+            }
+        }
+    }
+}
+
+test "beside the button the wheel, a click and Annotate UI get to the content; on it, to the button" {
+    provide { std.sys.Host } {
+        for (scene, pane) in VIEWS {
+            for w in WIDTHS {
+                let r = open(scene, w)?
+                let b = pill(r)
+                let (left, y) = (b.x - 30.0, b.y + b.h / 2.0)
+                for x in [left, b.x + b.w / 2.0] {
+                    let from = place(r, pane)
+                    r.send(.Wheel { x, y, dy: 20.0 })
+                    std.test.assert_eq("$scene $w: the wheel at $x", place(r, pane) - from, 20.0)
+                }
+                let names = helm.view.pick.Names.of(r.app.a)
+                let .Some((on, _)) = helm.view.pick.pick(r.w, names, b.x + b.w / 2.0, y) else { assert false; return }
+                std.test.assert_eq("$scene $w: the button's name", on.key, .Some("new-activity"))
+                let .Some((by, _)) = helm.view.pick.pick(r.w, names, left, y) else { assert false; return }
+                std.test.assert_eq("$scene $w: what is beside it", !by.chain.contains("new-activity") && by.chain.contains(if pane is .Feed { "items" } else { "log" }), true)
+            }
+        }
+    }
+}
+
+test "the button goes to the end" {
+    provide { std.sys.Host } {
+        for (scene, _) in VIEWS {
+            let r = open(scene, 1180.0)?
+            r.press("new-activity")
+            let ended = if scene.starts_with("feed") { !r.app.a.feed.scrolled_up } else { r.app.a.thread is .Some(t) && !t.scrolled_up }
+            std.test.assert_eq("$scene: at the end", ended, true)
+            std.test.assert_eq("$scene: gone", pill(r).w, 0.0)
+        }
+    }
+}
+
+/// What the app is told of a click there, and of a drag from there to the left.
+fn told(mut r: helm.view.rig.Rig, x: f32, y: f32) -> Vec<str> {
+    r.app.log.clear()
+    r.click(x, y)
+    r.send(.Down { x, y })
+    r.send(.Move { x: x - 60.0, y })
+    r.send(.Up { x: x - 60.0, y })
+    r.app.log.clone()
+}
+
+test "a click and a drag beside the button do what they do without it" {
+    provide { std.sys.Host } {
+        for (scene, pane) in VIEWS {
+            for w in WIDTHS {
+                let heard = false
+                // Down the list, for the button to lie beside rows, cards and what is between them.
+                for down in 0..12 {
+                    let (with, without) = (open(scene, w)?, open(scene, w)?)
+                    seen(mut without)
+                    let (at, b) = (list(with, pane), pill(with))
+                    for r in [0u8, 1] {
+                        let ev: ui.Input = .Wheel { x: at.x + 40.0, y: at.y + 40.0, dy: 12.0 * down.to_f32() }
+                        if r == 0 { with.send(ev) } else { without.send(ev) }
+                    }
+                    let (x, y) = (b.x - 12.0, b.y + b.h / 2.0)
+                    let did = told(mut with, x, y)
+                    std.test.assert_eq("$scene $w, $down down", did, told(mut without, x, y))
+                    heard = heard || !did.is_empty()
+                }
+                std.test.assert_eq("$scene $w: something there takes a press", heard, true)
+            }
+        }
+    }
+}

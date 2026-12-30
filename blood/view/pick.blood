@@ -121,6 +121,9 @@ fn solid(d: ui.engine.Decl, i: u64) -> bool {
     d.kind[i] is .Text | .Button | .Icon || d.msg[i] is .Some(_) || st.bg is .Some(_) || st.border is .Some(_) || (st.overlay && st.blocks_input)
 }
 
+/// Whether node `i` only places or shades what is in it, over something else that the pointer is to get to.
+fn clear(d: ui.engine.Decl, i: u64) -> bool { !d.style_of(i).blocks_input && !solid(d, i) }
+
 /// The topmost node at a point: the last painted of the topmost layer that has something there.
 fn under<M>(w: ui.Scene<M>, x: f32, y: f32) -> Option<u64> {
     let d = w.slab.v.decl
@@ -129,7 +132,7 @@ fn under<M>(w: ui.Scene<M>, x: f32, y: f32) -> Option<u64> {
         let k = all.len() - 1 - n
         let (hit, any): (Option<u64>, bool) = (.None, k == 0)
         for i in all[k].0..all[k].1 {
-            if d.kind[i] is .Spacer || !seen(w, i).contains(x, y) { continue }
+            if d.kind[i] is .Spacer || clear(d, i) || !seen(w, i).contains(x, y) { continue }
             hit = .Some(i)
             any = any || solid(d, i)
         }
