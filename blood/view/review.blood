@@ -210,7 +210,7 @@ fn review_group(s: helm.App, mut v: ui.View<helm.Msg>, r: helm.review.Review, x:
         let (level, kind) = helm.review.say.badges(x)
         v.row("title", ui.Box { w: .Fixed(w), align: .Center, gap: 8.0 }) { mut v =>
             risk_dot(mut v, risk)
-            para(mut v, "t", x.title, w - 170.0, PROSE_MEDIUM, STRONG)
+            para(mut v, "t", x.title, w - 8.0 - badge_width(mut v, level) - badge_width(mut v, kind) - 4.0 * 8.0, PROSE_MEDIUM, STRONG)
             v.space()
             badge(mut v, "risk", level, if x.risk == "high" { .Accent } else { .Subtle })
             badge(mut v, "kind", kind, .Subtle)

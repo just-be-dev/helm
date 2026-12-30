@@ -103,7 +103,11 @@ fn button_with<M>(mut v: ui.View<M>, key: str, label: str, b: Button, move msg: 
                 glyph(mut v, "after", g, m.icon, MUTED)
             }
         }
-        help(mut v, b.help, b.help_side)
+        // Help that keeps to the right edge needs to know where that is.
+        if !b.help.is_empty() && rested(mut v, v.scope_id().child("action")) {
+            let wide = if b.w is .Fixed(x) { x } else { button_width(mut v, label, b) }
+            help_over(mut v, b.help, b.help_side, wide, 20.0)
+        }
     }
 }
 
@@ -151,16 +155,19 @@ pub fn rested<M>(mut v: ui.View<M>, id: ui.Id) -> bool {
     v.spring("rest", if on { 1.0 } else { 0.0 }, REST) >= 0.95 && on
 }
 
-/// The box itself, for a control `h` high.
-pub fn help_box<M>(mut v: ui.View<M>, text: str, side: Side, h: f32) {
+/// The box itself, for a square control `h` high.
+pub fn help_box<M>(mut v: ui.View<M>, text: str, side: Side, h: f32) { help_over(mut v, text, side, h, h) }
+
+/// The box itself, for a control `wide` and `h` high.
+fn help_over<M>(mut v: ui.View<M>, text: str, side: Side, wide: f32, h: f32) {
     let w = help_width(mut v, text)
     let (x, y): (f32, f32) = match side {
         .Below => (0.0, h + 6.0)
-        .BelowEnd => (h - w, h + 6.0)
+        .BelowEnd => (wide - w, h + 6.0)
         .Above => (0.0, -26.0)
-        .AboveEnd => (h - w, -26.0)
+        .AboveEnd => (wide - w, -26.0)
         .Left => (-w - 6.0, (h - 20.0) * 0.5)
-        .Right => (h + 6.0, (h - 20.0) * 0.5)
+        .Right => (wide + 6.0, (h - 20.0) * 0.5)
     }
     help_at(mut v, text, w, x, y, 1.0)
 }

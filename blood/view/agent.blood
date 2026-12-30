@@ -187,15 +187,19 @@ fn agent_need(s: helm.App, mut v: ui.View<helm.Msg>, id: str, name: str, i: helm
     let chip_w = if thread is .Some(t) { std.num.min(text_width(mut v, s.thread_name(id, t), SMALL) + 2.0, 172.0) } else { 0.0 }
     v.row(i.id, ui.Box { gap: 6.0, align: .Center, pad: ui.Insets.xy(6.0, 4.0), style: v.style(ui.Style { radius: 6.0, hover_bg: .Some(ink(v, RAISED_HOVER)) }) }) { mut v =>
         dot(mut v, "dot", if answered { GOOD } else if parked { MUTED } else { WARN })
-        let left = w - 12.0 - 14.0 - text_width(mut v, said, SMALL) - 6.0
-        if thread.is_some() { left -= chip_w + 14.0 }
+        // What stands after the text, each with its gap.
+        let left = w - 12.0 - 13.0 - 6.0
+        if !said.is_empty() { left -= std.num.min(text_width(mut v, said, SMALL), 260.0) + 6.0 }
         if link.is_some() { left -= 26.0 }
-        if review.is_some() { left -= 66.0 }
-        if !answered { left -= 110.0 }
-        v.text_box("text", i.text, .Fixed(left), .Hug, txt(mut v, UI, if parked { BODY } else { TEXT }))
+        if review.is_some() { left -= button_width(mut v, "Review", Button {}) + 6.0 }
+        if !answered { left -= text_width(mut v, "Answer", SMALL_MEDIUM) + button_width(mut v, if parked { "Unpark" } else { "Park" }, QUIET) + 12.0 }
+        // A narrow pane leaves the thread out before the text has no room.
+        let chips = thread.is_some() && left - chip_w - 14.0 >= 120.0
+        if chips { left -= chip_w + 14.0 }
+        v.text_box("text", i.text, .Fixed(std.num.max(left, 60.0)), .Hug, txt(mut v, UI, if parked { BODY } else { TEXT }))
         v.on_click(.Needs(.Open { agent: id.clone(), item: i.id.clone() }))
         v.space()
-        if thread is .Some(t) {
+        if chips && thread is .Some(t) {
             v.row("thread", ui.Box { w: .Hug, pad: ui.Insets.xy(4.0, 2.0), style: v.style(ui.Style { radius: 4.0, hover_bg: .Some(ink(v, LAYER_2)) }) }) { mut v =>
                 v.on_click(.OpenThread(t.clone()))
                 let _ = tag(mut v, "t", s.thread_name(id, t), chip_w, SMALL, BODY)
@@ -247,6 +251,9 @@ fn tasks(s: helm.App, mut v: ui.View<helm.Msg>, id: str, w: f32) {
     }
 }
 
+/// What stands under a task's title: another task, or words about it.
+enum Fact { Task(str), Said { key: str, text: str, max: f32, ty: Type } }
+
 fn task_row(s: helm.App, mut v: ui.View<helm.Msg>, id: str, r: helm.tasks.Row, w: f32) {
     let t = r.info
     let words = helm.tasks.row_text(t)
@@ -270,15 +277,18 @@ fn task_row(s: helm.App, mut v: ui.View<helm.Msg>, id: str, r: helm.tasks.Row, w
                 let _ = tag(mut v, "phase", phase, 200.0, SMALL, tone(helm.tasks.phase_tone(t.phase)))
                 for b in buttons { task_button(s, mut v, id, t, b, busy) }
             }
-            v.row("facts", ui.Box { gap: 6.0, align: .Center, pad: ui.Insets { left: 15.0, right: 0.0, top: 0.0, bottom: 0.0 } }) { mut v =>
-                task_chip(s, mut v, id, t.task.id)
-                for n in words.notes { let _ = tag(mut v, "note-$n", n, 200.0, SMALL, MUTED) }
-                if !words.after.is_empty() {
-                    let _ = tag(mut v, "after", "after", 40.0, SMALL, MUTED)
-                    for x in words.after { task_chip(s, mut v, id, x) }
-                }
-                if words.branch is .Some(b) { let _ = tag(mut v, "branch", b, 180.0, CODE_SMALL, MUTED) }
-                if words.dependents is .Some(d) { let _ = tag(mut v, "waits", d, 140.0, SMALL, MUTED) }
+            let facts: Vec<Fact> = [.Task(t.task.id.clone())]
+            for n in words.notes { facts.push(.Said { key: "note-$n", text: n.clone(), max: 200.0, ty: SMALL }) }
+            if !words.after.is_empty() { facts.push(.Said { key: "after", text: "after", max: 40.0, ty: SMALL }) }
+            for x in words.after { facts.push(.Task(x.clone())) }
+            if words.branch is .Some(b) { facts.push(.Said { key: "branch", text: b.clone(), max: 180.0, ty: CODE_SMALL }) }
+            if words.dependents is .Some(d) { facts.push(.Said { key: "waits", text: d.clone(), max: 140.0, ty: SMALL }) }
+            let sizes = [match f { .Task(x) => task_chip_width(mut v, x), .Said { text, max, ty, .. } => std.num.min(text_width(mut v, text, ty), max) } for f in facts]
+            v.row("facts", ui.Box { pad: ui.Insets { left: 15.0, right: 0.0, top: 0.0, bottom: 0.0 } }) { mut v =>
+                flow(mut v, "in", inner - 35.0, 6.0, sizes) { mut v, i => match facts[i] {
+                    .Task(x) => task_chip(s, mut v, id, x)
+                    .Said { key, text, max, ty } => { let _ = tag(mut v, key, text, max, ty, MUTED) }
+                } }
             }
             if words.line is .Some(l) { v.row("said", ui.Box { pad: ui.Insets { left: 15.0, right: 0.0, top: 0.0, bottom: 0.0 } }) { mut v => line(mut v, "t", l, inner - 40.0, SMALL, BODY) } }
             artifact_chips(s, mut v, "made", [(helm.tasks.artifact_url(a), Option<str>.None) for a in helm.tasks.task_artifacts(s.artifacts.all(), id, t.task.id)], inner - 24.0)

@@ -32,6 +32,9 @@ fn tray_glyph(g: helm.tray.Glyph) -> Glyph { match g { .Copy => .Copy, .Document
 /// Narrower windows leave the thread's chip out of a row.
 const CHIP_FROM: f32 = 640.0
 
+/// The least room for a row's text.
+const TEXT_MIN: f32 = 40.0
+
 /// The least room for a question beside its answers.
 const QUESTION_MIN: f32 = 280.0
 
@@ -43,7 +46,6 @@ fn tray_answers(mut v: ui.View<helm.Msg>, r: helm.tray.Row) {
 fn tray_toggle(mut v: ui.View<helm.Msg>, b: helm.tray.Button) { icon_button(mut v, "toggle", if b.label == "Less" { .Up } else { .Down }, b.label, Button { help_side: .AboveEnd, ..QUIET }, b.msg.clone()) }
 
 fn tray_row(s: helm.App, mut v: ui.View<helm.Msg>, r: helm.tray.Row, w: f32) {
-    let ids: Vec<str> = if r.thread is .Some(id) && v.vp().w >= CHIP_FROM { [id.clone()] } else { [] }
     let click: Option<helm.Msg> = if r.toggle is .Some(b) { .Some(b.msg.clone()) } else { .None }
     // A command's buttons are under it, with its text; every other row has them at its end.
     let under = r.command.is_some()
@@ -56,13 +58,19 @@ fn tray_row(s: helm.App, mut v: ui.View<helm.Msg>, r: helm.tray.Row, w: f32) {
             let left = w - 6.0
             left -= tag(mut v, "mark", r.mark, 14.0, SMALL_MEDIUM, tone(r.tone)) + 6.0
             left -= agent_link(mut v, "who", r.agent_id, r.agent_name, 110.0, SMALL_MEDIUM, TEXT) + 6.0
-            let age = text_width(mut v, r.waited.text, SMALL)
-            left -= age + 6.0 + chips_width(mut v, ids, 6.0) + r.icons.len().to_f32() * 26.0
+            left -= r.icons.len().to_f32() * 26.0
+            // An answer and how long it waits leave the text some room, too.
+            let age = std.num.min(text_width(mut v, r.waited.text, SMALL), std.num.clamp(left - TEXT_MIN - 72.0, 60.0, 160.0))
+            left -= age + 6.0
+            // The thread's chip goes before the text gets too short.
+            let ids: Vec<str> = if r.thread is .Some(id) && v.vp().w >= CHIP_FROM { [id.clone()] } else { [] }
+            let chips = chips_width(mut v, ids, 6.0)
+            if left - chips < TEXT_MIN + (if r.answered.is_some() { 66.0 } else { 0.0 }) { ids = [] } else { left -= chips }
             // The answer gives way before the row runs over.
-            let told = std.num.min(std.num.min(if r.answered is .Some(said) { text_width(mut v, said, SMALL) } else { 0.0 }, 300.0), std.num.max(left - 46.0, 60.0))
+            let told = std.num.min(std.num.min(if r.answered is .Some(said) { text_width(mut v, said, SMALL) } else { 0.0 }, 300.0), std.num.max(left - TEXT_MIN - 6.0, 60.0))
             if r.answered.is_some() { left -= told + 6.0 }
             if !under && !wraps { left -= answers }
-            line(mut v, "text", r.text, std.num.max(left, 40.0), SMALL, if r.answered.is_some() { MUTED } else { TEXT })
+            line(mut v, "text", r.text, std.num.max(left, TEXT_MIN), SMALL, if r.answered.is_some() { MUTED } else { TEXT })
             if click is .Some(msg) { v.on_click(msg.clone()) }
             v.describe(0, r.text)
             v.space()
@@ -70,7 +78,7 @@ fn tray_row(s: helm.App, mut v: ui.View<helm.Msg>, r: helm.tray.Row, w: f32) {
             for i in 0..r.icons.len() { icon_button(mut v, "icon$i", tray_glyph(r.icons[i].glyph), r.icons[i].label, Button { help: r.icons[i].help.clone(), help_side: .AboveEnd, ..QUIET }, r.icons[i].msg.clone()) }
             if r.answered is .Some(said) { let _ = tag(mut v, "answered", said, told, SMALL, GOOD) }
             if !under && !wraps { tray_answers(mut v, r) }
-            let _ = tag(mut v, "age", r.waited.text, 160.0, SMALL, tone(r.waited.tone))
+            let _ = tag(mut v, "age", r.waited.text, age, SMALL, tone(r.waited.tone))
         }
         if wraps {
             let sizes = [button_width(mut v, b.label, tray_look(b)) for b in r.buttons]
@@ -80,7 +88,8 @@ fn tray_row(s: helm.App, mut v: ui.View<helm.Msg>, r: helm.tray.Row, w: f32) {
         if r.command is .Some(c) {
             v.col("command", ui.Box { pad: ui.Insets { left: 20.0, right: 0.0, top: 0.0, bottom: 0.0 }, gap: 5.0 }) { mut v =>
                 v.row("code", ui.Box { pad: ui.Insets.xy(10.0, 5.0), style: v.style(ui.Style { radius: 6.0, bg: .Some(ink(v, RAISED)) }) }) { mut v => v.text_box("t", helm.tray.shown_command(c), .Fixed(w - 40.0), .Hug, txt(mut v, CODE_SMALL, STRONG)) }
-                v.row("buttons", ui.Box { gap: 6.0 }) { mut v => for i in 0..r.buttons.len() { tray_button(mut v, "b$i", r.buttons[i]) } }
+                let sizes = [button_width(mut v, b.label, tray_look(b)) for b in r.buttons]
+                flow(mut v, "buttons", w - 20.0, 6.0, sizes) { mut v, i => tray_button(mut v, "b$i", r.buttons[i]) }
             }
         }
         if !r.body.is_empty() || !r.footer.is_empty() || r.sending || r.error.is_some() {

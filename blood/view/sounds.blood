@@ -43,7 +43,7 @@ fn sound_event(s: helm.App, mut v: ui.View<helm.Msg>, e: helm.sound.Event, w: f3
     let info = e.info()
     let c = helm.sound.choice(e, s.sounds.map, s.sounds.library)
     let inner = w - 24.0
-    let room = if w >= WIDE { inner - 56.0 - 374.0 } else { inner - 56.0 - 56.0 }
+    let room = if w >= WIDE { inner - 56.0 - 374.0 } else { inner - 56.0 - 60.0 }
     v.col(info.key, ui.Box { gap: 8.0, pad: ui.Insets.xy(12.0, 10.0) }) { mut v =>
         let over = v.hover_within(v.scope_id())
         v.row("head", ui.Box { gap: 12.0, align: .Center }) { mut v =>

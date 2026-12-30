@@ -12,11 +12,14 @@ fn character_section(s: helm.App, mut v: ui.View<helm.Msg>, w: f32) {
 
 fn characters(s: helm.App, mut v: ui.View<helm.Msg>, id: str, w: f32) {
     page(mut v, w, 1000.0, 22.0) { mut v, w =>
+        let back = helm.characters.back_label(s.characters)
+        // The list of agents gives way to what stands beside it.
+        let beside = std.num.min(text_width(mut v, "Characters for", PROSE_MEDIUM), 200.0) + button_width(mut v, back, Button { kind: .Ghost }) + 30.0
         v.row("head", ui.Box { gap: 10.0, align: .Center }) { mut v =>
             let _ = tag(mut v, "for", "Characters for", 200.0, PROSE_MEDIUM, STRONG)
-            dropdown(s, mut v, "agent", .Character, "Agent", 180.0, false)
+            dropdown(s, mut v, "agent", .Character, "Agent", std.num.clamp(w - beside, 100.0, 180.0), false)
             v.space()
-            button(mut v, "back", helm.characters.back_label(s.characters), Button { kind: .Ghost }, .Characters(.Back))
+            button(mut v, "back", back, Button { kind: .Ghost }, .Characters(.Back))
         }
         creator(s, mut v, false, w)
         v.col("gallery", ui.Box { gap: 18.0 }) { mut v =>
@@ -53,32 +56,65 @@ fn gallery_cell(mut v: ui.View<helm.Msg>, c: helm.characters.Cell) {
 fn creator(s: helm.App, mut v: ui.View<helm.Msg>, inline: bool, w: f32) {
     let d = helm.characters.shown_draft(s)
     let unsaved = d.unsaved(helm.characters.saved(s.digests, d.agent))
-    let (stage, size, wide): (f32, f32, f32) = if inline { (120.0, 88.0, 168.0) } else { (176.0, 128.0, 200.0) }
-    let right = w - stage - 24.0
-    v.row("creator", ui.Box { w: .Fixed(w), gap: 24.0, align: if inline { .Center } else { .Start } }) { mut v =>
-        v.col("left", ui.Box { w: .Fixed(stage), gap: 10.0, align: .Center }) { mut v =>
-            let st = v.style(ui.Style { radius: 14.0, bg: .Some(ink(v, STAGE)), border: .Some(ink(v, EDGE)), border_w: 1.0 })
-            v.row("stage", ui.Box { w: .Fixed(stage), h: .Fixed(stage), align: .Center, justify: .Center, style: st }) { mut v => avatar(mut v, "preview", d.preview(), size) }
-            labelled(mut v, "working", "Working") { mut v => mini_switch(mut v, "switch", "Working", d.working, false, .Characters(.Working)) }
+    let (stage, size): (f32, f32) = if inline { (120.0, 88.0) } else { (176.0, 128.0) }
+    // A narrow page has no room beside the preview.
+    if w < BESIDE {
+        v.col("creator", ui.Box { w: .Fixed(w), gap: 14.0, align: .Center }) { mut v =>
+            creator_stage(mut v, d, stage, size)
+            creator_picks(s, mut v, d, unsaved, inline, w)
         }
-        v.col("right", ui.Box { w: .Fixed(right), gap: 14.0 }) { mut v =>
-            let widths: Vec<f32> = [wide for _k in helm.characters.KEYS]
-            spread(mut v, "traits", right, 12.0, 12.0, widths) { mut v, i =>
-                let key = helm.characters.KEYS[i]
-                let name = helm.characters.pick(key).name
-                v.col(key, ui.Box { w: .Fixed(wide), gap: 4.0 }) { mut v =>
-                    paragraph(mut v, "name", name, wide, SMALL, FAINT)
-                    dropdown(s, mut v, "pick", .Trait(key.clone()), name, wide, false)
-                }
+    } else {
+        v.row("creator", ui.Box { w: .Fixed(w), gap: 24.0, align: if inline { .Center } else { .Start } }) { mut v =>
+            creator_stage(mut v, d, stage, size)
+            creator_picks(s, mut v, d, unsaved, inline, w - stage - 24.0)
+        }
+    }
+}
+
+/// From this width on, the traits stand beside the preview.
+const BESIDE: f32 = 480.0
+
+fn creator_stage(mut v: ui.View<helm.Msg>, d: helm.characters.Characters, stage: f32, size: f32) {
+    v.col("left", ui.Box { w: .Fixed(stage), gap: 10.0, align: .Center }) { mut v =>
+        let st = v.style(ui.Style { radius: 14.0, bg: .Some(ink(v, STAGE)), border: .Some(ink(v, EDGE)), border_w: 1.0 })
+        v.row("stage", ui.Box { w: .Fixed(stage), h: .Fixed(stage), align: .Center, justify: .Center, style: st }) { mut v => avatar(mut v, "preview", d.preview(), size) }
+        labelled(mut v, "working", "Working") { mut v => mini_switch(mut v, "switch", "Working", d.working, false, .Characters(.Working)) }
+    }
+}
+
+fn creator_picks(s: helm.App, mut v: ui.View<helm.Msg>, d: helm.characters.Characters, unsaved: bool, inline: bool, w: f32) {
+    // Two beside each other at least.
+    let wide = std.num.min(if inline { 168.0 } else { 200.0 }, std.f32.floor((w - 12.0) / 2.0))
+    v.col("right", ui.Box { w: .Fixed(w), gap: 14.0 }) { mut v =>
+        let widths: Vec<f32> = [wide for _k in helm.characters.KEYS]
+        spread(mut v, "traits", w, 12.0, 12.0, widths) { mut v, i =>
+            let key = helm.characters.KEYS[i]
+            let name = helm.characters.pick(key).name
+            v.col(key, ui.Box { w: .Fixed(wide), gap: 4.0 }) { mut v =>
+                paragraph(mut v, "name", name, wide, SMALL, FAINT)
+                dropdown(s, mut v, "pick", .Trait(key.clone()), name, wide, false)
             }
-            v.row("buttons", ui.Box { gap: 8.0, align: .Center }) { mut v =>
-                if inline { button(mut v, "reroll", "Reroll", Button { kind: .Outline }, .Characters(.Reroll)) }
-                button(mut v, "shuffle", "Shuffle colours", Button { kind: .Outline }, .Characters(.Shuffle))
-                button(mut v, "randomize", "Randomize", Button { kind: .Outline }, .Characters(.Randomize))
-                button(mut v, "save", if unsaved { "Save" } else { "Saved" }, Button { kind: .Submit, disabled: !unsaved }, .Characters(.Save))
-                let _ = tag(mut v, "seed", "seed ${d.seed}", 80.0, SMALL, FAINT)
-                if inline { v.space(); button(mut v, "browse", "Browse gallery…", Button { kind: .Ghost }, .Characters(.Open(d.agent.clone()))) }
-            }
+        }
+        let outline = Button { kind: .Outline }
+        let ghost = Button { kind: .Ghost }
+        let buttons: Vec<(str, str, Button, helm.characters.Msg)> = []
+        if inline { buttons.push(("reroll", "Reroll", outline.clone(), .Reroll)) }
+        buttons.push(("shuffle", "Shuffle colours", outline.clone(), .Shuffle))
+        buttons.push(("randomize", "Randomize", outline.clone(), .Randomize))
+        buttons.push(("save", if unsaved { "Save" } else { "Saved" }, Button { kind: .Submit, disabled: !unsaved }, .Save))
+        let sizes = [button_width(mut v, b.1, b.2) for b in buttons]
+        sizes.push(std.num.min(text_width(mut v, "seed ${d.seed}", SMALL), 80.0))
+        let used: f32 = 0.0
+        for x in sizes { used += x + 8.0 }
+        if inline {
+            // At the end of the line when all of it fits.
+            let browse = button_width(mut v, "Browse gallery…", ghost)
+            if used + browse < w { sizes.push(w - used) } else { sizes.push(browse) }
+        }
+        spread(mut v, "buttons", w, 8.0, 8.0, sizes) { mut v, i =>
+            if i < buttons.len() { button(mut v, buttons[i].0, buttons[i].1, buttons[i].2, .Characters(buttons[i].3.clone())) }
+            else if i == buttons.len() { let _ = tag(mut v, "seed", "seed ${d.seed}", 80.0, SMALL, FAINT) }
+            else { v.row("last", ui.Box { w: .Fixed(sizes[i]), justify: .End }) { mut v => button(mut v, "browse", "Browse gallery…", ghost, .Characters(.Open(d.agent.clone()))) } }
         }
     }
 }

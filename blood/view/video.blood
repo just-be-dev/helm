@@ -259,20 +259,24 @@ fn video_composer(s: helm.App, mut v: ui.View<helm.Msg>, p: helm.artifacts.Panel
     let ask = x.asks()
     v.col("next", ui.Box { w: .Fixed(w), gap: 6.0, pad: ui.Insets { left: 0.0, right: 0.0, top: 6.0, bottom: 0.0 } }) { mut v =>
         if p.notes.error is .Some(e) { para(mut v, "error", e, w, SMALL_PARA, DANGER) }
+        // Beside what it is about, or under it in a narrow column.
+        let kinds = ["Comment", "Ask"]
+        let beside = w - segmented_width(mut v, kinds) >= 170.0
+        let room = if beside { w - segmented_width(mut v, kinds) - 12.0 } else { w }
         v.row("about", ui.Box { w: .Fixed(w), align: .Center, gap: 6.0 }) { mut v =>
             if x.target() is .Some(m) {
                 v.row("chip", ui.Box { w: .Hug, h: .Fixed(22.0), align: .Center, gap: 6.0, pad: ui.Insets { left: 8.0, right: 2.0, top: 0.0, bottom: 0.0 }, style: v.style(ui.Style { radius: 11.0, bg: .Some(ink(v, BAND)), border: .Some(ink(v, PANEL_EDGE)), border_w: 1.0 }) }) { mut v =>
                     v.rect("dot", ui.Box { w: .Fixed(8.0), h: .Fixed(8.0), style: v.style(ui.Style { radius: 4.0, bg: .Some(ink(v, PIN)) }) })
-                    let _ = tag(mut v, "t", helm.video.mark.chip(m, x.scenes), w - 190.0, SMALL_MEDIUM, BODY)
+                    let _ = tag(mut v, "t", helm.video.mark.chip(m, x.scenes), room - 30.0 - button_width(mut v, "×", Button { kind: .Ghost }), SMALL_MEDIUM, BODY)
                     button(mut v, "clear", "×", Button { kind: .Ghost, help: "Comment on the whole video instead", help_side: .AboveEnd }, .Video(.Whole(true)))
                 }
             } else {
                 let _ = tag(mut v, "whole", "Whole video", 90.0, SMALL_MEDIUM, BODY)
                 button(mut v, "frame", "Use this frame", Button { kind: .GhostMuted }, .Video(.Whole(false)))
             }
-            v.space()
-            segmented(mut v, "kind", ["Comment", "Ask"], if ask { 1 } else { 0 }, |i| .Video(.Ask(i == 1)))
+            if beside { v.space(); segmented(mut v, "kind", kinds, if ask { 1 } else { 0 }, |i| .Video(.Ask(i == 1))) }
         }
+        if !beside { segmented(mut v, "kind", kinds, if ask { 1 } else { 0 }, |i| .Video(.Ask(i == 1))) }
         let hint = if ask { "Ask about this moment… (⌘↩ to ask)" } else { "Comment on this moment… (⌘↩ to add)" }
         text_area(mut v, field_key(.VideoComment), s.reader.area(.VideoComment, x.text), AreaLook { label: if ask { "Question" } else { "Comment" }, hint, w, send: .CmdReturn }, |move m| .Reader(.Typed(.VideoComment, m)))
     }

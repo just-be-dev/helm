@@ -164,7 +164,7 @@ test "Costs: sorted by a heading, narrowed to a profile, a row opens its thread"
         assert r.s.app.costs.agents.descending
         r.press("threads/table/docs-4")
         assert r.s.app.thread is .Some(t) && t.id == "docs-4"
-        r.press("top/profile")
+        r.press("top/ranges/profile")
         assert r.s.app.dropdown is .Some(o) && o.which == .Costs
         r.pick(2)
         assert r.s.app.costs.profile == .Some("work") && r.asked().contains("\"profileId\":\"work\"")
@@ -181,7 +181,7 @@ test "Characters: a trait is tried, saved, and Escape goes back" {
         r.pick(1)
         let hat = r.s.app.characters.traits.hat.clone()
         assert hat == helm.avatar.sprite.HATS[1]
-        r.press("creator/right/buttons/save")
+        r.press("creator/right/buttons/0/save")
         assert r.asked().starts_with("agent.avatar.set {\"agentId\":\"helm\"") && r.asked().contains("\"hat\":\"$hat\"")
         r.press("gallery/Seeds/cells/0/seed-3")
         assert r.s.app.characters.seed == 3

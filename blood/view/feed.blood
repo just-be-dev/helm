@@ -10,7 +10,7 @@ pub fn feed(s: helm.App, mut v: ui.View<helm.Msg>, w: f32) {
         centred(mut v, "list", w) { mut v, inner =>
             v.col("rows", ui.Box { gap: 10.0, pad: ui.Insets.xy(LIST_X, 0.0) }) { mut v =>
                 let room = inner - LIST_X * 2.0
-                if s.feed.rows.is_empty() { empty(s, mut v) }
+                if s.feed.rows.is_empty() { empty(s, mut v, room) }
                 for i in 0..s.feed.rows.len() { feed_row(s, mut v, i, s.feed.rows[i], room) }
                 picks(s, mut v, room)
                 writing(s, mut v, room, false)
@@ -20,13 +20,13 @@ pub fn feed(s: helm.App, mut v: ui.View<helm.Msg>, w: f32) {
 }
 
 /// Before anything was said.
-fn empty(s: helm.App, mut v: ui.View<helm.Msg>) {
+fn empty(s: helm.App, mut v: ui.View<helm.Msg>, w: f32) {
     let lead: str = if !s.digests.is_empty() { "Say what you need. Helm sends it to the agent it belongs to, or asks." }
         else { "No agents yet. Tell Helm what you want to work on, for example: \"Set up an agent for the docs in ~/code/site\"." }
     v.col("empty", ui.Box { gap: 10.0, align: .Center, pad: ui.Insets.xy(0.0, 64.0) }) { mut v =>
         glyph(mut v, "wheel", .Wheel, 28.0, MUTED)
         let _ = tag(mut v, "title", "One thread for many agents", 400.0, PROSE_MEDIUM, TEXT)
-        v.text_box("lead", lead, .Fixed(460.0), .Hug, txt(mut v, UI, BODY))
+        v.text_box("lead", lead, .Fixed(std.num.min(w, 460.0)), .Hug, txt(mut v, UI, BODY))
     }
 }
 

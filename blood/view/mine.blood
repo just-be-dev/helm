@@ -9,20 +9,20 @@ fn mine(s: helm.App, mut v: ui.View<helm.Msg>, w: f32) {
                 if s.session.truncated {
                     v.row("earlier", ui.Box { justify: .Center }) { mut v => button(mut v, "load", "Load earlier messages", Button { kind: .Ghost, disabled: s.session.older }, .Session(.LoadOlder)) }
                 }
-                if s.feed.written.is_empty() { nothing_written(s, mut v) }
+                if s.feed.written.is_empty() { nothing_written(s, mut v, room) }
                 for m in s.feed.written { written_row(s, mut v, m, room) }
             }
         }
     }
 }
 
-fn nothing_written(s: helm.App, mut v: ui.View<helm.Msg>) {
+fn nothing_written(s: helm.App, mut v: ui.View<helm.Msg>, w: f32) {
     let lead: str = if s.session.truncated { "None of the messages loaded so far are yours. Load earlier messages, or go back to the full feed." }
         else { "What you write to Orchestrator and its agents shows here, with links to what it answered and the tasks it started. Replies stay in the full feed." }
     v.col("empty", ui.Box { gap: 10.0, align: .Center, pad: ui.Insets.xy(0.0, 64.0) }) { mut v =>
         glyph(mut v, "person", .Person, 28.0, MUTED)
         let _ = tag(mut v, "title", "Only your messages", 400.0, PROSE_MEDIUM, TEXT)
-        v.text_box("lead", lead, .Fixed(460.0), .Hug, txt(mut v, UI, BODY))
+        v.text_box("lead", lead, .Fixed(std.num.min(w, 460.0)), .Hug, txt(mut v, UI, BODY))
         button(mut v, "all", "Show everything", Button { kind: .Outline }, .Feed(.Mine(false)))
     }
 }

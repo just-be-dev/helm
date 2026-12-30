@@ -25,15 +25,17 @@ fn artifact_card(s: helm.App, mut v: ui.View<helm.Msg>, i: u64, c: helm.artifact
         v.row("foot", ui.Box { w: .Fixed(w - pad * 2.0), align: .Center, gap: 10.0, pad: ui.Insets.xy(if c.is_page { 4.0 } else { 0.0 }, 0.0) }) { mut v =>
             if c.is_video { poster(s, mut v, helm.images.card_picture(s, c)) } else { v.rect("mark", ui.Box { w: .Fixed(8.0), h: .Fixed(28.0), style: v.style(ui.Style { radius: 3.0, bg: .Some(ink(v, ACCENT)) }) }) }
             let mark: f32 = if c.is_video { 50.0 } else { 18.0 }
-            let action = if c.is_page { 86.0 + 30.0 } else { 28.0 }
-            let chipped = if c.thread.is_empty() { 0.0 } else { 80.0 }
-            v.col("words", ui.Box { w: .Fixed(std.f32.max(inner - mark - action - chipped - 14.0, 60.0)), gap: 2.0 }) { mut v =>
-                let room = std.f32.max(inner - mark - action - chipped - 14.0, 60.0)
+            // The gaps after the words, and what stands there.
+            let end = 20.0 + text_width(mut v, c.action, SMALL_MEDIUM) + (if c.is_page { 30.0 } else { 0.0 })
+            let chipped = if c.thread.is_empty() { 0.0 } else { chip_width(mut v, c.thread) + 10.0 }
+            let chips = !c.thread.is_empty() && inner - mark - end - chipped >= 80.0
+            let room = std.f32.max(inner - mark - end - (if chips { chipped } else { 0.0 }), 60.0)
+            v.col("words", ui.Box { w: .Fixed(room), gap: 2.0 }) { mut v =>
                 line(mut v, "title", c.title, room, UI_MEDIUM, TEXT)
                 if !c.sub.is_empty() { line(mut v, "sub", c.sub, room, SMALL, MUTED) }
             }
             v.space()
-            if !c.thread.is_empty() { chip(mut v, "thread", c.thread) }
+            if chips { chip(mut v, "thread", c.thread) }
             if c.is_page { icon_button(mut v, "copy", .Copy, "Copy link", Button { kind: .GhostMuted }, .Artifacts(.CopyPage(c.target.clone()))) }
             let _ = tag(mut v, "action", c.action, 100.0, SMALL_MEDIUM, ACCENT)
         }

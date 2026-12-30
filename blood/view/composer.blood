@@ -163,17 +163,18 @@ fn completions(s: helm.App, mut v: ui.View<helm.Msg>, f: helm.fit.Fit) {
     let left = f.left + (pane - std.num.min(pane - 40.0, COLUMN)) * 0.5
     let bottom = vp.h - helm.fit.FRAME - composer_height(s, mut v, pane) - 6.0
     let n = std.num.min(p.len(), LIST_ROWS)
+    let w = std.num.min(LIST_W, pane - 40.0)
     // The active row stays in sight.
     let first = std.num.max(p.active(), n - 1) - (n - 1)
-    v.col("complete", ui.Box { w: .Fixed(left + LIST_W), h: .Fixed(bottom), justify: .End, pad: ui.Insets { left, right: 0.0, top: 0.0, bottom: 0.0 }, style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { mut v =>
-        v.col("list", ui.Box { w: .Fixed(LIST_W), pad: ui.Insets.all(3.0), style: v.style(panel(v, 8.0)) }) { mut v =>
+    v.col("complete", ui.Box { w: .Fixed(left + w), h: .Fixed(bottom), justify: .End, pad: ui.Insets { left, right: 0.0, top: 0.0, bottom: 0.0 }, style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { mut v =>
+        v.col("list", ui.Box { w: .Fixed(w), pad: ui.Insets.all(3.0), style: v.style(panel(v, 8.0)) }) { mut v =>
             v.describe(0, if p is .Mentions { .. } { "Agents" } else { "Files" })
-            for i in first..first + n { completion(mut v, p, i) }
+            for i in first..first + n { completion(mut v, p, i, w) }
         }
     }
 }
 
-fn completion(mut v: ui.View<helm.Msg>, p: helm.composer.Popup, i: u64) {
+fn completion(mut v: ui.View<helm.Msg>, p: helm.composer.Popup, i: u64, w: f32) {
     let (label, about, icon, role): (str, str, Option<Glyph>, Ink) = match p {
         .Mentions { rows, .. } => (rows[i].label.clone(), rows[i].description.clone(), match rows[i].kind { .Create { .. } | .CreateNew { .. } => .Some(.Plus), .Archived { .. } => .Some(.Archive), .Agent { .. } => .None }, if rows[i].kind is .Archived { .. } { DANGER } else { WARN })
         .Paths { rows, .. } => (if rows[i].dir { "${rows[i].name}/" } else { rows[i].name.clone() }, "", if rows[i].dir { .Some(.Folder) } else { .None }, MUTED)
@@ -182,7 +183,7 @@ fn completion(mut v: ui.View<helm.Msg>, p: helm.composer.Popup, i: u64) {
     v.row_ix(i, ui.Box { h: .Fixed(28.0), align: .Center, gap: 8.0, pad: ui.Insets.xy(8.0, 0.0), style: v.style(st) }) { mut v =>
         v.on_click(.Composer(.Pick(i)))
         if icon is .Some(g) { glyph(mut v, "icon", g, 14.0, role) }
-        let x = tag(mut v, "label", label, 240.0, UI, TEXT)
-        if !about.is_empty() { line(mut v, "about", helm.text.one_line(about, 120), LIST_W - x - 62.0, SMALL, BODY) }
+        let x = tag(mut v, "label", label, std.num.min(240.0, w - 160.0), UI, TEXT)
+        if !about.is_empty() { line(mut v, "about", helm.text.one_line(about, 120), w - x - 62.0, SMALL, BODY) }
     }
 }
