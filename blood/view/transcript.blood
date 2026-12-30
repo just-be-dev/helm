@@ -11,7 +11,7 @@ fn transcript(s: helm.App, mut v: ui.View<helm.Msg>, w: f32) {
         centred(mut v, "list", w) { mut v, inner =>
             let room = inner - LIST_X * 2.0
             v.col("rows", ui.Box { gap: 14.0, pad: ui.Insets.xy(LIST_X, 0.0) }) { mut v =>
-                if all.is_empty() && s.session.stream.is_none() { empty(s, mut v) }
+                if all.is_empty() && s.session.stream.is_none() { empty(s, mut v, room) }
                 for i in 0..all.len() {
                     match all[i] {
                         .Notice(n) => notice_row(s, mut v, s.session.host.notices[n], room)

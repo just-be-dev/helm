@@ -5,14 +5,26 @@ namespace helm.view
 fn costs(s: helm.App, mut v: ui.View<helm.Msg>, w: f32) {
     let c = s.costs
     page(mut v, w, 860.0, 16.0) { mut v, w =>
-        v.row("top", ui.Box { gap: 12.0, align: .Center }) { mut v =>
-            segmented(mut v, "range", [r.1.clone() for r in helm.costs.RANGES], c.range, |i| .Costs(.Range(i)))
-            if helm.costs.offers_profiles(helm.costs.profile_options(s.profiles.all(), c.profile), c.profile) {
-                let open = s.dropdown is .Some(o) && o.which == .Costs
-                opener(mut v, "profile", helm.dropdown.picked(s, .Costs), Button { kind: .Ghost, size: .Large, after: .Some(.Down), on: open, help: "Profile" }, |at| .Dropdown(.Open { which: .Costs, at }))
+        let ranges = [r.1.clone() for r in helm.costs.RANGES]
+        let offers = helm.costs.offers_profiles(helm.costs.profile_options(s.profiles.all(), c.profile), c.profile)
+        let look = Button { kind: .Ghost, size: .Large, after: .Some(.Down), on: s.dropdown is .Some(o) && o.which == .Costs, help: "Profile" }
+        let updates = c.asked.is_some() && c.result.is_some()
+        // The profile goes under the ranges when there is no room for it, whether or not "updating…" shows.
+        let under = offers && w < segmented_width(mut v, ranges) + button_width(mut v, helm.dropdown.picked(s, .Costs), look) + 116.0
+        v.col("top", ui.Box { gap: 8.0 }) { mut v =>
+            v.row("ranges", ui.Box { gap: 12.0, align: .Center }) { mut v =>
+                segmented(mut v, "range", ranges, c.range, |i| .Costs(.Range(i)))
+                if offers && !under { costs_profile(s, mut v, look) }
+                v.space()
+                if updates && !under { let _ = tag(mut v, "updating", "updating…", 80.0, SMALL, FAINT) }
             }
-            v.space()
-            if c.asked.is_some() && c.result.is_some() { let _ = tag(mut v, "updating", "updating…", 80.0, SMALL, FAINT) }
+            if under {
+                v.row("under", ui.Box { gap: 12.0, align: .Center }) { mut v =>
+                    costs_profile(s, mut v, look)
+                    v.space()
+                    if updates { let _ = tag(mut v, "updating", "updating…", 80.0, SMALL, FAINT) }
+                }
+            }
         }
         if c.status(s.connected()) is .Some(words) { paragraph(mut v, "status", words, w, UI, if s.connected() { FAINT } else { WARN }) }
         if c.error is .Some(why) { paragraph(mut v, "error", why, w, SMALL, DANGER) }
@@ -33,6 +45,8 @@ fn costs(s: helm.App, mut v: ui.View<helm.Msg>, w: f32) {
         if !r.notes.is_empty() { v.col("notes", ui.Box { gap: 4.0 }) { mut v => for i in 0..r.notes.len() { paragraph(mut v, "n$i", r.notes[i], w, SMALL, FAINT) } } }
     }
 }
+
+fn costs_profile(s: helm.App, mut v: ui.View<helm.Msg>, look: Button) { opener(mut v, "profile", helm.dropdown.picked(s, .Costs), look, |at| .Dropdown(.Open { which: .Costs, at })) }
 
 /// A card with a faint title, and a word at its end.
 fn cost_card(mut v: ui.View<helm.Msg>, key: str, title: str, end: str, w: f32, body: |mut ui.View<helm.Msg>, f32| -> ()) {
@@ -66,8 +80,9 @@ fn cost_headline(mut v: ui.View<helm.Msg>, h: helm.costs.Headline, w: f32) {
                 }
             }
         }
-        v.row("tokens", ui.Box { gap: 28.0, pad: ui.Insets { left: 0.0, top: 6.0, right: 0.0, bottom: 0.0 } }) { mut v =>
-            for i in 0..h.tokens.len() {
+        v.row("tokens", ui.Box { pad: ui.Insets { left: 0.0, top: 6.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+            let widths = [std.num.max(text_width(mut v, x.value, UI_MEDIUM), text_width(mut v, x.name, SMALL)) for x in h.tokens]
+            spread(mut v, "in", w, 28.0, 8.0, widths) { mut v, i =>
                 helped(mut v, "t$i", h.tokens[i].help) { mut v =>
                     v.col("words", ui.Box { w: .Hug, gap: 2.0 }) { mut v =>
                         let _ = tag(mut v, "value", h.tokens[i].value, 120.0, UI_MEDIUM, TEXT)
@@ -178,10 +193,12 @@ fn shares(mut v: ui.View<helm.Msg>, title: str, rows: Vec<helm.costs.Share>, w: 
             v.col(r.key, ui.Box { gap: 5.0 }) { mut v =>
                 v.row("head", ui.Box { h: .Fixed(20.0), gap: 8.0, align: .Center }) { mut v =>
                     swatch(mut v, role)
-                    let name = tag(mut v, "name", r.name, w * 0.4, UI_MEDIUM, TEXT)
-                    short(mut v, "blurb", r.blurb, w - name - 250.0, SMALL, FAINT)
+                    // A narrow card has only the share and the cost.
+                    let narrow = w < 420.0
+                    let name = tag(mut v, "name", r.name, if narrow { w - 150.0 } else { w * 0.4 }, UI_MEDIUM, TEXT)
+                    if !narrow { short(mut v, "blurb", r.blurb, w - name - 250.0, SMALL, FAINT) }
                     v.space()
-                    at_end(mut v, "calls", r.calls, 80.0, SMALL, FAINT)
+                    if !narrow { at_end(mut v, "calls", r.calls, 80.0, SMALL, FAINT) }
                     at_end(mut v, "percent", r.percent, 36.0, SMALL, BODY)
                     at_end(mut v, "cost", r.cost, 72.0, UI_MEDIUM, TEXT)
                 }
@@ -196,12 +213,26 @@ fn shares(mut v: ui.View<helm.Msg>, title: str, rows: Vec<helm.costs.Share>, w: 
 /// A column of a table: its id, its heading, whether it holds numbers, and its width.
 struct Column { id: str, name: str, number: bool, w: f32 }
 
-/// The columns with their widths: a `share` of 0 is `fixed` points, the others share what is left.
-fn columns(all: [(str, str, bool)], sizes: [(f32, f32)], w: f32) -> Vec<Column> {
-    let (left, parts): (f32, f32) = (w - 20.0, 0.0)
-    for (part, fixed) in sizes { parts += part; if part == 0.0 { left -= fixed } }
-    [Column { id: all[i].0.clone(), name: all[i].1.clone(), number: all[i].2, w: if sizes[i].0 == 0.0 { sizes[i].1 } else { left * sizes[i].0 / parts } } for i in 0..all.len]
+/// The columns with their widths: a `share` of 0 is `fixed` points, the others share what is left. In a narrow table
+/// those in `drops` go, in that order, until a share is worth [SHARE_MIN].
+fn columns(all: [(str, str, bool)], sizes: [(f32, f32)], drops: [str], w: f32) -> Vec<Column> {
+    let gone: u64 = 0
+    loop {
+        let (left, parts, shown): (f32, f32, Vec<u64>) = (w - 20.0, 0.0, [])
+        for i in 0..all.len {
+            if (drops[0..gone].any { d => d == all[i].0 }) { continue }
+            shown.push(i)
+            parts += sizes[i].0
+            if sizes[i].0 == 0.0 { left -= sizes[i].1 }
+        }
+        if left >= parts * SHARE_MIN || gone == drops.len {
+            return [Column { id: all[i].0.clone(), name: all[i].1.clone(), number: all[i].2, w: if sizes[i].0 == 0.0 { sizes[i].1 } else { left * sizes[i].0 / parts } } for i in shown]
+        }
+        gone += 1
+    }
 }
+
+const SHARE_MIN: f32 = 48.0
 
 fn table_head(mut v: ui.View<helm.Msg>, cols: Vec<Column>, by: helm.costs.Sort, sort: |helm.costs.Sort| -> helm.Msg) {
     v.row("head", ui.Box { h: .Fixed(30.0), align: .Center, pad: ui.Insets.xy(10.0, 0.0) }) { mut v =>
@@ -239,7 +270,7 @@ fn table_row(mut v: ui.View<helm.Msg>, key: str, name: str, cols: Vec<Column>, p
 
 fn agents_table(s: helm.App, mut v: ui.View<helm.Msg>, r: helm.protocol.UsageSummaryResult, w: f32) {
     cost_card(mut v, "agents", "Top agents", "", w) { mut v, w =>
-        let cols = columns(helm.costs.AGENT_COLUMNS, [(1.0, 0.0), (0.0, 80.0), (0.0, 80.0), (0.0, 70.0), (0.0, 90.0)], w)
+        let cols = columns(helm.costs.AGENT_COLUMNS, [(3.0, 0.0), (0.0, 80.0), (0.0, 80.0), (0.0, 70.0), (0.0, 90.0)], ["share", "cache"], w)
         v.col("table", ui.Box {}) { mut v =>
             table_head(mut v, cols, s.costs.agents, |by| .Costs(.SortAgents(by.clone())))
             for i in s.costs.agent_order {
@@ -257,7 +288,7 @@ fn agents_table(s: helm.App, mut v: ui.View<helm.Msg>, r: helm.protocol.UsageSum
 fn threads_table(s: helm.App, mut v: ui.View<helm.Msg>, r: helm.protocol.UsageSummaryResult, w: f32) {
     let order = s.costs.thread_order
     cost_card(mut v, "threads", helm.costs.threads_title(order.len(), r.thread_count), "click a thread to read it", w) { mut v, w =>
-        let cols = columns(helm.costs.THREAD_COLUMNS, [(3.0, 0.0), (0.0, 78.0), (0.0, 92.0), (1.2, 0.0), (1.0, 0.0), (0.0, 64.0), (0.0, 70.0), (0.0, 80.0)], w)
+        let cols = columns(helm.costs.THREAD_COLUMNS, [(3.0, 0.0), (0.0, 78.0), (0.0, 92.0), (1.2, 0.0), (1.0, 0.0), (0.0, 64.0), (0.0, 70.0), (0.0, 80.0)], ["cache", "kind", "calls", "model", "state"], w)
         v.col("table", ui.Box {}) { mut v =>
             table_head(mut v, cols, s.costs.threads, |by| .Costs(.SortThreads(by.clone())))
             for i in order {

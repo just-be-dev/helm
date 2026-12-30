@@ -43,12 +43,16 @@ fn server_list(mut v: ui.View<helm.Msg>, key: str, l: Servers, w: f32, send: |mo
 /// Where it comes from, and who differs, are in the row's help.
 fn server_row(mut v: ui.View<helm.Msg>, l: Servers, s: helm.protocol.EffectiveMcpServer, w: f32, send: |move ServerMsg| -> helm.Msg) {
     let set = helm.mcp_list.overridden(s)
+    // What stands at the end, the dot and the gaps; the name and the source share the rest.
+    let room = w - 44.0 - 7.0 - 4.0 * 8.0
+    if helm.mcp_list.differ(s) is .Some((words, _)) { room -= std.num.min(text_width(mut v, words, SMALL), 140.0) + 8.0 }
+    if set { room -= std.num.min(text_width(mut v, helm.mcp_list.tag(l.scope), SMALL), 140.0) + 36.0 }
     v.row(s.name, ui.Box { h: .Fixed(28.0), align: .Center, gap: 8.0 }) { mut v =>
         helped(mut v, "what", helm.mcp_list.row_help(s, l.scope)) { mut v =>
             v.row("words", ui.Box { w: .Hug, h: .Fixed(28.0), align: .Center, gap: 8.0 }) { mut v =>
                 dot(mut v, "on", if s.enabled { GOOD } else { FAINT })
-                let _ = tag(mut v, "name", s.name, w * 0.35, SMALL_MEDIUM, TEXT)
-                let _ = tag(mut v, "source", "${s.transport} · ${helm.mcp_list.source_word(s, l.scope)}", w * 0.3, SMALL, FAINT)
+                room -= tag(mut v, "name", s.name, std.num.min(w * 0.35, room), SMALL_MEDIUM, TEXT)
+                if room >= 40.0 { let _ = tag(mut v, "source", "${s.transport} · ${helm.mcp_list.source_word(s, l.scope)}", std.num.min(w * 0.3, room), SMALL, FAINT) }
             }
         }
         v.space()

@@ -142,7 +142,7 @@ alias = "blood:release"
 run = "bash scripts/gate.sh bash scripts/blood-release.sh"
 
 [tasks."app:overflow"]
-description = "Lay out every scene of the app at 520x800 and 1400x900 and fail when something new ends right of what holds it (known places: blood/overflow.known; --accept writes them anew)"
+description = "Lay out every scene of the app at 720x480, 1180x760 and 1400x900 and fail when something new ends right of what holds it (known places: blood/overflow.known; --accept writes them anew)"
 depends = ["app:release"]
 run = "bash scripts/gate.sh bash scripts/app-overflow.sh"
 
