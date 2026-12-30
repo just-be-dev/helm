@@ -35,6 +35,7 @@ pub fn show(mut a: helm.App, json: str, name: str) fails { std.json.Bad } {
         "mechanical" => .Mechanical("lockfile")
         _ => .Group("retry")
     }
+    if page == "shots" { a.images.sample.insert(std.text.repeat("d", 64), helm.sample.window.picture(640, 400, 0x284678, 0xf09650)) }
     helm.change(mut a.review) { mut r =>
         r.show(told(s, page), .None)
         for h in s.hunks { r.hunks.insert(h.id.clone(), h.clone()) }
@@ -63,6 +64,10 @@ fn told(s: Samples, page: str) -> helm.protocol.ReviewGetResult {
     if s.refs.lookup(if about == "refs" { "callstack" } else { about }) is .Some(r) { g.guide.refs = r.clone() }
     if page == "refs" { g.guide.groups[0].hunks[0].notes = s.notes.clone() }
     if page is "shots" | "shot" { for c in shot_comments() { g.state.comments.push(c.clone()) } }
+    // An image pasted into the comment on the whole review.
+    if page == "shots" {
+        g.state.summary_images = [helm.protocol.ImageRef { id: std.text.repeat("d", 64), mime_type: "image/png", bytes: 48_200, name: .Some("pasted image.png"), width: .Some(640), height: .Some(400) }]
+    }
     if shots { for (src, file) in [("before/checkout-dark.png", "sample/shot.svg"), ("after/checkout-dark.png", "sample/shot.svg"), ("after/retries-dark.png", "sample/feed.svg")] { g.assets.insert(src.clone(), file.clone()) } }
     if page == "syntax" { g.guide.groups[1].hunks = [helm.protocol.ReviewHunkRef { id: s.rust.id.clone() }, g.guide.groups[1].hunks[0].clone(), g.guide.groups[1].hunks[1].clone()] }
     for i in 0..g.state.comments.len() { if page == "follow-up" && g.state.comments[i].id == "c0" { for t in s.follow_ups { g.state.comments[i].replies.push(t.clone()) } } }

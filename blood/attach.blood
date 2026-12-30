@@ -51,6 +51,9 @@ pub struct Attachments {
     next: u64 = 1
     /// Why the last image was not added (too many, too large, not an image), shown above the field.
     pub error: Option<str> = .None
+    /// Images of the same message that are elsewhere (a review's draft in helmd), with their bytes: they count too.
+    pub beside: u64 = 0
+    pub beside_bytes: u64 = 0
 }
 
 /// Adds an image. Refused, with the reason in `error`, when it is no PNG, JPEG,
@@ -58,9 +61,9 @@ pub struct Attachments {
 pub fn Attachments.add(mut a: Attachments, name: str, move bytes: Vec<u8>) -> bool {
     let mime = sniff(bytes)
     a.error = if mime is .None { .Some("$name is not a PNG, JPEG, GIF or WebP image") }
-        else if a.items.len() >= MAX_IMAGES { .Some("A message can carry $MAX_IMAGES images at most") }
+        else if a.items.len() + a.beside >= MAX_IMAGES { .Some("A message can carry $MAX_IMAGES images at most") }
         else if bytes.len() > MAX_IMAGE_BYTES { .Some(too_large(name, bytes.len())) }
-        else if a.items.fold(bytes.len(), { n, item => n + item.bytes.len() }) > MAX_TOTAL_BYTES { .Some("The images would pass ${MAX_TOTAL_BYTES / 1_048_576} MB together") }
+        else if a.items.fold(bytes.len() + a.beside_bytes, { n, item => n + item.bytes.len() }) > MAX_TOTAL_BYTES { .Some("The images would pass ${MAX_TOTAL_BYTES / 1_048_576} MB together") }
         else { .None }
     if a.error.is_some() { return false }
     let size = helm.image_load.size(bytes)

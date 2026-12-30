@@ -75,6 +75,9 @@ pub fn Images.stored(i: Images, r: helm.protocol.ImageRef) -> str {
 /// The name of the composer's image `key`.
 pub fn attached(key: u64) -> str { "attached/$key" }
 
+/// The name of the image `key` just pasted into a review's general comment.
+pub fn pasted(key: u64) -> str { "attached/review-$key" }
+
 /// How far a thread is by its own line, maybe with a picture (`thread.progress`).
 pub fn progress(t: helm.inspector.OpenThread) -> Option<helm.protocol.ThreadProgress> { if t.read is .Some(r) { r.thread.progress.clone() } else { .None } }
 
@@ -212,7 +215,11 @@ pub fn wanted(a: helm.App) -> Vec<str> {
         // It may be drawn at twice its size there.
         if o.what == .Svg { out.push(sharp(o.file, o.zoom.scale * 2.0)) }
     }
-    if a.review is .Some(r) { out.append_cloned(helm.review.gallery.shown(r)); return out }
+    if a.review is .Some(r) { 
+        out.append_cloned(helm.review.gallery.shown(r))
+        for i in r.kept_images() { if !a.images.sample.contains(i.id) { out.push(a.images.stored(i)) } }
+        return out
+    }
     let .Some(p) = a.artifacts.panel else { return out }
     match helm.artifacts.say.body(p) {
         .Picture => {
@@ -236,6 +243,7 @@ fn has_bytes(name: str) -> bool { name.is_empty() || name.starts_with("attached/
 /// The bytes of a picture that has no file: one just pasted, or the sample's.
 fn bytes_of(a: helm.App, name: str) -> Option<Vec<u8>> {
     if name.starts_with("image/") { return a.images.sample.lookup(name["image/".len()..]) }
+    if name.starts_with("attached/review-") { return .Some((a.review?.pasted.items.find { i => pasted(i.key) == name })?.bytes) }
     .Some((a.composer.images.items.find { i => attached(i.key) == name })?.bytes)
 }
 
@@ -292,6 +300,7 @@ pub fn look(mut a: helm.App) {
     for f in files { a.images.want(f) }
     for id in a.images.sample.keys() { if a.images.sample.lookup(id) is .Some(png) { a.images.put("image/$id", png) } }
     for i in a.composer.images.items { a.images.put(attached(i.key), i.bytes.clone()) }
+    if a.review is .Some(r) { for i in r.pasted.items { a.images.put(pasted(i.key), i.bytes.clone()) } }
     a.images.trim(files.len())
     helm.review.shot.cut(mut a)
     // The panel says when its picture can take comments, and why there is none.

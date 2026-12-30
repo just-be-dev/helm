@@ -104,7 +104,7 @@ pub fn on(mut a: helm.App, move msg: Msg) {
         .DragOver(over) => a.composer.drop_over = over
         .Drop(paths) => {
             a.composer.drop_over = false
-            for p in paths { a.effect(.ReadDrop(p.clone())) }
+            for p in paths { a.effect(.ReadDrop { path: p.clone(), review: false }) }
         }
         .Dropped(d) => match move d {
             .Image { name, bytes } => { let _ = a.composer.images.add(name, bytes) }

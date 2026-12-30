@@ -338,7 +338,7 @@ fn goals<M>(mut w: ui.Scene<M>, mut a: helm.App) -> bool {
 }
 
 /// [look_back] in the app's loop, and the focus and the clipboard of the readers' fields.
-pub fn follow_reader(mut r: ui.app.Runner<helm.visitor.stage.Win, helm.Msg>, mut a: helm.App) needs { ui.WindowHost } {
+pub fn follow_reader(mut r: ui.app.Runner<helm.visitor.stage.Win, helm.Msg>, mut a: helm.App) needs { ui.WindowHost, ui.desktop.Host } {
     if a.artifacts.panel.is_none() && a.review.is_none() && a.reader.pinch.is_none() { return }
     let .Some(ix) = r.find_slot(.Main) else { return }
     let slot = r.take_slot(ix)
@@ -358,7 +358,10 @@ pub fn follow_reader(mut r: ui.app.Runner<helm.visitor.stage.Win, helm.Msg>, mut
         let _ = r.send(mut nothing, .Main, .Woken, { mut _, move _, mut cmds => cmds.focus(id) })
     }
     let pasted: Vec<(helm.reader.Field, str)> = []
-    let _ = r.with_window(.Main) { mut sh => pasted = a.reader.clipboard(sh.host_handle()) }
+    let _ = r.with_window(.Main) { mut sh =>
+        if helm.window.paste_in_review(mut a, sh.host_handle()) { again = true }
+        pasted = a.reader.clipboard(sh.host_handle())
+    }
     for (field, text) in pasted { helm.reader.put(mut a, field, text); again = true }
     if again { r.invalidate(.Main) }
     if again || soon { r.wake_now() }

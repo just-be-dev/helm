@@ -1643,7 +1643,7 @@ no entry for it.
 5. The user steps through groups (`J` next, `R` reviewed), comments on groups, hunks or lines,
    and answers. A question can be answered by the thread with `review_reply` (`review.reply`).
 6. **Approve** answers the needs-you item. When the item offers a merge of the version on screen and
-   there are no comments or words with the approval, helmd merges it ("Merge on pick"; the footer says
+   there are no comments, words or images with the approval, helmd merges it ("Merge on pick"; the footer says
    so before the press). Otherwise the agent is woken and merges. **Request changes** sends the
    drafted comments to the thread as one numbered message and answers "Changes requested". The
    review stays open where the user was ("Changes requested · <thread> working…"); more comments
