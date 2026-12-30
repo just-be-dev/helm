@@ -97,7 +97,8 @@ test "J, K, R and V move and mark, and the rail and Next do too" {
         assert r.review().step == .Group("cart")
         r.press("g-retry")
         letter(mut r, 118, false)
-        assert r.review().file_reviewed("e2e/pages/checkout.ts") && r.review().folded(RETRY)
+        // The file's other hunk, in "wait", is left alone.
+        assert r.review().folded(RETRY) && !r.review().hunk_reviewed("e2e/pages/checkout.ts#9c0d1e2f")
     }
 }
 
@@ -217,6 +218,25 @@ test "the head stays at the top while its card scrolls under it" {
         assert r.review().file_reviewed("src/dir4/file39.rs") && r.review().folded(id(39))
         // The folded card is still on screen.
         assert helm.view.drawn_as(r.w, helm.view.hunk_key(id(39))).is_some()
+    }
+}
+
+test "marking the card scrolled into leaves the next one at the top, folded or hidden" {
+    provide { std.sys.Host } {
+        for hide in [false, true] {
+            let r = large(true)?
+            if hide { helm.update(mut r.app.a, .Review(.HideReviewed), r.app.a.now) }
+            r.app.a.reader.go.push(.Hunk { id: id(39), line: .None })
+            for _n in 0..4 { r.draw() }
+            wheel(mut r, top(r, 39) + 200.0)
+            letter(mut r, 118, false)
+            for _n in 0..3 { r.draw() }
+            assert std.f32.abs(top(r, 40)) < 1.0
+            // Again: the next card, not the one just marked.
+            assert r.review().top_hunk == .Some(id(40))
+            letter(mut r, 118, false)
+            assert r.review().hunk_reviewed(id(39)) && r.review().hunk_reviewed(id(40))
+        }
     }
 }
 

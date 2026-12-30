@@ -18,9 +18,9 @@ fn hunk_head(mut v: ui.View<helm.Msg>, key: str, r: helm.review.Review, id: str,
                 let _ = tag(mut v, "removed", k.removed, 60.0, CODE_SMALL_MEDIUM, DANGER)
             }
             if k.comment { button(mut v, "comment", "Comment", quiet, .Review(.Comment(anchor_hunk(id)))) }
-            if k.fold is .Some(label) { button(mut v, "fold", label, quiet, .Review(.Fold(k.path.clone()))) }
-            let (label, about) = helm.review.say.file_button(k.done)
-            button(mut v, "file", label, Button { kind: if k.done { .Outline } else { .GhostMuted }, help: about, help_side: .BelowEnd }, .Review(.MarkFile { path: k.path.clone(), on: !k.done }))
+            if k.fold is .Some(label) { button(mut v, "fold", label, quiet, .Review(.Fold(id.clone()))) }
+            let (label, about) = helm.review.say.hunk_button(k.done)
+            button(mut v, "reviewed", label, Button { kind: if k.done { .Outline } else { .GhostMuted }, help: about, help_side: .BelowEnd }, .Review(.MarkHunk { id: id.clone(), on: !k.done }))
         }
         v.rect("rule", ui.Box { h: .Fixed(1.0), style: v.style(ui.Style { bg: .Some(ink(v, PANEL_EDGE)) }) })
         if k.header is .Some(at) {

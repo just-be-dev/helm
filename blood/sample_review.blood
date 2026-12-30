@@ -64,6 +64,14 @@ fn told(s: Samples, page: str) -> helm.protocol.ReviewGetResult {
     if page == "gallery" { for (src, file) in [("before/checkout-dark.png", "sample/shot.svg"), ("after/checkout-dark.png", "sample/shot.svg"), ("after/retries-dark.png", "sample/feed.svg")] { g.assets.insert(src.clone(), file.clone()) } }
     if page == "syntax" { g.guide.groups[1].hunks = [helm.protocol.ReviewHunkRef { id: s.rust.id.clone() }, g.guide.groups[1].hunks[0].clone(), g.guide.groups[1].hunks[1].clone()] }
     for i in 0..g.state.comments.len() { if page == "follow-up" && g.state.comments[i].id == "c0" { for t in s.follow_ups { g.state.comments[i].replies.push(t.clone()) } } }
+    if page == "marks" {
+        // Two hunks of one file in one group.
+        g.guide.groups[0].hunks.append_move(g.guide.groups[1].hunks.clone())
+        g.guide.groups[1].hunks = g.guide.groups[2].hunks.clone()
+        g.guide.groups.truncate(2)
+        g.state.reviewed_groups = []
+        g.state.comments = []
+    }
     if page == "ask" { for c in s.ask { g.state.comments.push(c.clone()) } }
     if page == "collapsed" { for c in s.collapsed { g.state.comments.push(c.clone()) } }
     if page == "flat" {
@@ -126,6 +134,7 @@ fn then(mut a: helm.App, page: str, s: Samples) {
             helm.find.look(mut a)
             for _i in 0..2 { helm.find.on(mut a, .Step { forward: true }) }
         }
+        "marks" => helm.change(mut a.review) { mut r => { r.top_hunk = .Some(RETRY); let _ = r.key("v", false, true) } }
         "gate" => helm.review.on(mut a, .Approve)
         "done" => said(mut a, "Approved. 1 comment sent to the thread. The agent has your answer and merges next.")
         "working" => said(mut a, "Changes requested. 1 comment sent to the thread. board-3 is on it; the new version shows up here.")

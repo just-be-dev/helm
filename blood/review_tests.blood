@@ -113,22 +113,97 @@ test "show all draws a mechanical section up to a limit" {
     assert r.cards().contains("l#3")
 }
 
-test "a file mark applies in every group and groups follow their files" {
+test "a hunk mark leaves the file's hunk in another group alone, and groups follow their own hunks" {
     let r = files([], "a.ts#2")?
-    r.mark_file("a.ts", true)
-    // g2 touches only a.ts; g1 still has b.ts.
-    assert r.file_reviewed("a.ts") && !r.file_reviewed("b.ts") && r.reviewed("g2") && !r.reviewed("g1")
+    r.mark_hunk("a.ts#2", true)
+    // g2 has only that hunk; the file still has one in g1.
+    assert r.folded("a.ts#2") && !r.hunk_reviewed("a.ts#1") && !r.folded("a.ts#1") && !r.file_reviewed("a.ts")
+    assert r.reviewed("g2") && !r.reviewed("g1") && helm.review.say.progress(r) == "1 of 2 groups · 0 of 2 files reviewed"
     // helmd's gate learns the derived group.
-    assert only(mut r, "review.setState").1 == r#"{"threadId":"b-3","head":"b","reviewed":{"groups":["g2"],"hunks":["a.ts#1","a.ts#2"]}}"#
-    r.mark_file("b.ts", true)
+    assert only(mut r, "review.setState").1 == r#"{"threadId":"b-3","head":"b","reviewed":{"groups":["g2"],"hunks":["a.ts#2"]}}"#
+    r.mark_hunk("a.ts#1", true)
+    assert r.file_reviewed("a.ts") && !r.reviewed("g1") && helm.review.say.progress(r) == "1 of 2 groups · 1 of 2 files reviewed"
+    assert only(mut r, "review.setState").1.contains(r#""reviewed":{"groups":[],"hunks":["a.ts#1"]}"#)
+    r.mark_hunk("b.ts#1", true)
     assert r.reviewed("g1") && only(mut r, "review.setState").1.contains(r#""groups":["g1"]"#)
-    // Unmarking a shared file unmarks every group that touches it.
-    r.mark_file("a.ts", false)
-    assert !r.reviewed("g1") && !r.reviewed("g2") && r.file_reviewed("b.ts")
-    assert only(mut r, "review.setState").1.ends_with(r#""unreviewed":{"groups":["g2","g1"],"hunks":["a.ts#1","a.ts#2"]}}"#)
+    // Unmarking one unmarks its group and its file, not the other group.
+    r.mark_hunk("a.ts#1", false)
+    assert !r.reviewed("g1") && r.reviewed("g2") && r.folded("a.ts#2") && !r.file_reviewed("a.ts")
+    assert only(mut r, "review.setState").1.ends_with(r#""unreviewed":{"groups":["g1"],"hunks":["a.ts#1"]}}"#)
     // Nothing changes, nothing is said.
-    r.mark_file("a.ts", false)
+    r.mark_hunk("a.ts#1", false)
     assert r.take_calls().is_empty()
+}
+
+/// One group with two hunks of `a.ts` and one of `b.ts`, on screen.
+fn together(reviewed: Vec<str>) -> helm.review.Review fails { std.json.Bad } {
+    let g = guide()?
+    g.guide.groups = [group("g1", "Core", "high", ["a.ts#1", "a.ts#2", "b.ts#1"])]
+    g.guide.mechanical = []
+    g.skeleton.files = [file("a.ts", ["a.ts#1", "a.ts#2"]), file("b.ts", ["b.ts#1"])]
+    g.state.reviewed_hunks = reviewed.clone()
+    let r = showing(g)
+    r.go(.Group("g1"))
+    r.take_calls()
+    r
+}
+
+test "two hunks of a file in one group are marked, folded, opened and hidden one by one" {
+    let r = together([])?
+    r.mark_hunk("a.ts#1", true)
+    assert r.folded("a.ts#1") && !r.folded("a.ts#2") && !r.reviewed("g1")
+    assert helm.review.say.rail(r)[1].sub == "judgment · 3 hunks · 1 reviewed"
+    let (a, b) = (helm.review.say.hunk_head(r, "a.ts#1"), helm.review.say.hunk_head(r, "a.ts#2"))
+    assert a.done && a.fold == .Some("Expand") && !b.done && b.fold is .None
+    r.mark_hunk("a.ts#2", true)
+    r.toggle_expanded("a.ts#1")
+    assert !r.folded("a.ts#1") && r.folded("a.ts#2") && helm.review.say.hunk_head(r, "a.ts#1").fold == .Some("Collapse")
+    // Hidden one by one; the one opened again stays.
+    r.hide_reviewed = true
+    assert r.cards() == ["a.ts#1", "b.ts#1"] && helm.review.say.hidden_hunks(r) == .Some("1 reviewed hunk hidden.")
+    r.toggle_expanded("a.ts#1")
+    assert r.cards() == ["b.ts#1"] && helm.review.say.hidden_hunks(r) == .Some("2 reviewed hunks hidden.")
+    r.hide_reviewed = false
+    // Opened, unmarked and marked again, it folds again.
+    r.toggle_expanded("a.ts#1")
+    r.mark_hunk("a.ts#1", false)
+    r.mark_hunk("a.ts#1", true)
+    assert r.folded("a.ts#1") && r.folded("a.ts#2")
+}
+
+test "V marks and unmarks the topmost card only" {
+    let r = together([])?
+    r.top_hunk = .Some("a.ts#2")
+    assert r.key("v", false, true) && r.folded("a.ts#2") && !r.hunk_reviewed("a.ts#1")
+    assert only(mut r, "review.setState").1.contains(r#""hunks":["a.ts#2"]"#)
+    assert r.key("v", false, true) && !r.hunk_reviewed("a.ts#2")
+    // None reported yet, or one that is gone: the first.
+    for top in [Option<str>.None, .Some("gone")] {
+        r.top_hunk = top.clone()
+        assert r.key("v", false, true) && !r.hunk_reviewed("a.ts#2")
+    }
+    assert !r.hunk_reviewed("a.ts#1")
+}
+
+test "find, a jump and a comment open only their hunk's card" {
+    let r = together(["a.ts#1", "a.ts#2"])?
+    r.jump_to(helm.protocol.ReviewSymbolRef { hunk: "a.ts#1" })
+    assert !r.folded("a.ts#1") && r.folded("a.ts#2")
+    r = together(["a.ts#1", "a.ts#2"])?
+    r.go_to_match(helm.review.find.Spot { section: 1, hunk: "a.ts#2", line: 0, at: helm.markdown.Span { start: 0, end: 1 } })
+    assert r.folded("a.ts#1") && !r.folded("a.ts#2")
+    // The comment is written in the open card, which stays open with its draft.
+    r = together(["a.ts#1", "a.ts#2"])?
+    r.compose(helm.protocol.ReviewAnchor { hunk_id: .Some("a.ts#2") })
+    r.composer = .None
+    assert r.folded("a.ts#1") && !r.folded("a.ts#2")
+    // A hunk marked while a comment is written in it folds once that is closed.
+    r = together([])?
+    r.compose(helm.protocol.ReviewAnchor { hunk_id: .Some("a.ts#2") })
+    r.mark_hunk("a.ts#2", true)
+    assert r.hunk_reviewed("a.ts#2") && !r.folded("a.ts#2")
+    r.composer = .None
+    assert r.folded("a.ts#2")
 }
 
 test "a group mark marks its files and hide reviewed hides their cards" {
@@ -137,19 +212,14 @@ test "a group mark marks its files and hide reviewed hides their cards" {
     // The whole file, also its hunk in g1.
     assert r.file_reviewed("a.ts") && only(mut r, "review.setState").1.contains(r#""hunks":["a.ts#1","a.ts#2"]"#)
     r.go(.Group("g1"))
-    assert r.cards() == ["a.ts#1", "b.ts#1"] && r.folded("a.ts#1") && helm.review.say.hidden_files(r) is .None
-    assert helm.review.say.rail(r)[1].sub == "judgment · 2 hunks · 1/2 files"
+    assert r.cards() == ["a.ts#1", "b.ts#1"] && r.folded("a.ts#1") && helm.review.say.hidden_hunks(r) is .None
+    assert helm.review.say.rail(r)[1].sub == "judgment · 2 hunks · 1 reviewed"
     r.hide_reviewed = true
-    assert r.cards() == ["b.ts#1"] && helm.review.say.hidden_files(r) == .Some("1 hunk of reviewed files hidden.")
+    assert r.cards() == ["b.ts#1"] && helm.review.say.hidden_hunks(r) == .Some("1 reviewed hunk hidden.")
     assert r.steps() == [.Overview, .Group("g1")]
     // An opened one stays.
-    r.toggle_expanded("a.ts")
+    r.toggle_expanded("a.ts#1")
     assert r.cards().len() == 2 && !r.folded("a.ts#1")
-    // `V` toggles the topmost card's file.
-    r.top_hunk = .Some("b.ts#1")
-    assert r.key("v", false, true) && r.file_reviewed("b.ts")
-    r.top_hunk = .None
-    assert r.key("v", false, true) && !r.file_reviewed("a.ts")
 }
 
 test "the rail menu marks and unmarks only its section's hunks" {
@@ -168,9 +238,10 @@ test "the rail menu marks and unmarks only its section's hunks" {
     assert only(mut r, "review.setState").1.contains(r#""unreviewed":{"groups":["g2"],"hunks":["a.ts#2"]}"#)
 }
 
-test "a new version unmarks only the files it changed" {
+test "a new version unmarks only the hunks it changed" {
     let r = files(["a.ts#1", "a.ts#2", "b.ts#1"], "a.ts#9")?
-    assert !r.file_reviewed("a.ts") && r.file_reviewed("b.ts") && !r.reviewed("g1") && !r.reviewed("g2")
+    assert !r.file_reviewed("a.ts") && r.file_reviewed("b.ts") && r.reviewed("g1") && !r.reviewed("g2")
+    assert r.folded("a.ts#1") && !r.folded("a.ts#9")
 }
 
 test "approve warns once about unreviewed high risk groups then overrides" {
@@ -597,7 +668,7 @@ test "a section of hundreds of hunks" {
     let parts = r.parts("f200.rs#1", if r.painted.lookup("f200.rs#1") is .Some(p) { p.lines } else { return })
     assert parts.len() == 401 && parts[400] == .More(321)
     r.top_hunk = .Some("f200.rs#1")
-    r.toggle_top_file()
+    r.toggle_top_hunk()
     assert state_of(r).reviewed_hunks == ["f200.rs#1"] && r.card_height("f200.rs#1") == 32.0
     r.hide_reviewed = true
     assert r.cards().len() == 499

@@ -101,7 +101,9 @@ fn lay(mut s: helm.reader.Reader, r: helm.review.Review) {
         s.review.y = 0.0
         s.cards.top = 0.0
     }
-    s.cards.ids = r.cards()
+    let ids = r.cards()
+    if s.cards.held is .Some((id, _, was)) && !ids.contains(id) { s.cards.held = if next_left(s.cards.ids, ids, id) is .Some(next) { .Some((next, 0.0, was)) } else { .None } }
+    s.cards.ids = ids
     let heights: Vec<f32> = Vec.with_capacity(s.cards.ids.len())
     for id in s.cards.ids {
         let name = state_of(r, id)
@@ -110,6 +112,15 @@ fn lay(mut s: helm.reader.Reader, r: helm.review.Review) {
         heights.push(h)
     }
     s.cards.rows = helm.review.rows.Rows.of(heights)
+}
+
+/// The first card after `gone` that is still there, when "Hide reviewed" takes the card at the top away.
+fn next_left(was: Vec<str>, now: Vec<str>, gone: str) -> Option<str> {
+    let left: Set<str> = []
+    for id in now { left.insert(id.clone()) }
+    let at = was.find_index({ x => x == gone })?
+    for i in at + 1..was.len() { if left.contains(was[i]) { return .Some(was[i].clone()) } }
+    .None
 }
 
 /// The cards to draw, from the first up to the second.
@@ -159,15 +170,16 @@ fn look_review<M>(mut w: ui.Scene<M>, mut a: helm.App) -> bool {
     changed
 }
 
-/// Scrolls so that what was at the top of the viewport is there still, though cards above it changed height. True when
-/// it had to.
+/// Scrolls so that what was at the top of the viewport is there still, though cards above it changed height. A card
+/// that folded to less than was scrolled past leaves the next one at the top. True when it had to.
 fn hold<M>(mut w: ui.Scene<M>, mut s: helm.reader.Reader) -> bool {
     let c = s.cards
     let moved = false
     if c.held is .Some((id, under, was)) {
         let i = if c.ids.get_cloned(c.rows.at((s.review.y - c.top).to_f64())) == .Some(id.clone()) { c.rows.at((s.review.y - c.top).to_f64()) } else { c.ids.find_index({ x => x == id }) ?? c.ids.len() }
         if i < c.ids.len() {
-            let y = (c.rows.top(i) + std.num.min(under, c.rows.tall(i).to_f64())).to_f32() + c.top + s.review.y - was
+            let into = if under > c.rows.tall(i).to_f64() && i + 1 < c.ids.len() { c.rows.top(i + 1) } else { c.rows.top(i) + std.num.min(under, c.rows.tall(i).to_f64()) }
+            let y = into.to_f32() + c.top + s.review.y - was
             if std.f32.abs(y - s.review.y) > 0.5 && scroll_to(mut w, .Review, y) {
                 moved = true
                 if port(w, .Review) is .Some(at) { s.review = at }
