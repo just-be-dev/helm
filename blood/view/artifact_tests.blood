@@ -595,7 +595,8 @@ test "a click on a card opens it full screen; with ⌘ or ⌥ held, beside the f
 
 /// Where part `title` of the diagram `key` drawn in `at` is, in the window.
 fn part_at(r: helm.view.rig.Rig, block: u64, title: str) -> (f32, f32) {
-    let d = r.at("d")
+    // The feed has a "d" too.
+    let d = r.w.rect_of((helm.view.drawn_as(r.w, helm.documents.PANEL) ?? ui.Id.none()).index(block).child("diagram").child("d")) ?? ui.Rect.zero()
     let docs = r.app.a.docs.clone()
     let doc = docs.of(helm.documents.PANEL)
     if doc.blocks[block].kind is .Diagram { scene, parts, .. } {
@@ -659,5 +660,18 @@ test "a part is commented on in the diagram on its own" {
         assert at.w > 0.0
         r.click(at.x + at.w / 2.0, at.y + at.h / 2.0)
         assert composing(r) == "diagram as a whole" && r.app.a.images.open.is_some() && r.at("comment-popover").w > 0.0
+    }
+}
+
+test "a mermaid artifact's parts and the whole of it are commented on" {
+    provide { std.sys.Host } {
+        let r = helm.view.rig.open("diagram")?
+        let (x, y) = part_at(r, 0, "diagram edge \"yes\"")
+        r.click(x, y)
+        assert r.app.a.artifacts.panel is .Some(p) && p.kind == "mermaid"
+        assert composing(r) == "diagram edge \"yes\" from \"Payment iframe ready?\" to \"Submit order\""
+        r.key(.Escape, ui.Mods {})
+        r.press("comment-diagram")
+        assert composing(r) == "diagram as a whole"
     }
 }

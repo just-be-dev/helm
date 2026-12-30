@@ -301,7 +301,12 @@ pub fn at(parts: Vec<Part>, x: f32, y: f32, reach: f32) -> Option<Hit> {
 
 /// The box a popover hangs from: the one pressed, or the middle of the lines.
 pub fn Part.spot(p: Part, at: u32) -> mermaid.Rect {
-    if at.to_u64() < p.boxes.len() { return p.boxes[at.to_u64()] }
+    if at.to_u64() < p.boxes.len() {
+        let r = p.boxes[at.to_u64()]
+        // A message's words stand over its line: below both.
+        if p.kind == .Message { for l in p.lines { r = around(r, mermaid.Rect.new(std.f32.min(l.from.x, l.to.x), std.f32.min(l.from.y, l.to.y), (l.to.x - l.from.x).abs(), (l.to.y - l.from.y).abs())) } }
+        return r
+    }
     if !p.lines.is_empty() {
         let l = p.lines[p.lines.len() / 2]
         return mermaid.Rect.new((l.from.x + l.to.x) / 2.0 - 6.0, (l.from.y + l.to.y) / 2.0 - 6.0, 12.0, 12.0)

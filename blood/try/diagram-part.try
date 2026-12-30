@@ -1,0 +1,16 @@
+# A part of a sequence diagram and the diagram as a whole open the composer; a drag and a double-click do not (helm-138).
+start scene=artifact-sequence-hover size=1180x760
+click 559,536
+expect "Comment on message “approve” from “Maya” to “PersonDirectory”"
+type "Maya should be able to decline."
+click button "Cancel"
+expect no "Comment on message"
+click button "Comment on the whole diagram"
+expect "Comment on the diagram as a whole"
+key escape
+expect no "Comment on the diagram as a whole"
+drag right 80 473,406
+expect no "Comment on message"
+double-click 473,406
+expect no "Comment on message"
+expect "200%"

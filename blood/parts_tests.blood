@@ -102,3 +102,7 @@ test "a click is a press let go in place; a drag is not" {
     let away = down.point(e(.Move, 40.0), .Some(hit))
     assert away.point(e(.Move, 10.0), .Some(hit)).clicked(e(.Up { button: .Left }, 10.0)) is .None
 }
+
+test "a sequence diagram's scene names no nodes: its parts come from its source" {
+    if helm.diagram.scene(SEQUENCE) is .Ok(scene) { assert scene.nodes.is_empty() && scene.edges.is_empty() && !scene.labels.is_empty() } else { assert false }
+}
