@@ -1211,6 +1211,58 @@
 			],
 			"additionalProperties": true
 		},
+		"MergeState": {
+			"type": "string",
+			"enum": [
+				"merging",
+				"failed"
+			]
+		},
+		"DigestMerge": {
+			"type": "object",
+			"properties": {
+				"option": {
+					"type": "string"
+				},
+				"project": {
+					"type": "string"
+				},
+				"branch": {
+					"type": "string"
+				},
+				"commit": {
+					"type": "string"
+				},
+				"into": {
+					"type": "string"
+				},
+				"push": {
+					"type": "boolean"
+				},
+				"message": {
+					"type": "string"
+				},
+				"threadId": {
+					"type": "string"
+				},
+				"state": {
+					"$ref": "#/$defs/MergeState"
+				},
+				"note": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"option",
+				"project",
+				"branch",
+				"commit",
+				"into",
+				"push",
+				"message"
+			],
+			"additionalProperties": true
+		},
 		"DigestItem": {
 			"type": "object",
 			"properties": {
@@ -1261,6 +1313,9 @@
 				},
 				"computer": {
 					"$ref": "#/$defs/DigestComputer"
+				},
+				"merge": {
+					"$ref": "#/$defs/DigestMerge"
 				}
 			},
 			"required": [
@@ -4733,6 +4788,39 @@
 			],
 			"additionalProperties": true
 		},
+		"MergeOffer": {
+			"type": "object",
+			"properties": {
+				"option": {
+					"type": "string"
+				},
+				"project": {
+					"type": "string"
+				},
+				"branch": {
+					"type": "string"
+				},
+				"commit": {
+					"type": "string"
+				},
+				"into": {
+					"type": "string"
+				},
+				"push": {
+					"type": "boolean"
+				},
+				"message": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"option",
+				"branch",
+				"commit",
+				"message"
+			],
+			"additionalProperties": true
+		},
 		"DigestNeedsYouParams": {
 			"type": "object",
 			"properties": {
@@ -4741,6 +4829,9 @@
 				},
 				"add": {
 					"$ref": "#/$defs/DigestItemInput"
+				},
+				"merge": {
+					"$ref": "#/$defs/MergeOffer"
 				},
 				"resolve": {
 					"type": "string"
@@ -4977,6 +5068,9 @@
 					"items": {
 						"$ref": "#/$defs/ImageAttachment"
 					}
+				},
+				"mergeCommit": {
+					"type": "string"
 				}
 			},
 			"required": [
@@ -5870,7 +5964,8 @@
 				"output.added",
 				"command.changed",
 				"elicitation.answered",
-				"computer.changed"
+				"computer.changed",
+				"merge.changed"
 			]
 		},
 		"EventsSubscribeParams": {
@@ -10714,6 +10809,9 @@
 				},
 				"needsUserAck": {
 					"type": "boolean"
+				},
+				"autoStart": {
+					"type": "boolean"
 				}
 			},
 			"required": [
@@ -10837,6 +10935,9 @@
 					"$ref": "#/$defs/ThinkingLevel"
 				},
 				"needsUserAck": {
+					"type": "boolean"
+				},
+				"autoStart": {
 					"type": "boolean"
 				},
 				"coveredByNeedsYou": {
@@ -10979,6 +11080,9 @@
 					"type": "string"
 				},
 				"needsUserAck": {
+					"type": "boolean"
+				},
+				"autoStart": {
 					"type": "boolean"
 				}
 			},
@@ -14020,6 +14124,9 @@
 					"type": "string"
 				},
 				"head": {
+					"type": "string"
+				},
+				"mergeCommit": {
 					"type": "string"
 				}
 			},
@@ -18952,6 +19059,59 @@
 			],
 			"additionalProperties": true
 		},
+		"MergePhase": {
+			"type": "string",
+			"enum": [
+				"merged",
+				"failed",
+				"moved"
+			]
+		},
+		"MergeChangedEvent": {
+			"type": "object",
+			"properties": {
+				"seq": {
+					"type": "number"
+				},
+				"time": {
+					"type": "string"
+				},
+				"agentId": {
+					"type": "string"
+				},
+				"threadId": {
+					"type": "string"
+				},
+				"type": {
+					"type": "string",
+					"enum": [
+						"merge.changed"
+					]
+				},
+				"phase": {
+					"$ref": "#/$defs/MergePhase"
+				},
+				"itemId": {
+					"type": "string"
+				},
+				"commit": {
+					"type": "string"
+				},
+				"text": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"seq",
+				"time",
+				"agentId",
+				"type",
+				"phase",
+				"itemId",
+				"text"
+			],
+			"additionalProperties": true
+		},
 		"HelmEvent": {
 			"anyOf": [
 				{
@@ -19064,6 +19224,9 @@
 				},
 				{
 					"$ref": "#/$defs/ComputerChangedEvent"
+				},
+				{
+					"$ref": "#/$defs/MergeChangedEvent"
 				}
 			]
 		},

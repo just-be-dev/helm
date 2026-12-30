@@ -590,6 +590,21 @@ namespace helm.protocol
     pub elicitation: Option<DigestElicitation> = .None
     pub pull_request: Option<DigestPullRequest> = .None
     pub computer: Option<DigestComputer> = .None
+    pub merge: Option<DigestMerge> = .None
+}
+
+/// `DigestMerge`.
+@derive(std.Json, Eq, Show) pub struct DigestMerge {
+    @std.Json(rename_all: "camelCase") pub option: str = ""
+    pub project: str = ""
+    pub branch: str = ""
+    pub commit: str = ""
+    pub into: str = ""
+    pub push: bool = false
+    pub message: str = ""
+    pub thread_id: Option<str> = .None
+    pub state: Option<str> = .None
+    pub note: Option<str> = .None
 }
 
 /// `DigestPullRequest`.
@@ -1431,6 +1446,7 @@ namespace helm.protocol
     pub model: Option<ModelRef> = .None
     pub thinking: Option<str> = .None
     pub needs_user_ack: bool = false
+    pub auto_start: bool = false
     pub covered_by_needs_you: bool = false
     pub outcome: Option<str> = .None
     pub run: Option<TaskRun> = .None

@@ -17,7 +17,8 @@
  * - `review.state` / `review.setState`: reviewed marks, draft comments and the verdict in
  *   `drive/reviews/<threadId>/review.json`. The verdict answers the agent's needs-you item through
  *   `needsYou.answer` ("changes_requested" first sends the drafts through `artifact.sendComments`
- *   with a review target); nothing merges here, the agent does after the answer arrives. With no
+ *   with a review target); nothing merges here: the answer starts the item's merge when it offers
+ *   one of the commit on screen (src/daemon/merge), else the agent merges after it arrives. With no
  *   open item (a named one that is closed falls through to the lookup), the verdict goes to the
  *   author thread instead. Comments and verdicts act on the latest version: a comment pinned to an
  *   older one is refused, a verdict pinned to one applies to the branch now.
@@ -305,6 +306,14 @@ export function reviewPlugin(options: ReviewPluginOptions = {}): DaemonPlugin {
 
 			const summary = applied.state.summary?.trim() ?? "";
 			let note = "";
+			// An approval of exactly the commit the item offers to merge is the user's pick of it. With
+			// words of theirs it goes to the agent; helmd's own remark on an override is not a note.
+			const merges =
+				params.verdict === "approved" &&
+				!summary &&
+				item?.merge !== undefined &&
+				item.merge.state === undefined &&
+				params.mergeCommit === item.merge.commit;
 			if (params.verdict === "changes_requested") {
 				const drafts = applied.state.comments.filter((c) => !c.sentAt).length;
 				if (drafts > 0 || summary) {
@@ -320,7 +329,7 @@ export function reviewPlugin(options: ReviewPluginOptions = {}): DaemonPlugin {
 					if (summary) note = `${summary}\n\n${note}`;
 					result.state = carryMarks(readState(t.drive, t.thread.id, head, now()), guide, guides);
 				}
-			} else if (applied.state.verdict?.overrode) {
+			} else if (applied.state.verdict?.overrode && !merges) {
 				const n = guide.groups.filter((g) => g.risk === "high" && !applied.state.reviewedGroups.includes(g.id)).length;
 				note = `Approved anyway with ${n} high-risk group${n === 1 ? "" : "s"} unreviewed.`;
 			}
@@ -336,7 +345,10 @@ export function reviewPlugin(options: ReviewPluginOptions = {}): DaemonPlugin {
 				changed(t, head, "state");
 			}
 			if (item) {
-				const answer = verdictAnswer(item, params.verdict, note);
+				const answer =
+					merges && item.merge
+						? { option: item.merge.option, mergeCommit: item.merge.commit }
+						: verdictAnswer(item, params.verdict, note);
 				const answered = (await reg.dispatch(
 					"needsYou.answer",
 					{ agentId: t.agent.id, itemId: item.id, ...answer },

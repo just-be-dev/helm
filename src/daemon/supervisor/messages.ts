@@ -107,7 +107,7 @@ function firstAgentLines(agent: Agent, drivePath: string): string[] {
  * user's message. Quotes the item and the answer and says what to do next.
  */
 export function needsYouAnswerMessage(
-	item: Pick<DigestItem, "id" | "text" | "options" | "context" | "pullRequest">,
+	item: Pick<DigestItem, "id" | "text" | "options" | "context" | "pullRequest" | "merge">,
 	answer: { option?: string; text?: string },
 ): string {
 	const quote = (text: string): string =>
@@ -121,6 +121,14 @@ export function needsYouAnswerMessage(
 	if (answer.text?.trim()) {
 		if (answer.option) lines.push("");
 		lines.push(answer.option ? "And wrote:" : "Their answer:", "", quote(answer.text));
+	}
+	if (item.merge) {
+		lines.push(
+			"",
+			answer.option === item.merge.option
+				? "helmd did not merge: they wrote a note, or answered from a place that does not show the commit. Nothing changed. Do what they ask; merge yourself if that is still right."
+				: "helmd did not merge; nothing changed.",
+		);
 	}
 	const pr = item.pullRequest;
 	if (pr) {
@@ -170,9 +178,10 @@ export interface ReportItem {
 	/**
 	 * `tasks`: not a thread report but helmd telling the agent that tasks became ready (`text` is
 	 * the list); `threadId` is then the agent's own thread. `background`: the result of the agent's own
-	 * background command `backgroundId` (`text`). Absent: a thread report.
+	 * background command `backgroundId` (`text`). `merge`: how a merge the user picked ended (`text`).
+	 * Absent: a thread report.
 	 */
-	kind?: "tasks" | "background";
+	kind?: "tasks" | "background" | "merge";
 	backgroundId?: string;
 	/** What the thread still waits on (background commands): it answered, but has not finished. */
 	waiting?: string[];
@@ -233,16 +242,20 @@ export function reportMessage(items: ReportItem[]): string {
 	const workThread = items.filter((item) => item.kind === undefined).length;
 	const header =
 		workThread === 0
-			? "[helm] Tasks"
+			? items.some((item) => item.kind === "merge")
+				? "[helm] Merge"
+				: "[helm] Tasks"
 			: workThread === 1 && items.length === 1
 				? "[helm] Thread report"
 				: `[helm] Thread reports (${items.length}, batched)`;
 	const blocks = items.map((item) =>
 		item.kind === "background"
 			? item.text
-			: item.kind === "tasks"
-				? `## ${item.quiet ? "Task changes" : "Tasks now ready"}\n\n${item.text}`
-				: threadBlock(item),
+			: item.kind === "merge"
+				? `## ${item.name}\n\n${item.text}`
+				: item.kind === "tasks"
+					? `## ${item.quiet ? "Task changes" : "Tasks now ready"}\n\n${item.text}`
+					: threadBlock(item),
 	);
 	return [header, ...blocks].join("\n\n");
 }

@@ -376,6 +376,11 @@ const ackSchema = Type.Boolean({
 		"The result is something for the user to look at (a list, a document): done then waits for their acceptance. Automatic when the thread published an artifact; false opts out (an artifact that is only an internal note).",
 });
 
+const autoStartSchema = Type.Boolean({
+	description:
+		"Queue it: after a merge the user picked on a `merge` item, helmd starts your first ready queued task. Default false: only you start it.",
+});
+
 const taskPlanItemSchema = Type.Object({
 	key: Type.Optional(
 		Type.String({
@@ -403,6 +408,7 @@ const taskPlanItemSchema = Type.Object({
 	),
 	parent: Type.Optional(Type.String({ description: "A task (id or key) this one belongs under, for grouping." })),
 	needsUserAck: Type.Optional(ackSchema),
+	autoStart: Type.Optional(autoStartSchema),
 });
 
 function taskPlan(ctx: AgentToolContext) {
@@ -465,10 +471,12 @@ function taskUpdate(ctx: AgentToolContext) {
 			addBlockedBy: Type.Optional(Type.Array(Type.String())),
 			removeBlockedBy: Type.Optional(Type.Array(Type.String())),
 			needsUserAck: Type.Optional(ackSchema),
+			autoStart: Type.Optional(autoStartSchema),
 		}),
 		async execute(_id, params) {
 			const request: TaskUpdateParams = { taskId: params.taskId };
 			if (params.needsUserAck !== undefined) request.needsUserAck = params.needsUserAck;
+			if (params.autoStart !== undefined) request.autoStart = params.autoStart;
 			if (params.status) request.status = params.status;
 			if (params.outcome) request.outcome = params.outcome;
 			if (params.title) request.title = params.title;
@@ -658,6 +666,7 @@ function needsYou(ctx: AgentToolContext) {
   - \`text\`: one line naming the subject and what you need ("Agent view's Done section: keep, fold into Tasks, or collapse?", not "What should happen to it?").
   - \`context\`: a few sentences of Markdown (at most ${NEEDS_YOU_CONTEXT_MAX} characters): why now, what each choice changes, what you recommend.
   - \`options\`: for a choice, up to ${NEEDS_YOU_OPTIONS_MAX}, each a \`label\` (at most ${NEEDS_YOU_LABEL_MAX} characters) and \`description\` (at most ${NEEDS_YOU_DESCRIPTION_MAX}); at most one \`recommended: true\`. \`allowText: false\` forces a pick.
+  - \`merge\`: for an approved-looking branch of yours in a repository you merge locally (not through pull requests): the \`option\` that merges, \`branch\`, the exact \`commit\` that was reviewed (its head) and the merge \`message\`. When the user picks that option, helmd merges that commit with a merge commit and pushes, resolves the item, marks the thread's task done and starts your next \`autoStart\` task; you hear of it at your next turn. If they add a note, or anything is in the way (conflict, new commits, dirty checkout, refused push), nothing merges and you are told. Say in \`context\` that picking it merges. Without \`merge\` you do the merge after the answer.
 \`resolve\`: remove an item once you acted on the answer or it no longer applies (\`drop: true\` when moot).
 
 An answer on the item arrives as "[helm] The user answered your needs-you item \`<id>\`: …": act, then resolve it. Decision blocks in a published document get an item already.`,
@@ -697,6 +706,22 @@ An answer on the item arrives as "[helm] The user answered your needs-you item \
 			allowText: Type.Optional(
 				Type.Boolean({ description: "For add: false when the user must pick an option. Default true." }),
 			),
+			merge: Type.Optional(
+				Type.Object(
+					{
+						option: Type.String({ description: "Label of the option that merges." }),
+						branch: Type.String({ description: "The local branch to merge." }),
+						commit: Type.String({ description: "The reviewed commit: the branch's head now." }),
+						message: Type.String({ description: "The merge commit's message." }),
+						into: Type.Optional(Type.String({ description: "The branch that gets it. Default main." })),
+						push: Type.Optional(Type.Boolean({ description: "Push it to origin. Default true." })),
+						project: Type.Optional(
+							Type.String({ description: "A checkout of the repository. Default: your project directory." }),
+						),
+					},
+					{ description: "For add: helmd does this merge when the user picks `option`." },
+				),
+			),
 			itemId: Type.Optional(Type.String({ description: "For resolve: the item id (see agent_digest)." })),
 			drop: Type.Optional(
 				Type.Boolean({ description: "For resolve: it became moot (recorded as dropped, not resolved)." }),
@@ -722,7 +747,11 @@ An answer on the item arrives as "[helm] The user answered your needs-you item \
 					if (!params.options?.length) throw new Error("allowText: false needs `options` to pick from");
 					add.allowText = false;
 				}
-				const result = await callHelm(ctx.client, "digest.needsYou", { agentId, add });
+				const result = await callHelm(ctx.client, "digest.needsYou", {
+					agentId,
+					add,
+					...(params.merge ? { merge: params.merge } : {}),
+				});
 				return textResult(
 					`Added needs-you item ${result.itemId ?? ""}. Digest: ${formatDigestCounts(result.digest)}.`,
 					result,

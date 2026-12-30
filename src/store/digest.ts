@@ -40,7 +40,7 @@ type StoredItem = DigestItemInput &
 	Partial<
 		Pick<
 			DigestItem,
-			"askedAt" | "parkedAt" | "answer" | "command" | "source" | "elicitation" | "pullRequest" | "computer"
+			"askedAt" | "parkedAt" | "answer" | "command" | "source" | "elicitation" | "pullRequest" | "computer" | "merge"
 		>
 	>;
 
@@ -72,6 +72,7 @@ function normalizeItems(items: StoredItem[] | undefined, keepOwned: boolean): Di
 			if (keepOwned && item.elicitation) out.elicitation = { ...item.elicitation };
 			if (keepOwned && item.pullRequest) out.pullRequest = { ...item.pullRequest };
 			if (keepOwned && item.computer) out.computer = { ...item.computer };
+			if (keepOwned && item.merge) out.merge = { ...item.merge };
 			return out;
 		});
 }
@@ -137,6 +138,11 @@ function carryNeedsYou(
 			if (prev.allowText === false) out.allowText = false;
 			if (prev.context) out.context = prev.context;
 		} else delete out.computer;
+		// A merge offer (src/daemon/merge) belongs to the question it was made with: a reworded item, or
+		// one without its option, offers none. One under way stays, so its end is shown.
+		const offered = prev.text === item.text && out.options?.some((o) => o.label === prev.merge?.option);
+		if (prev.merge && (offered || prev.merge.state === "merging")) out.merge = { ...prev.merge };
+		else delete out.merge;
 		// A pull request's item is the poller's (src/daemon/pulls): its payload and link stay.
 		if (prev.pullRequest) {
 			out.pullRequest = { ...prev.pullRequest };

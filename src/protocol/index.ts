@@ -21,6 +21,7 @@ export * from "./history.ts";
 export * from "./jsonrpc.ts";
 export * from "./lease.ts";
 export * from "./machine.ts";
+export * from "./merge.ts";
 export * from "./methods.ts";
 export * from "./model.ts";
 export * from "./models.ts";

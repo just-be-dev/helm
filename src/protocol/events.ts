@@ -17,6 +17,7 @@ import { PendingRestart } from "./config.ts";
 import { Handoff } from "./handoffs.ts";
 import { ComputerChange, ScreenLease } from "./computer.ts";
 import { LeaseView } from "./lease.ts";
+import { MergePhase } from "./merge.ts";
 import {
 	Agent,
 	ThreadModelChoice,
@@ -650,6 +651,20 @@ export const ComputerChangedEvent = MutableStruct({
 }).annotate({ identifier: "ComputerChangedEvent" });
 export interface ComputerChangedEvent extends Schema.Schema.Type<typeof ComputerChangedEvent> {}
 
+/** A merge the user picked on a needs-you item ended (`DigestItem.merge`; DESIGN.md "Merge on pick"). */
+export const MergeChangedEvent = MutableStruct({
+	...EventBase.fields,
+	type: Schema.Literal("merge.changed"),
+	phase: MergePhase,
+	agentId: Schema.String,
+	itemId: Schema.String,
+	/** The merge commit, once `merged`. */
+	commit: Schema.optionalKey(Schema.String),
+	/** One line for the user. */
+	text: Schema.String,
+}).annotate({ identifier: "MergeChangedEvent" });
+export interface MergeChangedEvent extends Schema.Schema.Type<typeof MergeChangedEvent> {}
+
 export const HelmEvent = Schema.Union([
 	DaemonStartedEvent,
 	DaemonStoppingEvent,
@@ -688,6 +703,7 @@ export const HelmEvent = Schema.Union([
 	CommandChangedEvent,
 	ElicitationAnsweredEvent,
 	ComputerChangedEvent,
+	MergeChangedEvent,
 ]).annotate({ identifier: "HelmEvent" });
 export type HelmEvent = typeof HelmEvent.Type;
 
@@ -735,6 +751,7 @@ export const HELM_EVENT_TYPES: readonly HelmEventType[] = [
 	"command.changed",
 	"elicitation.answered",
 	"computer.changed",
+	"merge.changed",
 ];
 
 /** Distributes Omit over the union so each member keeps its own fields. */
