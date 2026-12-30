@@ -91,6 +91,161 @@ describe("guided review: review.* methods", () => {
 		assert.deepEqual(readFileSync(path), png);
 	});
 
+	describe("pictures", () => {
+		const shot = pngFile(40, 30);
+		const inline = (bytes: Buffer) => ({ mimeType: "image/png", data: bytes.toString("base64") });
+		/** A review of `work` whose overview and group show pictures; `submit` stores its guide for the head now. */
+		async function pictured() {
+			const s = await setup();
+			const child = await s.h.child("thread", s.thread.id);
+			const dir = join(s.wt, ".review-assets");
+			mkdirSync(dir, { recursive: true });
+			const put = (name: string, bytes: Buffer) => writeFileSync(join(dir, name), bytes);
+			put("a.png", shot);
+			put("b.png", pngFile(40, 31));
+			const block = (caption: string, src: string) =>
+				`:::gallery side-by-side\n![Before: none](none "New")\n![${caption}](${src} "Look")\n:::`;
+			const submit = async () => {
+				const { skeleton } = await child.request("review.skeleton", {});
+				const hunks = skeleton.files.flatMap((f) => f.hunks.map((x) => ({ id: x.id })));
+				const group = { id: "g", title: "G", summary: "s", attention: "judgment", risk: "low", hunks } as const;
+				const guide = {
+					title: "T",
+					overview: block("After: the board", "a.png"),
+					groups: [{ ...group, why: block("After: the card", "b.png") }],
+				};
+				const r = await child.request("review.submitGuide", { head: skeleton.head, guide });
+				assert.equal(r.accepted, true, r.errors.join("\n"));
+				return { head: skeleton.head, assets: r.guide?.assets ?? {} };
+			};
+			const received = () => s.h.world.children.flatMap((c) => c.received);
+			const set = (more: Record<string, unknown>) =>
+				s.h.client.request("review.setState", { threadId: s.thread.id, ...more });
+			return { ...s, child, put, submit, received, set };
+		}
+
+		it("a comment on a picture keeps its place and crop, and reaches the thread with them", async () => {
+			const { h, thread, submit, received, set } = await pictured();
+			const { head, assets } = await submit();
+			const image = { src: "a.png", asset: assets["a.png"] ?? "", width: 40, height: 30, point: { x: 12, y: 9 } };
+			const crop = pngFile(8, 8);
+			const { state } = await set({
+				comment: { id: "p1", anchor: { image }, text: "Too far left", crop: inline(crop) },
+			});
+			assert.deepEqual(state.comments[0]?.anchor, { image: { ...image, caption: "After: the board" } });
+			assert.equal(state.comments[0]?.crop?.width, 8);
+
+			// New words keep the place and the crop.
+			await set({ comment: { id: "p1", anchor: { image }, text: "Much too far left" } });
+			const region = { x: 1, y: 2, w: 10, h: 12 };
+			const onCard = { src: "b.png", asset: assets["b.png"] ?? "", width: 40, height: 31, region };
+			await set({ comment: { id: "p2", anchor: { groupId: "g", image: onCard }, text: "Cut off" } });
+			const read = (await h.client.request("review.get", { threadId: thread.id })).state.comments;
+			assert.deepEqual(
+				read.map((c) => [c.text, c.anchor.image?.point, c.anchor.image?.region, c.crop?.width]),
+				[
+					["Much too far left", { x: 12, y: 9 }, undefined, 8],
+					["Cut off", undefined, region, undefined],
+				],
+			);
+
+			await set({ verdict: "changes_requested" });
+			await waitFor(() => received().some((r) => r.text.includes("Much too far left")));
+			const got = received().find((r) => r.text.includes("Much too far left"));
+			const text = got?.text ?? "";
+			assert.match(
+				text,
+				/On the picture "After: the board" \(`a\.png`, overview\), point \(12, 9\) of 40×30 \(crop attached\):/,
+			);
+			assert.match(
+				text,
+				/On the picture "After: the card" \(`b\.png`, group "G"\), region x 1, y 2, 10×12 px .* of 40×31:/,
+			);
+			const drive = h.ctx.store.agentPaths("board").drive;
+			assert.ok(text.includes(join(drive, "reviews", thread.id, head, "assets", image.asset)));
+			assert.deepEqual(got?.images, [{ type: "image", mimeType: "image/png", data: crop.toString("base64") }]);
+		});
+
+		it("refuses a place that is not on a picture of the section", async () => {
+			const { submit, set } = await pictured();
+			const { assets } = await submit();
+			const image = { src: "a.png", asset: assets["a.png"] ?? "", width: 40, height: 30 };
+			const refused = (anchor: Record<string, unknown>, why: RegExp) =>
+				assert.rejects(set({ comment: { id: "x", anchor, text: "t" } }), why);
+			await refused({ image: { ...image, src: "c.png" } }, /not a picture in this section/);
+			await refused({ groupId: "g", image }, /not a picture in this section/);
+			await refused({ image: { ...image, asset: "0000.png" } }, /changed since you marked it/);
+			await refused({ image: { ...image, point: { x: 41, y: 1 } } }, /inside the image/);
+		});
+
+		it("a draft stays on the picture it was made on when a new version shows another", async () => {
+			const { put, submit, received, set, wt } = await pictured();
+			const { assets } = await submit();
+			const mark = (src: string, height: number) => ({ src, asset: assets[src] ?? "", width: 40, height });
+			await set({ comment: { id: "old", anchor: { image: mark("a.png", 30) }, text: "On the old one" } });
+			await set({
+				comment: { id: "same", anchor: { groupId: "g", image: mark("b.png", 31) }, text: "On the kept one" },
+			});
+			put("a.png", pngFile(50, 30));
+			writeFileSync(join(wt, "src/extra.ts"), "export {};\n");
+			git(wt, "commit", "-qam", "more");
+			const v2 = await submit();
+			assert.notEqual(v2.assets["a.png"], assets["a.png"]);
+			assert.equal(v2.assets["b.png"], assets["b.png"]);
+			const { state } = await set({
+				comment: {
+					id: "old",
+					anchor: { image: { ...mark("a.png", 30), asset: v2.assets["a.png"] } },
+					text: "Still the old one",
+				},
+			});
+			assert.equal(state.comments[0]?.anchor.image?.asset, assets["a.png"]);
+			await set({ verdict: "changes_requested" });
+			await waitFor(() => received().some((r) => r.text.includes("Still the old one")));
+			const text = received().find((r) => r.text.includes("Still the old one"))?.text ?? "";
+			assert.equal(text.match(/written on v1; the review now shows another picture/g)?.length, 1);
+			assert.ok(text.indexOf("written on v1") < text.indexOf("Still the old one"));
+		});
+
+		it("images of the whole-review comment are kept, and sent before the crops, also without words", async () => {
+			const { h, thread, submit, received, set } = await pictured();
+			const { assets } = await submit();
+			const first = await set({ summaryImages: [inline(shot)] });
+			const ref = first.state.summaryImages?.[0];
+			assert.equal(ref?.width, 40);
+			await set({ summaryImages: [ref, inline(pngFile(6, 6))] });
+			assert.equal((await h.client.request("review.state", { threadId: thread.id })).state.summaryImages?.length, 2);
+			await set({ summaryImages: [] });
+			assert.equal((await set({ summaryImages: [ref] })).state.summaryImages?.length, 1);
+			const image = { src: "a.png", asset: assets["a.png"] ?? "", width: 40, height: 30 };
+			await set({ comment: { id: "p", anchor: { image }, text: "Here", crop: inline(pngFile(7, 7)) } });
+			await h.client.request("artifact.sendComments", { agentId: "board", id: thread.id, review: true });
+			await waitFor(() => received().some((r) => (r.images?.length ?? 0) > 0));
+			const got = received().find((r) => (r.images?.length ?? 0) > 0);
+			assert.deepEqual(
+				got?.images?.map((i) => i.data),
+				[shot, pngFile(7, 7)].map((b) => b.toString("base64")),
+			);
+			assert.match(
+				got?.text ?? "",
+				/An image is attached to the user's comment on the whole review, which has no words, before the crops/,
+			);
+			assert.equal((await h.client.request("review.state", { threadId: thread.id })).state.summaryImages, undefined);
+
+			// Alone, with either verdict and nothing open to answer, they reach the thread.
+			for (const verdict of ["changes_requested", "approved"]) {
+				const before = received().length;
+				const r = await set({ verdict, summaryImages: [ref] });
+				assert.equal(r.state.summaryImages, undefined);
+				await waitFor(() =>
+					received()
+						.slice(before)
+						.some((x) => x.images?.length === 1),
+				);
+			}
+		});
+	});
+
 	it("serves the skeleton, stores a validated guide per head, and flags it stale when the branch moves", async () => {
 		const { h, thread, other, wt } = await setup();
 		const child = await h.child("thread", thread.id);

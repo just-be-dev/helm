@@ -29,6 +29,7 @@
  */
 
 import * as Schema from "effect/Schema";
+import { ImageAttachment, ImagePoint, ImageRef, ImageRegion } from "./attachments.ts";
 import { DeliveryOutcome } from "./model.ts";
 import { MutableStruct } from "./schema.ts";
 
@@ -296,7 +297,30 @@ export const REVIEW_GUIDE_FILE_MAX = 256 * 1024;
 /** Excerpt size per skeleton hunk. */
 export const REVIEW_EXCERPT = { lines: 6, chars: 160 } as const;
 
-/** Where a comment points: a group, a hunk, or lines of a hunk (new-side line numbers). */
+/**
+ * A place on one of the guide's gallery pictures: a point, a region, or neither (the whole picture),
+ * in the picture's own pixels, as on an image artifact. `asset` is the picture's stored file, named by
+ * its content hash, so a mark never moves to a later version's picture unless it is the same picture.
+ */
+export const ReviewImageMark = MutableStruct({
+	/** The picture as the guide writes it (a key of `ReviewGuide.assets`). */
+	src: Schema.String,
+	/** Its file name among the version's assets (`<content hash>.<ext>`). */
+	asset: Schema.String,
+	/** Its caption in the guide ("Before: …"); helmd fills it in. */
+	caption: Schema.optionalKey(Schema.String),
+	/** The picture's size in pixels. */
+	width: Schema.Finite,
+	height: Schema.Finite,
+	point: Schema.optionalKey(ImagePoint),
+	region: Schema.optionalKey(ImageRegion),
+}).annotate({ identifier: "ReviewImageMark" });
+export interface ReviewImageMark extends Schema.Schema.Type<typeof ReviewImageMark> {}
+
+/**
+ * Where a comment points: a group, a hunk, lines of a hunk (new-side line numbers), or a place on a
+ * gallery picture (`image`, with the group whose why shows it; without one, the overview's).
+ */
 export const ReviewAnchor = MutableStruct({
 	groupId: Schema.optionalKey(Schema.String),
 	hunkId: Schema.optionalKey(Schema.String),
@@ -304,6 +328,7 @@ export const ReviewAnchor = MutableStruct({
 	endLine: Schema.optionalKey(Schema.Finite),
 	/** Which side the line numbers count on; `new` when absent. */
 	side: Schema.optionalKey(Schema.Literals(["old", "new"])),
+	image: Schema.optionalKey(ReviewImageMark),
 }).annotate({ identifier: "ReviewAnchor" });
 export interface ReviewAnchor extends Schema.Schema.Type<typeof ReviewAnchor> {}
 
@@ -348,6 +373,8 @@ export const ReviewComment = MutableStruct({
 	 * A new reply clears it, so the thread's answer is not missed.
 	 */
 	collapsed: Schema.optionalKey(Schema.Boolean),
+	/** What `anchor.image` points at (the region, or the point ringed), stored with the attachments. */
+	crop: Schema.optionalKey(ImageRef),
 }).annotate({ identifier: "ReviewComment" });
 export interface ReviewComment extends Schema.Schema.Type<typeof ReviewComment> {}
 
@@ -387,6 +414,8 @@ export const ReviewState = MutableStruct({
 	 * next verdict or "Send comments", above the line comments, then cleared.
 	 */
 	summary: Schema.optionalKey(Schema.String),
+	/** The images of that draft general comment; sent and cleared with it. They count as a comment without words. */
+	summaryImages: Schema.optionalKey(Schema.mutable(Schema.Array(ImageRef))),
 	/** ISO 8601. */
 	updatedAt: Schema.String,
 }).annotate({ identifier: "ReviewState" });
@@ -537,6 +566,8 @@ export const ReviewCommentDraft = MutableStruct({
 	id: Schema.String,
 	anchor: ReviewAnchor,
 	text: Schema.String,
+	/** What `anchor.image` points at, as an image (kept from the first save when a draft's text changes). */
+	crop: Schema.optionalKey(ImageAttachment),
 }).annotate({ identifier: "ReviewCommentDraft" });
 export interface ReviewCommentDraft extends Schema.Schema.Type<typeof ReviewCommentDraft> {}
 
@@ -559,6 +590,8 @@ export const ReviewSetStateParams = MutableStruct({
 	deleteComment: Schema.optionalKey(Schema.String),
 	/** The draft general comment on the whole review (`ReviewState.summary`); "" clears it. */
 	summary: Schema.optionalKey(Schema.String),
+	/** All the images of that draft (`ReviewState.summaryImages`), new ones inline; [] clears them. */
+	summaryImages: Schema.optionalKey(Schema.mutable(Schema.Array(ImageAttachment))),
 	/** Fold or unfold a comment's conversation (`ReviewComment.collapsed`); allowed on any version. */
 	collapse: Schema.optionalKey(
 		MutableStruct({

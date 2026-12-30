@@ -1345,8 +1345,10 @@ export function registerSupervisorHandlers(ctx: DaemonContext, parts: Supervisor
 		if (thread.role !== "agent") sup.assertRunsHere(thread.agentId, "send to its threads");
 		const text = requireString(params.text, "text");
 		const mode = params.mode !== undefined ? checkMode(params.mode) : "queue";
+		if (params.images !== undefined && h.conn.role === "agent") throw invalidParams("an agent may not pass images");
+		const images = storeImages(ctx.paths.attachments, params.images, ctx.config().attachments);
 		if (thread.role === "agent") {
-			const result = await sendToAgent(agentOrThrow(thread.agentId), text, { mode, fromUser: true });
+			const result = await sendToAgent(agentOrThrow(thread.agentId), text, { mode, fromUser: true, images });
 			return { threadId: thread.id, delivery: result.delivery };
 		}
 		if (params.model !== undefined || params.thinking !== undefined) {
@@ -1377,6 +1379,7 @@ export function registerSupervisorHandlers(ctx: DaemonContext, parts: Supervisor
 			text,
 			mode,
 			source: h.conn.role === "agent" ? "agent" : "user",
+			...(images.length > 0 ? { images } : {}),
 		});
 		if (h.conn.role === "agent") sup.noteThreadTouched(thread.agentId, thread.id);
 		else {

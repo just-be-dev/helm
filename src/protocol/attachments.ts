@@ -65,6 +65,22 @@ export interface ImageRef extends Schema.Schema.Type<typeof ImageRef> {}
 export const ImageAttachment = Schema.Union([ImageInput, ImageRef]).annotate({ identifier: "ImageAttachment" });
 export type ImageAttachment = typeof ImageAttachment.Type;
 
+/** A point on an image, in the image's own pixels from the top-left. */
+export const ImagePoint = MutableStruct({
+	x: Schema.Finite,
+	y: Schema.Finite,
+}).annotate({ identifier: "ImagePoint" });
+export interface ImagePoint extends Schema.Schema.Type<typeof ImagePoint> {}
+
+/** A box on an image, in the image's own pixels from the top-left. */
+export const ImageRegion = MutableStruct({
+	x: Schema.Finite,
+	y: Schema.Finite,
+	w: Schema.Finite,
+	h: Schema.Finite,
+}).annotate({ identifier: "ImageRegion" });
+export interface ImageRegion extends Schema.Schema.Type<typeof ImageRegion> {}
+
 /** Limits on the images of one message (`attachments` in config.json). */
 export const AttachmentLimits = MutableStruct({
 	/** Images per message. */

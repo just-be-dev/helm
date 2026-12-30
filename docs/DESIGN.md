@@ -1684,6 +1684,16 @@ the app derives the rest: a file is reviewed once all its hunks are, a group onc
 marked or all its own hunks are (the app then sends the group's mark too). `helm review <thread>` prints
 a guide as text.
 
+A comment on a gallery picture carries `anchor.image`: `{ src, asset, caption, width, height, point?,
+region? }` in the picture's own pixels, as on an image artifact, and `crop`, the place cut out. It is
+in the section that shows the picture (`groupId`, or none for the overview). `asset` is the picture's
+content hash: a later version draws the mark only on the very same picture; otherwise the comment is
+listed under its own version, and the message to the thread says so. A draft's words can change, its
+place cannot. `summaryImages` are the pasted images of the general comment (`ImageRef`s of the
+attachments, "Images"). They count as a comment without words, so an approval with one goes to the
+agent instead of merging. The thread gets those images first, then the crops, as real images; the
+agent gets the comment's images with the verdict.
+
 ### Soft gate
 
 While a high-risk group is unreviewed, Approve shows "N high-risk groups not reviewed"; a

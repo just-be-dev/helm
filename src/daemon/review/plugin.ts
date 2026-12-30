@@ -26,6 +26,7 @@
 
 import { isAbsolute, join, resolve } from "node:path";
 import { invalidParams } from "../../protocol/errors.ts";
+import type { ImageAttachment, ImageRef } from "../../protocol/attachments.ts";
 import type { DigestItem } from "../../protocol/model.ts";
 import {
 	REVIEW_FILE_LIMITS,
@@ -33,6 +34,7 @@ import {
 	type ReviewComment,
 	type ReviewGetResult,
 	type ReviewGuide,
+	type ReviewImageMark,
 	type ReviewSetStateParams,
 	type ReviewSetStateResult,
 	type ReviewState,
@@ -40,9 +42,11 @@ import {
 	type ReviewVerdictKind,
 	reviewLink,
 } from "../../protocol/review.ts";
+import { checkImagePlace } from "../../store/artifact-comments.ts";
+import { storeImages } from "../../store/attachments.ts";
 import type { DaemonContext, DaemonPlugin } from "../context.ts";
 import type { HandlerContext } from "../registry.ts";
-import { checkGalleries, storeAssets } from "./gallery.ts";
+import { checkGalleries, galleryCaption, storeAssets } from "./gallery.ts";
 import { checkGuideRefs } from "./refs.ts";
 import { checkMermaidDiffs } from "./mermaid-diff.ts";
 import { validateGuide } from "./guide.ts";
@@ -266,7 +270,7 @@ export function reviewPlugin(options: ReviewPluginOptions = {}): DaemonPlugin {
 			// An older version is read-only for comments and verdicts: a verdict applies to the
 			// latest version (the branch now), and a comment is written there.
 			const older = olderVersion(guides, params.head);
-			if (older && (params.comment || params.summary !== undefined))
+			if (older && (params.comment || params.summary !== undefined || params.summaryImages !== undefined))
 				throw invalidParams(
 					`v${older.revision} is an older version of the review; comment on the latest version (v${older.latest})`,
 				);
@@ -279,7 +283,9 @@ export function reviewPlugin(options: ReviewPluginOptions = {}): DaemonPlugin {
 
 			const applied = await withReviewLock(t.thread.id, () => {
 				const state = carryMarks(readState(t.drive, t.thread.id, head, now()), guide, guides);
-				const next = applyChanges(state, params, guide, new Set(diffHunks(review).keys()), now());
+				const next = applyChanges(state, params, guide, new Set(diffHunks(review).keys()), now(), (raw) =>
+					storeImages(ctx.paths.attachments, raw, ctx.config().attachments),
+				);
 				next.head = head;
 				let gate: string[] = [];
 				if (params.verdict === "approved") {
@@ -305,19 +311,21 @@ export function reviewPlugin(options: ReviewPluginOptions = {}): DaemonPlugin {
 			if (!params.verdict) return result;
 
 			const summary = applied.state.summary?.trim() ?? "";
+			const images = applied.state.summaryImages ?? [];
 			let note = "";
 			// An approval of exactly the commit the item offers to merge is the user's pick of it. With
-			// words of theirs, drafts included, it goes to the agent; helmd's own remark on an override is not a note.
+			// words or images of theirs, drafts included, it goes to the agent; helmd's own remark on an override is not a note.
 			const merges =
 				params.verdict === "approved" &&
 				!summary &&
+				images.length === 0 &&
 				!applied.state.comments.some((c) => !c.sentAt) &&
 				item?.merge !== undefined &&
 				item.merge.state === undefined &&
 				params.mergeCommit === item.merge.commit;
 			if (params.verdict === "changes_requested") {
 				const drafts = applied.state.comments.filter((c) => !c.sentAt).length;
-				if (drafts > 0 || summary) {
+				if (drafts > 0 || summary || images.length > 0) {
 					const sent = await reg.dispatch(
 						"artifact.sendComments",
 						{ agentId: t.agent.id, id: t.thread.id, review: true },
@@ -326,7 +334,7 @@ export function reviewPlugin(options: ReviewPluginOptions = {}): DaemonPlugin {
 					const { messageId, reviewSent } = sent as { messageId: string; reviewSent?: ReviewComment[] };
 					result.sent = { count: reviewSent?.length ?? drafts, messageId };
 					const n = result.sent.count;
-					note = `${n > 0 ? `${n} review comment${n === 1 ? "" : "s"}` : "The comment"}${n > 0 && summary ? " and the general comment" : ""} sent to thread ${t.thread.id}.`;
+					note = `${n > 0 ? `${n} review comment${n === 1 ? "" : "s"}` : "The comment"}${n > 0 && (summary || images.length > 0) ? " and the general comment" : ""} sent to thread ${t.thread.id}.`;
 					if (summary) note = `${summary}\n\n${note}`;
 					result.state = carryMarks(readState(t.drive, t.thread.id, head, now()), guide, guides);
 				}
@@ -334,17 +342,19 @@ export function reviewPlugin(options: ReviewPluginOptions = {}): DaemonPlugin {
 				const n = guide.groups.filter((g) => g.risk === "high" && !applied.state.reviewedGroups.includes(g.id)).length;
 				note = `Approved anyway with ${n} high-risk group${n === 1 ? "" : "s"} unreviewed.`;
 			}
-			if (params.verdict === "approved" && summary) {
-				note = note ? `${summary}\n\n${note}` : summary;
+			if (params.verdict === "approved" && (summary || images.length > 0)) {
+				if (summary) note = note ? `${summary}\n\n${note}` : summary;
 				// Sent with the verdict: the draft is used up.
 				result.state = await withReviewLock(t.thread.id, () => {
 					const s = readState(t.drive, t.thread.id, head, now());
 					delete s.summary;
+					delete s.summaryImages;
 					writeState(t.drive, s);
 					return carryMarks(s, guide, guides);
 				});
 				changed(t, head, "state");
 			}
+			const withImages = images.length > 0 ? { images } : {};
 			if (item) {
 				const answer =
 					merges && item.merge
@@ -352,7 +362,7 @@ export function reviewPlugin(options: ReviewPluginOptions = {}): DaemonPlugin {
 						: verdictAnswer(item, params.verdict, note);
 				const answered = (await reg.dispatch(
 					"needsYou.answer",
-					{ agentId: t.agent.id, itemId: item.id, ...answer },
+					{ agentId: t.agent.id, itemId: item.id, ...answer, ...withImages },
 					h,
 				)) as { send: { messageId: string } };
 				result.answered = { agentId: t.agent.id, itemId: item.id, messageId: answered.send.messageId };
@@ -361,7 +371,7 @@ export function reviewPlugin(options: ReviewPluginOptions = {}): DaemonPlugin {
 				// thread when it is archived), like more comments do. Sent drafts already told it.
 				const to = t.thread.state === "archived" ? t.agent.threadId : t.thread.id;
 				const text = verdictMessage(params.verdict, t, review.diff.head, guide, note);
-				await reg.dispatch("thread.send", { threadId: to, text }, h);
+				await reg.dispatch("thread.send", { threadId: to, text, ...withImages }, h);
 				result.notified = { threadId: to };
 			}
 			return result;
@@ -397,13 +407,30 @@ export function reviewPlugin(options: ReviewPluginOptions = {}): DaemonPlugin {
 	};
 }
 
+/** Check a mark on a gallery picture: the picture `guide` shows in that section, and a place inside it. */
+function checkReviewImage(mark: ReviewImageMark, guide: ReviewGuide, groupId: string | undefined): ReviewImageMark {
+	const asset = guide.assets?.[mark.src];
+	const text = groupId === undefined ? guide.overview : (guide.groups.find((g) => g.id === groupId)?.why ?? "");
+	const caption = galleryCaption(text, mark.src);
+	if (asset === undefined || caption === undefined)
+		throw invalidParams(`"${mark.src}" is not a picture in this section of the guide`);
+	if (asset !== mark.asset)
+		throw invalidParams(`the picture "${mark.src}" changed since you marked it; load the review again`);
+	return { src: mark.src, asset, caption, ...checkImagePlace(mark, "comment.anchor.image") };
+}
+
 /** Apply marks and comment edits to a copy of `state` (the verdict is the caller's). */
 export function applyChanges(
 	state: ReviewState,
-	params: Pick<ReviewSetStateParams, "reviewed" | "unreviewed" | "comment" | "deleteComment" | "summary" | "collapse">,
+	params: Pick<
+		ReviewSetStateParams,
+		"reviewed" | "unreviewed" | "comment" | "deleteComment" | "summary" | "summaryImages" | "collapse"
+	>,
 	guide: ReviewGuide,
 	hunkIds: ReadonlySet<string>,
 	at: Date,
+	/** Checks and stores images of the request (`storeImages`). */
+	store: (raw: ImageAttachment[]) => ImageRef[],
 ): ReviewState {
 	const groupIds = new Set([...guide.groups.map((g) => g.id), ...guide.mechanical.map((m) => m.id)]);
 	const checkGroups = (ids: readonly string[] | undefined): string[] => {
@@ -435,8 +462,13 @@ export function applyChanges(
 		const text = c.text.trim();
 		if (!text) throw invalidParams("comment text is empty");
 		if (text.length > COMMENT_MAX) throw invalidParams(`comment text is longer than ${COMMENT_MAX} characters`);
-		if (c.anchor.hunkId !== undefined) checkHunks([c.anchor.hunkId]);
-		if (c.anchor.groupId !== undefined) checkGroups([c.anchor.groupId]);
+		const i = next.comments.findIndex((x) => x.id === c.id);
+		const existing = next.comments[i];
+		if (existing?.sentAt) throw invalidParams(`review comment ${c.id} was sent and can no longer change`);
+		// A draft on a picture stays where it was made, also when a later version has another picture.
+		const kept = existing?.anchor.image ? existing : undefined;
+		if (!kept && c.anchor.hunkId !== undefined) checkHunks([c.anchor.hunkId]);
+		if (!kept && c.anchor.groupId !== undefined) checkGroups([c.anchor.groupId]);
 		const { startLine, endLine } = c.anchor;
 		if (startLine !== undefined && (!Number.isInteger(startLine) || startLine < 0))
 			throw invalidParams("startLine must be a line number");
@@ -444,15 +476,19 @@ export function applyChanges(
 			throw invalidParams("endLine needs a startLine at or before it");
 		if ((startLine !== undefined || endLine !== undefined) && c.anchor.hunkId === undefined)
 			throw invalidParams("a line comment needs a hunkId");
-		const i = next.comments.findIndex((x) => x.id === c.id);
-		const existing = next.comments[i];
-		if (existing?.sentAt) throw invalidParams(`review comment ${c.id} was sent and can no longer change`);
+		const anchor = kept ? kept.anchor : { ...c.anchor };
+		if (!kept && c.anchor.image) {
+			if (c.anchor.hunkId !== undefined) throw invalidParams("a comment on a picture has no hunkId");
+			anchor.image = checkReviewImage(c.anchor.image, guide, c.anchor.groupId);
+		}
+		const crop = kept ? kept.crop : c.crop && anchor.image ? store([c.crop])[0] : undefined;
 		const comment: ReviewComment = {
 			id: c.id,
-			anchor: { ...c.anchor },
+			anchor,
 			text,
 			createdAt: existing?.createdAt ?? next.updatedAt,
 			guideHead: existing?.guideHead ?? guide.head,
+			...(crop ? { crop } : {}),
 		};
 		if (i >= 0) next.comments[i] = comment;
 		else next.comments.push(comment);
@@ -468,6 +504,11 @@ export function applyChanges(
 		if (text.length > COMMENT_MAX) throw invalidParams(`comment text is longer than ${COMMENT_MAX} characters`);
 		if (text) next.summary = params.summary;
 		else delete next.summary;
+	}
+	if (params.summaryImages !== undefined) {
+		const images = store(params.summaryImages);
+		if (images.length > 0) next.summaryImages = images;
+		else delete next.summaryImages;
 	}
 	if (params.collapse) {
 		const { commentId, collapsed } = params.collapse;

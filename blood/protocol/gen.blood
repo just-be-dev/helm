@@ -1081,6 +1081,7 @@ namespace helm.protocol
     pub start_line: Option<u32> = .None
     pub end_line: Option<u32> = .None
     pub side: Option<str> = .None
+    pub image: Option<ReviewImageMark> = .None
 }
 
 /// `ReviewAnswered`.
@@ -1101,6 +1102,7 @@ namespace helm.protocol
     pub replies: Vec<ReviewCommentReply> = []
     pub guide_head: Option<str> = .None
     pub collapsed: bool = false
+    pub crop: Option<ImageRef> = .None
 }
 
 /// `ReviewCommentReply`.
@@ -1219,6 +1221,17 @@ namespace helm.protocol
     pub lines: Vec<str> = []
 }
 
+/// `ReviewImageMark`.
+@derive(std.Json, Eq, Show) pub struct ReviewImageMark {
+    @std.Json(rename_all: "camelCase") pub src: str = ""
+    pub asset: str = ""
+    pub caption: Option<str> = .None
+    pub width: u32 = 0
+    pub height: u32 = 0
+    pub point: Option<ImagePoint> = .None
+    pub r#region: Option<ImageRegion> = .None
+}
+
 /// `ReviewLineNote`.
 @derive(std.Json, Eq, Show) pub struct ReviewLineNote {
     @std.Json(rename_all: "camelCase") pub line: u32 = 0
@@ -1283,6 +1296,7 @@ namespace helm.protocol
     pub comments: Vec<ReviewComment> = []
     pub verdict: Option<ReviewVerdict> = .None
     pub summary: Option<str> = .None
+    pub summary_images: Vec<ImageRef> = []
     pub updated_at: str = ""
 }
 

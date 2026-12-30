@@ -990,6 +990,8 @@ export const ThreadSendParams = MutableStruct({
 	thinking: Schema.optionalKey(ThinkingLevel),
 	/** Default `queue`. */
 	mode: Schema.optionalKey(DeliveryMode),
+	/** Images that go with the text (as in `agent.send`); not from an agent. */
+	images: Schema.optionalKey(Schema.mutable(Schema.Array(ImageAttachment))),
 }).annotate({ identifier: "ThreadSendParams" });
 export interface ThreadSendParams extends Schema.Schema.Type<typeof ThreadSendParams> {}
 export const ThreadSendResult = MutableStruct({

@@ -4051,6 +4051,12 @@
 				},
 				"mode": {
 					"$ref": "#/$defs/DeliveryMode"
+				},
+				"images": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/ImageAttachment"
+					}
 				}
 			},
 			"required": [
@@ -12715,6 +12721,39 @@
 			],
 			"additionalProperties": true
 		},
+		"ReviewImageMark": {
+			"type": "object",
+			"properties": {
+				"src": {
+					"type": "string"
+				},
+				"asset": {
+					"type": "string"
+				},
+				"caption": {
+					"type": "string"
+				},
+				"width": {
+					"type": "number"
+				},
+				"height": {
+					"type": "number"
+				},
+				"point": {
+					"$ref": "#/$defs/ImagePoint"
+				},
+				"region": {
+					"$ref": "#/$defs/ImageRegion"
+				}
+			},
+			"required": [
+				"src",
+				"asset",
+				"width",
+				"height"
+			],
+			"additionalProperties": true
+		},
 		"ReviewAnchor": {
 			"type": "object",
 			"properties": {
@@ -12736,6 +12775,9 @@
 						"old",
 						"new"
 					]
+				},
+				"image": {
+					"$ref": "#/$defs/ReviewImageMark"
 				}
 			},
 			"additionalProperties": true
@@ -12797,6 +12839,9 @@
 				},
 				"collapsed": {
 					"type": "boolean"
+				},
+				"crop": {
+					"$ref": "#/$defs/ImageRef"
 				}
 			},
 			"required": [
@@ -13800,6 +13845,12 @@
 				"summary": {
 					"type": "string"
 				},
+				"summaryImages": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/ImageRef"
+					}
+				},
 				"updatedAt": {
 					"type": "string"
 				}
@@ -14062,6 +14113,9 @@
 				},
 				"text": {
 					"type": "string"
+				},
+				"crop": {
+					"$ref": "#/$defs/ImageAttachment"
 				}
 			},
 			"required": [
@@ -14110,6 +14164,12 @@
 				},
 				"summary": {
 					"type": "string"
+				},
+				"summaryImages": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/ImageAttachment"
+					}
 				},
 				"collapse": {
 					"$ref": "#/$defs/ReviewCollapse"
