@@ -888,6 +888,8 @@ only node ids on the allowlist, which lives in memory and helmd sets at every st
 Other connections are refused before a byte is read; peers can read blobs, never push them. The
 sidecar starts lazily, once the home has a state remote (or on the first send or accept), and
 helmd publishes its node id in this machine's record (`machine.json`, then the state repo).
+When the binary can't be started at all (missing, not executable), sends and accepts fail at once
+with the reason, also between attempts, while the restarts go on.
 helmd running from a checkout builds the binary itself (`mise run sidecar:build`, the Rust
 toolchain mise pins) when it is missing or older than `sidecar/`'s sources, as after an
 auto-update pull, and restarts the sidecar once no fetch runs; a failed build is retried after

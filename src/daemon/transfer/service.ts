@@ -655,7 +655,9 @@ export class TransferService {
 			this.allowed = "";
 			await old.stop();
 		}
-		this.ensureSidecar();
+		// A sidecar whose first start failed may have come up since: `ensureSidecar` waits for one only once.
+		const nodeId = this.ensureSidecar()?.nodeId();
+		if (nodeId) this.publishNodeId(nodeId);
 		await this.refreshAllowlist();
 		for (const entry of Object.values(this.ledger.transfers)) {
 			if (entry.direction !== "out" || !entry.queued) continue;

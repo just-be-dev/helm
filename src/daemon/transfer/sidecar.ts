@@ -47,7 +47,10 @@ export interface SidecarStatus {
 
 /** The sidecar as the transfer service uses it; tests pass a fake. */
 export interface Sidecar {
-	/** Resolves once the sidecar is up (its node id). Rejects when it cannot start. */
+	/**
+	 * Resolves once the sidecar is up (its node id). Rejects at once when it cannot be started, also
+	 * between attempts; a later call may succeed, as restarts go on.
+	 */
 	ready(): Promise<string>;
 	/** The node id once known. */
 	nodeId(): string | undefined;
@@ -109,6 +112,8 @@ export class ProcessSidecar implements Sidecar {
 	private nextId = 1;
 	private id: string | undefined;
 	private why = "starting";
+	/** Why the last attempt could not even be started; unset again by the next attempt. */
+	private startError: Error | undefined;
 	private stopped = false;
 	private backoffMs = 1_000;
 	private restartTimer: NodeJS.Timeout | undefined;
@@ -127,6 +132,7 @@ export class ProcessSidecar implements Sidecar {
 	ready(): Promise<string> {
 		if (this.id && this.child) return Promise.resolve(this.id);
 		if (this.stopped) return Promise.reject(new Error("helm-iroh stopped"));
+		if (this.startError) return Promise.reject(this.startError);
 		return new Promise((resolve, reject) => this.waiters.push({ resolve, reject }));
 	}
 
@@ -140,9 +146,22 @@ export class ProcessSidecar implements Sidecar {
 
 	private spawn(): void {
 		const args = ["--dir", this.options.dir, ...(this.options.local ? ["--local"] : [])];
-		const child = spawn(this.options.binary, args, { stdio: ["pipe", "pipe", "pipe"] });
-		this.child = child;
 		this.why = "starting";
+		this.startError = undefined;
+		let child: ChildProcessWithoutNullStreams;
+		try {
+			child = spawn(this.options.binary, args, { stdio: ["pipe", "pipe", "pipe"] });
+		} catch (error) {
+			// Not a program for this machine (ENOEXEC): thrown, not emitted.
+			this.startFailed(error as Error);
+			return;
+		}
+		if (child.pid === undefined) {
+			// Never started (ENOENT, EACCES): `error` follows and no `exit`, so it is never `this.child`.
+			child.once("error", (error) => this.startFailed(error));
+			return;
+		}
+		this.child = child;
 		const lines = new LineReader((line) => this.onLine(line));
 		child.stdout.on("data", (chunk: Buffer) => lines.push(chunk));
 		let stderr = "";
@@ -151,10 +170,8 @@ export class ProcessSidecar implements Sidecar {
 			const text = chunk.toString("utf8").trim();
 			if (text) this.options.log.debug(`helm-iroh: ${text.slice(0, 500)}`);
 		});
-		child.on("error", (error) => {
-			this.why = `cannot start helm-iroh: ${error.message}`;
-			this.options.log.warn(this.why);
-		});
+		// It runs, so this is not a failed start (a signal that could not be sent); its exit is handled below.
+		child.on("error", (error) => this.options.log.warn(`helm-iroh: ${error.message}`));
 		// Without a listener a write to a sidecar that is gone (EPIPE) would stop helmd. Its exit, below,
 		// fails what waits; one that lives on but no longer reads is ended, or its requests wait forever.
 		child.stdin.on("error", (error) => {
@@ -183,15 +200,29 @@ export class ProcessSidecar implements Sidecar {
 			child.once("close", fail);
 			if (this.stopped) return;
 			if (this.why === "starting" || this.why === "ready") this.why = error.message;
-			if (this.options.restart === false) return;
-			this.options.log.warn(`${error.message}; restarting in ${Math.round(this.backoffMs / 1000)}s`);
-			this.restartTimer = setTimeout(() => {
-				this.restartTimer = undefined;
-				if (!this.stopped) this.spawn();
-			}, this.backoffMs);
-			this.restartTimer.unref();
-			this.backoffMs = Math.min(this.backoffMs * 2, MAX_BACKOFF_MS);
+			this.scheduleRestart(error.message);
 		});
+	}
+
+	/** There is no process, so no exit will come: fail what waits now, and try again later. */
+	private startFailed(cause: Error): void {
+		if (this.stopped) return;
+		const error = new Error(`cannot start helm-iroh: ${cause.message}`);
+		this.startError = error;
+		this.why = error.message;
+		for (const w of this.waiters.splice(0)) w.reject(error);
+		this.scheduleRestart(error.message);
+	}
+
+	private scheduleRestart(reason: string): void {
+		if (this.options.restart === false) return;
+		this.options.log.warn(`${reason}; restarting in ${Math.round(this.backoffMs / 1000)}s`);
+		this.restartTimer = setTimeout(() => {
+			this.restartTimer = undefined;
+			if (!this.stopped) this.spawn();
+		}, this.backoffMs);
+		this.restartTimer.unref();
+		this.backoffMs = Math.min(this.backoffMs * 2, MAX_BACKOFF_MS);
 	}
 
 	private onLine(line: string): void {
