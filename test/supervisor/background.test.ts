@@ -122,7 +122,11 @@ test("a result wakes a sleeping thread once, and its report is held until then",
 	const mine = activity.threads.find((x) => x.threadId === s.threadId);
 	assert.equal(mine?.doing, "waiting on the thing");
 	assert.equal(mine?.background?.length, 1);
-	const read = await s.h.client.request("background.read", { threadId: s.threadId, id: b.id });
+	// `background.start` answers once the wrapper runs, which may be before the command printed.
+	const read = await waitFor(async () => {
+		const r = await s.h.client.request("background.read", { threadId: s.threadId, id: b.id });
+		return r.output !== "" && r;
+	});
 	assert.equal(read.running, true);
 	assert.equal(read.output, "hello");
 
