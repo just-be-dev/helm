@@ -47,6 +47,8 @@ export interface HelmPaths {
 	dispatchSessions: string;
 	/** `agents/` (`agents/` before the agents rename, `migrate-agents.ts`). */
 	agentsDir: string;
+	/** Directories of deleted agents (`<id>-<time>/`). */
+	deletedDir: string;
 	worktreesDir: string;
 	/** Session files of helmd's activity-summary calls (`models.activity`), kept a day for the usage ledger. */
 	activitySessions: string;
@@ -58,6 +60,8 @@ export interface AgentPaths {
 	dir: string;
 	agentJson: string;
 	schedules: string;
+	/** The highest task and thread number ever given out (`HelmStore.allocateIds`). */
+	idsJson: string;
 	/** Needs-you items that left the open list (`NeedsYouRecord`), newest last. */
 	needsYouHistory: string;
 	drive: string;
@@ -189,6 +193,7 @@ export function helmPaths(home: string = resolveHelmHome(), env: NodeJS.ProcessE
 		dispatchDir,
 		dispatchSessions: join(dispatchDir, "sessions"),
 		agentsDir: join(home, AGENTS_DIR),
+		deletedDir: join(home, "deleted"),
 		worktreesDir: join(home, "worktrees"),
 		attachments: join(home, "attachments"),
 		activitySessions: join(home, "activity", "sessions"),
@@ -202,6 +207,7 @@ export function agentPaths(paths: HelmPaths, agentId: string): AgentPaths {
 		dir,
 		agentJson: join(dir, AGENT_JSON),
 		schedules: join(dir, "schedules.json"),
+		idsJson: join(dir, "ids.json"),
 		needsYouHistory: join(dir, "needs-you-history.json"),
 		drive,
 		agentsMd: join(drive, "AGENTS.md"),

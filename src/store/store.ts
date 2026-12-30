@@ -8,6 +8,7 @@ import { existsSync, readdirSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
 import * as Schema from "effect/Schema";
 import { hasFormerAlias } from "../protocol/agent-names.ts";
+import { ErrorCode, HelmError } from "../protocol/errors.ts";
 import type {
 	Agent,
 	AgentAvatar,
@@ -61,6 +62,9 @@ import { DRIVE_TEMPLATE_FILES, renderDriveTemplates } from "./templates.ts";
 /** `needs-you-history.json`: records are checked one by one, so one bad record does not drop the rest. */
 const NeedsYouHistoryFile = Schema.Struct({ records: Schema.optionalKey(Schema.Array(Schema.Unknown)) });
 
+/** `ids.json`: the highest task and thread number the agent ever gave out. */
+const IdsFile = Schema.Struct({ last: Schema.Finite });
+
 export function emptyUsage(): ThreadUsage {
 	return { turns: 0, inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, costUsd: 0 };
 }
@@ -111,6 +115,11 @@ export function numberedIdPrefix(id: string): string | undefined {
 	return /^(.+)-\d+$/.exec(id)?.[1];
 }
 
+/** The task or thread id a record or session file is named after (`helm-12.json`), or undefined. */
+function idOfFile(file: string): string | undefined {
+	return /^(.+-\d+)\.jsonl?$/.exec(file)?.[1];
+}
+
 function listDir(path: string): string[] {
 	try {
 		return readdirSync(path);
@@ -118,6 +127,24 @@ function listDir(path: string): string[] {
 		if (isNotFound(error)) return [];
 		throw error;
 	}
+}
+
+function idTaken(what: "task" | "thread", id: string): HelmError {
+	return new HelmError(ErrorCode.Conflict, `${what} id ${id} is already taken by another ${what}; nothing was saved`);
+}
+
+/**
+ * Throw unless `next` is a new version of the stored record: the same agent and creation time. With
+ * nothing loaded under the id, a file at `path` is a record that did not load; it is kept too.
+ */
+function checkSameRecord(
+	what: "task" | "thread",
+	stored: Task | Thread | undefined,
+	next: Task | Thread,
+	path: string,
+): void {
+	const same = stored ? stored.agentId === next.agentId && stored.createdAt === next.createdAt : !existsSync(path);
+	if (!same) throw idTaken(what, next.id);
 }
 
 export interface StoreLoadIssue {
@@ -130,6 +157,10 @@ export class HelmStore {
 	private readonly agents = new Map<string, Agent>();
 	private readonly threads = new Map<string, Thread>();
 	private readonly tasks = new Map<string, Task>();
+	/** Per agent, the highest task and thread number given out or found on disk; it never goes down. */
+	private readonly lastIds = new Map<string, number>();
+	/** Task and thread ids of deleted agents: a new agent of the same name does not use them again. */
+	private readonly retiredIds = new Set<string>();
 	private readonly digests = new Map<string, Digest>();
 	private readonly avatars = new Map<string, AgentAvatar>();
 	/** Per agent, oldest first; at most `NEEDS_YOU_HISTORY_MAX` each. */
@@ -155,6 +186,8 @@ export class HelmStore {
 		this.needsHistory.clear();
 		this.loadIssues.length = 0;
 		for (const id of listDir(this.paths.agentsDir)) this.loadAgentRecords(id);
+		for (const dir of listDir(this.paths.deletedDir).filter((d) => !d.startsWith(".")))
+			for (const id of this.idsUnder(join(this.paths.deletedDir, dir))) this.retiredIds.add(id);
 		this.backfillTasks();
 	}
 
@@ -196,6 +229,16 @@ export class HelmStore {
 			const task = this.tryLoad(TaskSchema, join(cp.tasksDir, file), (raw) => ({ blockedBy: [], ...raw }));
 			if (task) this.tasks.set(task.id, task);
 		}
+		let last = Math.max(this.lastIds.get(agent.id) ?? 0, this.tryLoad(IdsFile, cp.idsJson)?.last ?? 0);
+		for (const used of this.idsUnder(cp.dir)) last = Math.max(last, idNumber(used));
+		this.lastIds.set(agent.id, last);
+	}
+
+	/** The task and thread ids that have a file in an agent's directory, also files that do not load. */
+	private idsUnder(agentDir: string): string[] {
+		return ["tasks", "threads", "sessions"].flatMap((sub) =>
+			listDir(join(agentDir, sub)).flatMap((file) => idOfFile(file) ?? []),
+		);
 	}
 
 	/**
@@ -222,7 +265,7 @@ export class HelmStore {
 			if (thread.kind) task.kind = thread.kind;
 			if (archived) task.endedAt = thread.archivedAt ?? thread.updatedAt;
 			try {
-				this.saveTask(task);
+				this.createTask(task);
 			} catch (error) {
 				this.loadIssues.push({
 					path: taskJsonPath(this.paths, task.agentId, task.id),
@@ -359,6 +402,9 @@ export class HelmStore {
 
 	/** Remove the agent's directory (Drive, threads, sessions). Worktrees are not touched. */
 	deleteAgent(agentId: string): void {
+		for (const records of [this.threads.values(), this.tasks.values()])
+			for (const r of records) if (r.agentId === agentId && numberedIdPrefix(r.id)) this.retiredIds.add(r.id);
+		this.lastIds.delete(agentId);
 		rmSync(this.agentPaths(agentId).dir, { recursive: true, force: true });
 		this.agents.delete(agentId);
 		this.digests.delete(agentId);
@@ -440,21 +486,28 @@ export class HelmStore {
 	}
 
 	/**
-	 * The next `count` task (and thread) ids for an agent: `<prefix>-<n>` (`idPrefixFor`), n
-	 * counting on from the highest number its threads and tasks use under any prefix, so a rename
-	 * keeps one counter (plato-156, then telos-157). A task's thread gets the task's id, so they
-	 * share one space. A number some other record already holds under that prefix is skipped.
+	 * Reserve the next `count` task (and thread) ids for an agent: `<prefix>-<n>` (`idPrefixFor`), n
+	 * counting on from the highest number it ever gave out under any prefix, so a rename keeps one
+	 * counter (plato-156, then telos-157). A task's thread gets the task's id, so they share one
+	 * space. A number some other record already holds under that prefix is skipped, and so is a
+	 * deleted agent's.
+	 *
+	 * The counter is saved (`ids.json`) before the ids are returned, so the caller may take its time
+	 * to save the record (`thread.start` asks git first): no other call gets the same id, also after a
+	 * restart. An id that is never used leaves a gap.
 	 */
 	allocateIds(agentId: string, count: number): string[] {
 		const prefix = this.idPrefixFor(agentId);
-		let n = 0;
+		let n = this.lastIds.get(agentId) ?? 0;
 		for (const records of [this.threads.values(), this.tasks.values()])
 			for (const r of records) if (r.agentId === agentId && numberedIdPrefix(r.id)) n = Math.max(n, idNumber(r.id));
 		const ids: string[] = [];
 		while (ids.length < count) {
 			const id = `${prefix}-${++n}`;
-			if (!this.threads.has(id) && !this.tasks.has(id)) ids.push(id);
+			if (!this.threads.has(id) && !this.tasks.has(id) && !this.retiredIds.has(id)) ids.push(id);
 		}
+		writeJsonAtomic(this.agentPaths(agentId).idsJson, { last: n });
+		this.lastIds.set(agentId, n);
 		return ids;
 	}
 
@@ -481,8 +534,17 @@ export class HelmStore {
 		return this.tasks.get(taskId);
 	}
 
+	/** Save a new task; refused (`Conflict`) when its id is taken. */
+	createTask(task: Task): Task {
+		if (this.tasks.has(task.id)) throw idTaken("task", task.id);
+		return this.saveTask(task);
+	}
+
+	/** Save a task. Refused (`Conflict`) when that would overwrite a different task with the same id. */
 	saveTask(task: Task): Task {
-		writeJsonAtomic(taskJsonPath(this.paths, task.agentId, task.id), task);
+		const path = taskJsonPath(this.paths, task.agentId, task.id);
+		checkSameRecord("task", this.tasks.get(task.id), task, path);
+		writeJsonAtomic(path, task);
 		this.tasks.set(task.id, task);
 		return task;
 	}
@@ -515,8 +577,17 @@ export class HelmStore {
 		return threadSessionPath(this.paths, agentId, threadId);
 	}
 
+	/** Save a new thread; refused (`Conflict`) when its id is taken. */
+	createThread(thread: Thread): Thread {
+		if (this.threads.has(thread.id)) throw idTaken("thread", thread.id);
+		return this.saveThread(thread);
+	}
+
+	/** Save a thread. Refused (`Conflict`) when that would overwrite a different thread with the same id. */
 	saveThread(thread: Thread): Thread {
-		writeJsonAtomic(threadJsonPath(this.paths, thread.agentId, thread.id), thread);
+		const path = threadJsonPath(this.paths, thread.agentId, thread.id);
+		checkSameRecord("thread", this.threads.get(thread.id), thread, path);
+		writeJsonAtomic(path, thread);
 		this.threads.set(thread.id, thread);
 		return thread;
 	}

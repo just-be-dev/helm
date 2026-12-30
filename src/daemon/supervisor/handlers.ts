@@ -871,7 +871,7 @@ export function registerSupervisorHandlers(ctx: DaemonContext, parts: Supervisor
 		}
 		// Threads are archived, never deleted: the agent's directory (Drive, threads, sessions)
 		// moves to ~/.helm/deleted/<id>-<time>/.
-		const deletedDir = join(ctx.paths.home, "deleted");
+		const { deletedDir } = ctx.paths;
 		mkdirSync(deletedDir, { recursive: true });
 		const target = join(deletedDir, `${agent.id}-${now.replace(/[:.]/g, "-")}`);
 		try {
@@ -1284,7 +1284,7 @@ export function registerSupervisorHandlers(ctx: DaemonContext, parts: Supervisor
 				created.worktree = worktree;
 				created.worktreePending = now;
 			}
-			store.saveThread(created);
+			store.createThread(created);
 			ctx.publish({ type: "thread.created", agentId: agent.id, threadId: id, thread: created });
 			if (params.needsUserAck !== undefined && typeof params.needsUserAck !== "boolean")
 				throw invalidParams("needsUserAck must be true or false");

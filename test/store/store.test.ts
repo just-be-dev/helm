@@ -1,8 +1,16 @@
 import assert from "node:assert/strict";
-import { appendFileSync, existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
-import { type Agent, NEEDS_YOU_HISTORY_MAX, type NeedsYouRecord, type Thread } from "../../src/protocol/index.ts";
+import {
+	type Agent,
+	ErrorCode,
+	type HelmError,
+	NEEDS_YOU_HISTORY_MAX,
+	type NeedsYouRecord,
+	type Task,
+	type Thread,
+} from "../../src/protocol/index.ts";
 import { fnv1a64, MAX_SOCKET_PATH_BYTES, shortSocketDir, socketPath } from "../../src/store/paths.ts";
 import {
 	agentThreadId,
@@ -88,6 +96,57 @@ describe("HelmStore", () => {
 		({ home, cleanup } = tempHome());
 	});
 	afterEach(() => cleanup());
+
+	it("reserves ids before anything is saved, across a restart, and never goes back", () => {
+		const paths = helmPaths(home, testEnv(home));
+		const store = new HelmStore(paths);
+		store.createAgent(makeAgent("board"));
+		assert.deepEqual(store.allocateIds("board", 2), ["board-1", "board-2"]);
+		assert.equal(store.allocateThreadId("board"), "board-3");
+		assert.equal(new HelmStore(paths).allocateTaskId("board"), "board-4");
+		store.reloadAgent("board");
+		assert.equal(store.allocateTaskId("board"), "board-5");
+		// A home from before ids.json, or one that lost it: the files count, also one that does not load.
+		const cp = store.agentPaths("board");
+		mkdirSync(cp.tasksDir, { recursive: true });
+		writeFileSync(join(cp.tasksDir, "board-9.json"), "{ torn");
+		writeFileSync(cp.idsJson, "{ torn");
+		assert.equal(new HelmStore(paths).allocateTaskId("board"), "board-10");
+	});
+
+	it("refuses to save over a different record with the same id", () => {
+		const paths = helmPaths(home, testEnv(home));
+		const store = new HelmStore(paths);
+		store.createAgent(makeAgent("board"));
+		const taken = (e: HelmError) => e.code === ErrorCode.Conflict;
+		const first = store.createThread(makeThread(store, "board", "board-1"));
+		const other = { ...first, name: "other", createdAt: "2030-01-01T00:00:00.000Z" };
+		assert.throws(() => store.createThread(first), taken);
+		assert.throws(() => store.saveThread(other), taken);
+		assert.equal(store.updateThread("board-1", { name: "renamed" }).name, "renamed");
+
+		const time = "2026-12-29T21:51:11.891Z";
+		const task: Task = {
+			id: "board-2",
+			agentId: "board",
+			title: "First",
+			brief: "b",
+			status: "pending",
+			blockedBy: [],
+			createdBy: "agent",
+			createdAt: time,
+			updatedAt: time,
+		};
+		store.createTask(task);
+		assert.throws(() => store.createTask({ ...task, title: "Second" }), taken);
+		assert.throws(() => store.saveTask({ ...task, title: "Second", createdAt: "2026-12-29T21:51:12.006Z" }), taken);
+		assert.equal(new HelmStore(paths).getTask("board-2")?.title, "First");
+		// A file that does not load is not overwritten either.
+		const torn = join(store.agentPaths("board").tasksDir, "board-3.json");
+		writeFileSync(torn, "{ torn");
+		assert.throws(() => new HelmStore(paths).createTask({ ...task, id: "board-3" }), taken);
+		assert.equal(readFileSync(torn, "utf8"), "{ torn");
+	});
 
 	it("creates an agent with its Drive and template files, and reloads from disk", () => {
 		const store = new HelmStore(helmPaths(home, testEnv(home)));

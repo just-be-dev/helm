@@ -132,8 +132,8 @@ stateDiagram-v2
   tests fail. A dependent that starts from an unmerged or unaccepted branch builds on sand.
   Only `done` unblocks. A `cancelled` blocker keeps its dependents blocked, and helmd tells the
   agent to re-plan.
-- **Ids.** `allocateTaskId` = the highest integer suffix over the agent's tasks *and* thread
-  threads, plus one. Ids keep their current shape
+- **Ids.** `allocateTaskId` = one more than the highest number the agent ever gave out to a task or
+  thread, reserved when it is chosen (`ids.json`, `docs/DESIGN.md` "Thread ids"). Ids keep their current shape
   (`<agent>-<n>`), so `THREAD_ID` in `src/daemon/work/summarize.ts:197`, mention parsing and the
   app's chips need no change. Tasks are never deleted (cancel instead).
 

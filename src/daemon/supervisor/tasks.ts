@@ -293,7 +293,8 @@ export class Tasks {
 		if (agent.state === "archived") throw invalidState(`agent ${agent.id} is archived`);
 		if (!Array.isArray(items) || items.length === 0) throw invalidParams("tasks must be a non-empty list");
 		if (items.length > TASK_PLAN_MAX) throw invalidParams(`at most ${TASK_PLAN_MAX} tasks per plan`);
-		// Ids first, so keys resolve (the prefix is the agent's current name: `Store.allocateIds`).
+		// Ids first, so keys resolve (the prefix is the agent's current name: `Store.allocateIds`). A
+		// plan refused below leaves its numbers unused.
 		const ids = this.store.allocateIds(agent.id, items.length);
 		const keys: Record<string, string> = {};
 		items.forEach((item, i) => {
@@ -342,7 +343,7 @@ export class Tasks {
 		});
 		this.checkAcyclic(agent.id, new Map(tasks.map((t) => [t.id, t.blockedBy])));
 		const { ready } = await this.readyAfter(agent.id, () => {
-			for (const task of tasks) this.store.saveTask(task);
+			for (const task of tasks) this.store.createTask(task);
 		});
 		this.changed(agent.id, tasks, ready, by === "agent" ? "agent" : "user");
 		return { tasks, ready, keys };
@@ -517,7 +518,7 @@ export class Tasks {
 			};
 			if (thread.kind) task.kind = thread.kind;
 			if (needsUserAck !== undefined) task.needsUserAck = needsUserAck;
-			this.store.saveTask(task);
+			this.store.createTask(task);
 		}
 		this.publish(thread.agentId, [task], []);
 		if (by === "user" && existing)

@@ -135,6 +135,7 @@ normal session files, `helm open <thread>` can hand one to an interactive Pi.
   dispatch/sessions/          session dir of Orchestrator (`pi --session-dir`)
   agents/<slug>/
     agent.json            id, name, alias, purpose, project dir, models, limits, state
+    ids.json                the highest task and thread number given out (see Thread ids)
     schedules.json          the agent's schedules (WP1 addition: the scheduler needs them on disk)
     needs-you-history.json  how needs-you items ended (`NeedsYouRecord`, newest 200; see Answering needs-you items)
     drive/
@@ -179,7 +180,13 @@ corrections and the decisions `routing.correct` looks up stay). `run/helmd.log` 
 O_APPEND descriptor on that file (`ensureDaemon`), which a rename would point at the archive.
 
 Thread ids: threads are `<agent-slug>-<n>` (`board-12`); an agent's own thread is
-`<agent-slug>-agent`. The Drive's `AGENTS.md`, `THREADS.md`, and `NOTES.md` are created from
+`<agent-slug>-agent`. A task has its thread's id. An id is never given out twice: `Store.allocateIds`
+saves the agent's counter (`ids.json`) before it returns, because `thread.start` asks git about the
+repository between choosing the id and saving the thread, and a `task.plan` may run meanwhile. The
+counter starts from the files in `tasks/`, `threads/` and `sessions/` when it is missing or behind,
+also those that do not load. Ids in `deleted/` are skipped, so a new agent with a deleted one's name
+does not repeat them. A refused start or plan leaves a gap. The store refuses (`Conflict`) to save a
+task or thread over a different one with the same id. The Drive's `AGENTS.md`, `THREADS.md`, and `NOTES.md` are created from
 the templates in `src/extension/agent/templates/` (`{{name}}`, `{{purpose}}`) and never
 overwritten afterwards. *WP9:* `AGENTS.md` no longer copies the thread model table: models are the
 agent's settings (`agent.json`, stated in its system prompt every run, changed with

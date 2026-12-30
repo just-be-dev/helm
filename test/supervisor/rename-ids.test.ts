@@ -124,7 +124,8 @@ describe("task and thread ids after a rename", () => {
 		assert.equal(h.ctx.store.idPrefixFor("plato"), "socrates");
 		const agent = await h.child("agent", "plato-agent");
 		await agent.request("task.plan", { tasks: [{ title: "T", brief: "b" }] });
-		assert.ok(h.ctx.store.getTask("socrates-1"));
+		// Number 1 was reserved above (plato-1), so it is not given out again.
+		assert.ok(h.ctx.store.getTask("socrates-2"));
 		// A new agent named Socrates later does not get the id "socrates": its ids would mix with these.
 		await h.client.request("agent.rename", { agentId: "plato", name: "Aristotle" });
 		const { agent: created } = await h.client.request("agent.create", { name: "Socrates", purpose: "p" });
