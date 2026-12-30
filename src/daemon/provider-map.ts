@@ -30,8 +30,11 @@ import {
 } from "../store/profiles.ts";
 import type { Logger } from "./log.ts";
 
-/** Runs `pi --list-models` and returns its stdout. */
-export type ListPiModels = (childEnv?: Record<string, string>) => Promise<string>;
+/** Runs `pi --list-models` and returns its stdout. An abort of `signal` ends it; it settles once Pi is gone. */
+export type ListPiModels = (childEnv?: Record<string, string>, signal?: AbortSignal) => Promise<string>;
+
+/** How long an aborted `pi --list-models` gets after SIGTERM before SIGKILL. */
+const KILL_AFTER_MS = 2000;
 
 /** An API key the plugin would use without a login. Emptied in children: an account login never falls back to a key. */
 const PLUGIN_KEY_ENV = "PI_SUB_ANTHROPIC_API_KEY";
@@ -51,18 +54,34 @@ export interface ProviderMapperOptions {
 
 const defaultListModels =
 	(env: NodeJS.ProcessEnv): ListPiModels =>
-	(childEnv = {}) =>
+	(childEnv = {}, signal) =>
 		new Promise((resolve, reject) => {
+			if (signal?.aborted) {
+				reject(new Error("cancelled"));
+				return;
+			}
 			const plugin = claudePluginPath(env);
-			execFile(
+			let killTimer: NodeJS.Timeout | undefined;
+			// Not execFile's own `signal`: that calls back at once, while Pi may still be writing.
+			const onAbort = () => {
+				child.kill("SIGTERM");
+				killTimer = setTimeout(() => child.kill("SIGKILL"), KILL_AFTER_MS);
+				// Something Pi started may hold these open; the callback waits for them.
+				child.stdout?.destroy();
+				child.stderr?.destroy();
+			};
+			const child = execFile(
 				env[ENV.piBin] ?? "pi",
 				["--list-models", ...(plugin ? ["-e", plugin] : [])],
 				{ env: { ...env, ...childEnv, PI_OFFLINE: "1" }, timeout: 60_000, maxBuffer: 16 * 1024 * 1024 },
 				(error, stdout, stderr) => {
+					clearTimeout(killTimer);
+					signal?.removeEventListener("abort", onAbort);
 					if (error) reject(new Error(String(stderr).trim() || error.message));
 					else resolve(String(stdout));
 				},
 			);
+			signal?.addEventListener("abort", onAbort, { once: true });
 		});
 
 export class ProviderMapper {
@@ -72,10 +91,17 @@ export class ProviderMapper {
 	/** Provider sets a list was asked for. */
 	private readonly refreshed = new Set<string>();
 	private refreshing: Promise<void> | undefined;
+	private readonly closing = new AbortController();
 
 	constructor(options: ProviderMapperOptions) {
 		this.options = options;
 		this.available = readPiModelsCache(options.cachePath);
+	}
+
+	/** helmd stops: end a running refresh and wait for it, so nothing is written after the shutdown. */
+	async dispose(): Promise<void> {
+		this.closing.abort();
+		await this.refreshing;
 	}
 
 	map(): ProviderMap {
@@ -87,6 +113,8 @@ export class ProviderMapper {
 	 * the child being started (its Pi directory in `childEnv`), default this machine's own login's.
 	 */
 	refresh(map?: ProviderMap, childEnv?: Record<string, string>): Promise<void> {
+		const { signal } = this.closing;
+		if (signal.aborted) return Promise.resolve();
 		const own = map ?? profileProviderMap(this.options.paths, undefined, this.map(), this.env);
 		const targets = [...new Set(Object.values(own.providers ?? {}))].sort();
 		if (targets.length === 0) return Promise.resolve();
@@ -96,8 +124,9 @@ export class ProviderMapper {
 		if (this.refreshing) return this.refreshing;
 		this.refreshed.add(key);
 		const list = this.options.listModels ?? defaultListModels(this.env);
-		this.refreshing = list(dir ? { [PI_AGENT_DIR_ENV]: dir } : undefined)
+		this.refreshing = list(dir ? { [PI_AGENT_DIR_ENV]: dir } : undefined, signal)
 			.then((stdout) => {
+				if (signal.aborted) return;
 				const listed = parsePiModelTable(stdout);
 				const providers = new Set(listed.map((m) => m.provider));
 				// Another profile's list may have named providers this one has no login for.
@@ -108,6 +137,7 @@ export class ProviderMapper {
 				writePiModelsCache(this.options.cachePath, models, (this.options.now?.() ?? new Date()).toISOString());
 			})
 			.catch((error: unknown) => {
+				if (signal.aborted) return;
 				this.refreshed.delete(key);
 				this.options.log.warn(`provider map: pi --list-models failed: ${(error as Error).message}`);
 			})

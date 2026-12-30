@@ -82,6 +82,32 @@ test("explainModelError names the provider and the per-machine fix", () => {
 	assert.equal(explainModelError("rate limited", "anthropic"), "rate limited");
 });
 
+test("a shutdown ends a running model list and waits for it: nothing is written afterwards", async () => {
+	const { home, cleanup } = tempHome();
+	const paths = helmPaths(home);
+	writeFileSync(paths.configLocal, JSON.stringify({ providers: { anthropic: "pi-sub-anthropic" } }));
+	const pi = join(home, "pi");
+	const pidFile = join(home, "pid");
+	writeFileSync(pi, `#!/bin/sh\necho $$ > '${pidFile}'\nsleep 20\n`, { mode: 0o755 });
+	const env = {
+		...testEnv(home),
+		HELM_PI_BIN: pi,
+		PI_CODING_AGENT_DIR: fakeClaudePlugin(join(home, "pi-agent"), false),
+	};
+	const logger = createMemoryLogger();
+	const daemon = await startDaemon({ home, env, piChildFactory: new FakePiWorld().factory, logger });
+	try {
+		const pid = await waitFor(() => existsSync(pidFile) && Number(readFileSync(pidFile, "utf8")));
+		await daemon.shutdown("test");
+		assert.throws(() => process.kill(pid, 0), { code: "ESRCH" });
+		assert.equal(existsSync(paths.piModelsCache), false);
+		assert.doesNotMatch(JSON.stringify(logger.lines), /list-models failed/);
+	} finally {
+		await daemon.shutdown("test");
+		cleanup();
+	}
+});
+
 test("helmd maps every model role's child through config.local.json; config.json is untouched", async () => {
 	const { home, cleanup } = tempHome();
 	const paths = helmPaths(home);

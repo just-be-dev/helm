@@ -164,7 +164,8 @@ describe("a worktree that takes long to make", () => {
 		const { thread: t } = await start();
 		await waitFor(() => makes().length === 1);
 		await h!.close();
-		assert.equal(alive(makes()[0]!), false, "helmd took its git along");
+		// Killed, it may take a moment to leave the process table. Left running, it would wait for `go` forever.
+		await waitFor(() => !alive(makes()[0]!), 3000, { what: "helmd took its git along" });
 		h = await boot(home, { world: world() });
 		await waitFor(() => makes().length === 2);
 		go();
