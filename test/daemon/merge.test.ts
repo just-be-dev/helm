@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
-import { mainMovesPlugin } from "../../src/daemon/main-moves/index.ts";
+import { mainMovesOf, mainMovesPlugin } from "../../src/daemon/main-moves/index.ts";
 import { type MergePluginOptions, mergePlugin, mergesPath } from "../../src/daemon/merge/index.ts";
 import { reviewPlugin } from "../../src/daemon/review/index.ts";
 import { FakePiWorld } from "../../src/pi-child/fake.ts";
@@ -537,7 +537,15 @@ describe("merge on pick", () => {
 			const child = await h.child("thread", thread.id);
 			const { skeleton } = await child.request("review.skeleton", {});
 			const hunks = skeleton.files.flatMap((f) => f.hunks.map((x) => ({ id: x.id })));
-			const group = { id: "g", title: "G", summary: "s", attention: "judgment", risk: "high", why: "w", hunks } as const;
+			const group = {
+				id: "g",
+				title: "G",
+				summary: "s",
+				attention: "judgment",
+				risk: "high",
+				why: "w",
+				hunks,
+			} as const;
 			const guide = { title: "T", overview: "o", groups: [group] };
 			assert.equal((await child.request("review.submitGuide", { head, guide })).accepted, true);
 			const { itemId } = await h.client.request("digest.needsYou", {
@@ -621,6 +629,20 @@ describe("merge on pick", () => {
 			assert.equal(store.getTask(later as string)?.status, "pending");
 			assert.equal(store.getTask(plain as string)?.status, "pending");
 			await waitFor(() => agentGot().some((t) => /Started .*"Queued"[\s\S]*Ready to start: .*"Later"/.test(t)));
+		});
+
+		it("tells another thread that changed the same file that main moved", async () => {
+			const { id } = await threadOffer();
+			const { thread } = await startThread(h, { agentId: AGENT, name: "Other", task: "go" });
+			await waitFor(() => h.supervisor.thread(thread.id).state === "idle");
+			commit(thread.worktree?.path as string, "mine", { "w.txt": "mine\n" });
+			// Main as it was; after the merge's own look, one more: a move counts once it held for a tick.
+			await mainMovesOf(h.ctx)?.tick();
+			await pick(id);
+			await ended(id);
+			await mainMovesOf(h.ctx)?.tick();
+			const waiting = h.supervisor.pendingFor(thread.id);
+			assert.match([...waiting.inbox, ...waiting.deferred].map((d) => d.text).join("\n"), /main moved: "Merge /);
 		});
 
 		it("does not start one beyond the agent's thread limit", async () => {

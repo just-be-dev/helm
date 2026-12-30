@@ -7,7 +7,7 @@ expect "Board needs you"
 expect no "Merges helm/board/fix-flaky-checkout"
 click button "Pick Merge it"
 expect "Merges helm/board/fix-flaky-checkout at 4be19c0 into main and pushes it."
-click field "Add a note"
+click "Answer"
 type "Squash it"
 expect no "Merges helm/board/fix-flaky-checkout"
 key cmd+a
