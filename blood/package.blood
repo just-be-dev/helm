@@ -37,7 +37,7 @@ Package {
             "URLForApplicationToOpenURL:", "UTF8String", "accessibilityDisplayShouldReduceMotion",
             "activateIgnoringOtherApps:",
             "addGestureRecognizer:", "addItem:", "addObject:", "alloc", "array", "boolForKey:", "class",
-            "class_addMethod", "contentView", "count", "delegate", "deminiaturize:", "dup2", "draggingDestinationWindow", "draggingLocation",
+            "class_addMethod", "contentView", "count", "delegate", "deminiaturize:", "dup2", "setenv", "unsetenv", "draggingDestinationWindow", "draggingLocation",
             "draggingPasteboard", "fileURLWithPath:", "frame", "helm_mac_drag_entered", "helm_mac_drag_left", "helm_mac_drop_wanted",
             "helm_mac_dropped", "helm_mac_reopened", "helmReopen:visible:", "insertItem:atIndex:", "class_getInstanceMethod", "method_exchangeImplementations", "initWithItems:", "initWithTarget:action:", "initWithTitle:action:keyEquivalent:", "isActive",
             "isEqualToString:", "isFlipped", "isKindOfClass:", "itemArray", "itemWithTag:", "locationInView:", "magnification", "mainMenu", "makeKeyAndOrderFront:", "modifierFlags",

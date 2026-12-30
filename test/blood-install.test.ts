@@ -9,6 +9,7 @@ import {
 	readFileSync,
 	realpathSync,
 	rmSync,
+	symlinkSync,
 	writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -18,6 +19,15 @@ import { test } from "node:test";
 const root = new URL("..", import.meta.url).pathname;
 const skip = process.platform !== "darwin" && "macOS only (the installer)";
 
+/** Of what `mise run app:install` gives the script. */
+const TASK = {
+	MISE_PROJECT_ROOT: root,
+	MISE_CONFIG_ROOT: root,
+	MISE_ORIGINAL_CWD: root,
+	MISE_TASK_NAME: "app:install",
+	__MISE_SESSION: "s",
+};
+
 /**
  * A HOME with an older Helm installed (and open, with `open`), a copy of the scripts, and stand-ins for `blood` and
  * for what would reach the user's own apps: `ps`, `open` and `osascript`. Nothing here opens a window.
@@ -26,6 +36,7 @@ function fixture({ blood = "0.0.26", builds = true, ready = true, open = true } 
 	const home = realpathSync(mkdtempSync(join(tmpdir(), "helm-install-")));
 	const checkout = join(home, "checkout");
 	const bin = join(home, "bin");
+	mkdirSync(bin);
 	const file = (path: string, text: string, mode = 0o644): void => {
 		mkdirSync(join(path, ".."), { recursive: true });
 		writeFileSync(path, text);
@@ -33,6 +44,7 @@ function fixture({ blood = "0.0.26", builds = true, ready = true, open = true } 
 	};
 	for (const path of [
 		"scripts",
+		"src/store/mise-env.ts",
 		"blood/package.blood",
 		"blood/fonts",
 		"blood/sample",
@@ -45,6 +57,8 @@ function fixture({ blood = "0.0.26", builds = true, ready = true, open = true } 
 	file(exe, "old\n", 0o755);
 	const log = join(home, "log");
 	const running = join(home, "running");
+	const opened = join(home, "opened");
+	symlinkSync(process.execPath, join(bin, "node"));
 	// This process: the installer reads the arguments of the one it replaces.
 	if (open) writeFileSync(running, String(process.pid));
 	// `blood build … -o <file>` writes a program.
@@ -67,6 +81,7 @@ function fixture({ blood = "0.0.26", builds = true, ready = true, open = true } 
 		join(bin, "open"),
 		`#!/bin/sh
 dir=\${3#RUNE_READY_DIR=}
+env | grep -E '^(MISE_|__MISE_)' >> "${opened}"
 if grep -q old "${exe}"; then pid=103; echo "open old" >> "${log}"; else pid=102; echo "open new" >> "${log}"; fi
 echo $pid > "${running}"
 if [ $pid = 103 ] || ${ready}; then echo "{\\"pid\\":$pid,\\"bundle_id\\":\\"dev.just-be.helm\\"}" > "$dir/dev.just-be.helm.$pid"; fi
@@ -82,12 +97,14 @@ if [ $pid = 103 ] || ${ready}; then echo "{\\"pid\\":$pid,\\"bundle_id\\":\\"dev
 		app,
 		exe,
 		log: () => (existsSync(log) ? readFileSync(log, "utf8").trim().split("\n") : []),
+		/** The `MISE_*` variables that the opened app got. */
+		opened: () => readFileSync(opened, "utf8").trim().split("\n"),
 		isOld: () => readFileSync(exe, "utf8") === "old\n",
 		install: () => {
 			const run = spawnSync("bash", [join(checkout, "scripts/blood-install.sh")], {
 				encoding: "utf8",
 				timeout: 90_000,
-				env: { HOME: home, PATH: `${bin}:/usr/bin:/bin:/usr/sbin`, HELM_CHECK_JOBS: "0" },
+				env: { HOME: home, PATH: `${bin}:/usr/bin:/bin:/usr/sbin`, HELM_CHECK_JOBS: "0", ...TASK, MISE_JOBS: "3" },
 			});
 			return { status: run.status, output: run.stdout + run.stderr };
 		},
@@ -125,6 +142,7 @@ test("an open app is quit, replaced and opened again", { skip }, () => {
 		const run = f.install();
 		assert.equal(run.status, 0, run.output);
 		assert.deepEqual(f.log(), ["quit", "open new"]);
+		assert.deepEqual(f.opened(), ["MISE_JOBS=3"], "the user's own setting, and none of the task's");
 		assert.equal(f.isOld(), false);
 	} finally {
 		f.close();

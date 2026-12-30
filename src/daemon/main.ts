@@ -12,6 +12,7 @@
 import { spawn } from "node:child_process";
 import { closeSync, openSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import { leaveMiseTask } from "../store/mise-env.ts";
 import { DaemonAlreadyRunningError, startDaemon } from "./daemon.ts";
 import { defaultPlugins } from "./plugins.ts";
 
@@ -43,6 +44,8 @@ function startSuccessor(logPath: string, cwd: string): void {
 }
 
 async function main(): Promise<void> {
+	// First: what helmd starts, its successor included, inherits this environment.
+	leaveMiseTask();
 	const foreground = process.argv.includes("--foreground");
 	try {
 		const daemon = await startDaemon({ plugins: defaultPlugins, foreground, handleSignals: true });

@@ -17,6 +17,8 @@ const LEAST: ui.Size = ui.Size { w: 720.0, h: 480.0 }
 const SNAP_TURNS: u64 = 40
 
 pub fn main() -> u8 {
+    // First, and while this is the only thread: all that the app starts inherits its environment.
+    provide { std.sys.Host, helm.mise_env.Environ } { helm.mise_env.leave() }
     provide { ui.WindowHost, std.sys.Host, std.tasks.PoolTasks, ui.desktop.DesktopSys, ui.desktop.Host.Live, helm.crash_log.Stderr, helm.mac.AppKit, helm.mac.AVFoundation, helm.mac.AVStills, ui.MacUnsafeHost, objc.Runtime, objc.DarwinAutoreleasePool } {
         provide { helm.mac.Window.AppKit, helm.mac.System.AppKit, helm.mac.Player.AVFoundation, helm.mac.Frames.AVFoundation } { run() ?? 1 }
     }

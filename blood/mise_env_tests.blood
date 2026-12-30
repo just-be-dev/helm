@@ -1,0 +1,58 @@
+namespace helm.mise_env_tests
+
+@derive(std.Json) struct Case {
+    name: str
+    env: std.Map<str, str>
+    want: std.Map<str, str>
+}
+
+fn cases() -> Vec<Case> needs { std.sys.Fs, std.sys.Env } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    std.json.decode<Vec<Case>>(helm.fixtures.text("test/fixtures/mise-env.json")?)?
+}
+
+fn sorted(vars: std.Map<str, str>) -> Vec<str> {
+    let out: Vec<str> = []
+    for (k, v) in vars.entries() { out.push("$k=$v") }
+    out.sort()
+    out
+}
+
+test "a mise task's variables go, the user's stay, as in src/store/mise-env.ts" {
+    provide { std.sys.Host } {
+        for c in cases()? {
+            let vars: Vec<(str, str)> = []
+            for (k, v) in c.env.entries() { vars.push((k.clone(), v.clone())) }
+            let got = ["$k=$v" for (k, v) in helm.mise_env.without_task(vars)]
+            got.sort()
+            let want = sorted(c.want)
+            assert got == want
+        }
+    }
+}
+
+fn set(name: str, value: str) needs { helm.mise_env.Environ } {
+    let _ = helm.mise_env.Environ.setenv(std.bytes.of_str("$name\0").view_of(), std.bytes.of_str("$value\0").view_of(), 1)
+}
+
+test "what the app starts after leave() gets none of them" {
+    provide { std.sys.Host, std.os.Libc, pty.PtySys, helm.mise_env.Environ } {
+        set("MISE_PROJECT_ROOT", "/helm")
+        set("MISE_TASK_NAME", "app:install")
+        set("__MISE_SESSION", "s")
+        set("MISE_JOBS", "3")
+        helm.mise_env.leave()
+        // A plain child: `open`, `helm daemon start` and the host of a command are started like this.
+        let out = std.sys.Process.run(std.sys.command("/usr/bin/env"))?.stdout
+        assert !out.contains("MISE_PROJECT_ROOT") && !out.contains("MISE_TASK_NAME") && !out.contains("__MISE_")
+        assert out.contains("MISE_JOBS=3")
+        // The login shell whose environment a terminal gets.
+        let login = helm.login_env.read("/bin/bash", "/")
+        assert !login.is_empty() && !login.any({ v => v.starts_with("MISE_PROJECT_ROOT=") || v.starts_with("MISE_TASK_NAME=") })
+        // A command in a terminal.
+        let dir = std.r#test.TempDir.with_prefix("helm-host")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        helm.host.serve(helm.host.Spec { script: "env", interpreter: "sh", cwd: "/", result: dir.path(), share_output: true, env: login }, "/tmp")?
+        let shown = std.sys.Fs.read_text(dir.join("output.log")?)?
+        assert shown.contains("MISE_JOBS=3") && !shown.contains("MISE_PROJECT_ROOT") && !shown.contains("MISE_TASK_NAME") && !shown.contains("__MISE_")
+    }
+}
