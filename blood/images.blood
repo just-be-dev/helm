@@ -215,7 +215,7 @@ pub fn wanted(a: helm.App) -> Vec<str> {
         // It may be drawn at twice its size there.
         if o.what == .Svg { out.push(sharp(o.file, o.zoom.scale * 2.0)) }
     }
-    if a.review is .Some(r) { 
+    if a.review is .Some(r) {
         out.append_cloned(helm.review.gallery.shown(r))
         for i in r.kept_images() { if !a.images.sample.contains(i.id) { out.push(a.images.stored(i)) } }
         return out

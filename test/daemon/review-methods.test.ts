@@ -118,7 +118,9 @@ describe("guided review: review.* methods", () => {
 				assert.equal(r.accepted, true, r.errors.join("\n"));
 				return { head: skeleton.head, assets: r.guide?.assets ?? {} };
 			};
-			const received = () => s.h.world.children.flatMap((c) => c.received);
+			// Not the thread's reports to its agent: the fake thread's answer echoes the message it got.
+			const received = () =>
+				s.h.world.children.flatMap((c) => c.received).filter((r) => !r.text.startsWith("[helm] Thread report"));
 			const set = (more: Record<string, unknown>) =>
 				s.h.client.request("review.setState", { threadId: s.thread.id, ...more });
 			return { ...s, child, put, submit, received, set };
@@ -233,15 +235,12 @@ describe("guided review: review.* methods", () => {
 			assert.equal((await h.client.request("review.state", { threadId: thread.id })).state.summaryImages, undefined);
 
 			// Alone, with either verdict and nothing open to answer, they reach the thread.
+			const withOne = () => received().filter((x) => x.images?.length === 1).length;
 			for (const verdict of ["changes_requested", "approved"]) {
-				const before = received().length;
+				const before = withOne();
 				const r = await set({ verdict, summaryImages: [ref] });
 				assert.equal(r.state.summaryImages, undefined);
-				await waitFor(() =>
-					received()
-						.slice(before)
-						.some((x) => x.images?.length === 1),
-				);
+				await waitFor(() => withOne() === before + 1);
 			}
 		});
 	});
