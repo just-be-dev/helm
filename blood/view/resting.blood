@@ -1,0 +1,65 @@
+/// The pointer at rest while the window changes under it. Blood UI tells a node that the pointer came or left when the
+/// mouse moves, and nothing at all to a node that is gone, so what the app remembers of the pointer (the document, link
+/// or terminal it is over, which give it its shape) is held here against what is drawn.
+namespace helm.view
+
+/// What was under the pointer at the last look, and where the pointer was.
+pub struct Resting { x: f32 = -1.0, y: f32 = -1.0, under: Option<Under> = .None }
+
+/// `words`: what the document there says, 0 over anything else.
+@derive(Copy, Eq) struct Under { node: u64, at: ui.Rect, words: u64 }
+
+/// The pointer is over the node `id`, or something in it.
+fn is_over<M>(w: ui.Scene<M>, id: ui.Id) -> bool {
+    w.eph.input_hover is .Some(t) && t.owner.key == id.bits || w.eph.input_ancestors.any({ t => t.owner.key == id.bits })
+}
+
+/// Lets go of what is no longer under the pointer, and has a document that came, moved or changed under a still one
+/// look again. Returns whether the app changed.
+pub fn Resting.turn(mut t: Resting, mut w: ui.Scene<helm.Msg>, mut a: helm.App) -> bool {
+    // Not laid out yet, or a drag, which goes on wherever the pointer is: the next turn.
+    if w.pending is .Rebuild { .. } | .Relayout || w.eph.drag is .Some(_) || w.eph.input_grip is .Some(_) { return false }
+    let changed = false
+    if !a.selection.over.is_empty() && !is_over(w, a.selection.over_node) {
+        a.selection = a.selection.off()
+        changed = true
+    }
+    for key in a.terminals.keys() {
+        if !(a.terminals.get(key) is .Some(x) && x.pane.hover is .Some(_)) || shown(w, key) is .Some((id, _)) && is_over(w, id) { continue }
+        helm.update(mut a, .Terminal(.Leave { agent: key.0.clone(), item: key.1.clone() }), a.now)
+        changed = true
+    }
+    let (x, y) = (w.eph.pointer_x, w.eph.pointer_y)
+    let under: Option<Under> = .None
+    if w.eph.pointer is .Hovers && w.pick_input_below(x, y, w.pointer_routes_len(), ui.InputMask.of(.Move)) is .Some((p, at, _)) {
+        let node = p.target.owner.key
+        let words: u64 = 0
+        if a.selection.over_node.bits == node { for b in a.docs.of(a.selection.over).blocks { words = std.hash.mix64(words ^ b.hash ^ b.pan.to_bits().to_u64()) } }
+        under = .Some(Under { node, at, words })
+    }
+    let still = x == t.x && y == t.y && under != t.under
+    t = Resting { x, y, under }
+    if !still || under.is_none() { return changed }
+    // The same move again. Only text hears of it: anything that opens under the pointer could close by it, for ever.
+    let was = a.selection.clone()
+    w.input_with(mut a, .Move { x, y }, { a, mut v => window(a, mut v) }, { mut a, move msg, move cmds =>
+        if msg is .Text(_) { helm.update(mut a, msg, a.now) }
+        cmds
+    })
+    changed || a.selection != was
+}
+
+/// [Resting.turn] on the main window, in the app's loop.
+pub fn rest(mut r: ui.app.Runner<helm.visitor.stage.Win, helm.Msg>, mut t: Resting, mut a: helm.App) {
+    let .Some(ix) = r.find_slot(.Main) else { return }
+    let slot = r.take_slot(ix)
+    let (changed, soon) = (false, false)
+    if move slot is .Some(s) {
+        // What changed is drawn when the loop waits again: another turn looks at it then.
+        soon = s.session.scene.pending is .Rebuild { .. } | .Relayout
+        changed = t.turn(mut s.session.scene, mut a)
+        r.restore_slot(ix, move s)
+    }
+    if changed { r.invalidate(.Main) }
+    if changed || soon { r.wake_now() }
+}

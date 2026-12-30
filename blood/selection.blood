@@ -31,6 +31,8 @@ namespace helm.selection
     pub at: ui.Rect = ui.Rect.zero()
     /// The document under the pointer; "" over none.
     pub over: str = ""
+    /// The node it is drawn as there. A document that goes away under the pointer says nothing: `helm.view.Resting` looks.
+    pub over_node: ui.Id = ui.Id.none()
     /// The address of the link under the pointer, "" over none, and its word in the window.
     pub link: str = ""
     pub link_at: ui.Rect = ui.Rect.zero()
@@ -134,7 +136,10 @@ pub fn Selection.all(s: Selection, d: helm.doc.Doc) -> Selection {
 }
 
 /// Nothing selected; what the pointer is over stays.
-pub fn Selection.none(s: Selection) -> Selection { Selection { over: s.over.clone(), link: s.link.clone(), link_at: s.link_at, link_in: s.link_in, picture: s.picture } }
+pub fn Selection.none(s: Selection) -> Selection { Selection { over: s.over.clone(), over_node: s.over_node, link: s.link.clone(), link_at: s.link_at, link_in: s.link_in, picture: s.picture } }
+
+/// The pointer is over no document; what is selected stays.
+pub fn Selection.off(s: Selection) -> Selection { Selection { over: "", over_node: ui.Id.none(), link: "", picture: false, link_at: ui.Rect.zero(), ..s.clone() } }
 
 /// The pointer's shape. Blood UI has one per window, which the app sets.
 pub fn Selection.cursor(s: Selection) -> ui.PointerCursor { if (s.picture || !s.link.is_empty()) && !s.dragging { .Pointer } else if !s.over.is_empty() { .Text } else { .Default } }

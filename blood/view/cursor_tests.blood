@@ -1,0 +1,92 @@
+/// The pointer's shape when what is under it goes, moves or changes while the mouse is still.
+namespace helm.view.cursor_tests
+
+fn shape(r: helm.view.rig.Rig) -> ui.PointerCursor { helm.view.pointer(r.app.a) }
+
+/// Rests the pointer on the first words of the panel's document.
+fn on_words(mut r: helm.view.rig.Rig) {
+    let at = r.at(helm.documents.PANEL)
+    r.send(.Move { x: at.x + 20.0, y: at.y + 10.0 })
+}
+
+/// The panel's document says `src` from now on.
+fn says(mut r: helm.view.rig.Rig, src: str) {
+    r.app.a.docs.markdown(helm.documents.PANEL, src)
+    r.w.invalidate()
+    r.draw()
+}
+
+test "a document that goes away takes its I-beam with it" {
+    provide { std.sys.Host } {
+        let r = helm.view.rig.open("artifact")?
+        on_words(mut r)
+        assert shape(r) == .Text
+        r.key(.Escape, ui.Mods {})
+        assert r.app.a.artifacts.panel.is_none()
+        r.send(.Move { x: 700.0, y: 4.0 })
+        assert shape(r) == .Default
+    }
+}
+
+test "a document that goes away takes the hand of its link with it" {
+    provide { std.sys.Host } {
+        let r = helm.view.rig.open("artifact")?
+        says(mut r, "[a long enough link](https://x.dev/a)")
+        on_words(mut r)
+        assert shape(r) == .Pointer
+        r.key(.Escape, ui.Mods {})
+        assert r.app.a.artifacts.panel.is_none() && shape(r) != .Pointer
+        r.send(.Move { x: 700.0, y: 4.0 })
+        assert shape(r) == .Default
+    }
+}
+
+test "words that change under a still pointer change its shape" {
+    provide { std.sys.Host } {
+        let r = helm.view.rig.open("artifact")?
+        says(mut r, "[a long enough link](https://x.dev/a)")
+        on_words(mut r)
+        assert shape(r) == .Pointer
+        says(mut r, "no link stands here now")
+        assert shape(r) == .Text
+        says(mut r, "[a long enough link](https://x.dev/a)")
+        assert shape(r) == .Pointer
+    }
+}
+
+test "a link that scrolls away from a still pointer leaves no hand" {
+    provide { std.sys.Host } {
+        let r = helm.view.rig.open("artifact")?
+        let lines = ["line $i" for i in 0..80]
+        says(mut r, "[a long enough link](https://x.dev/a)\n\n${std.text.join(lines, "\n\n")}")
+        on_words(mut r)
+        assert shape(r) == .Pointer
+        let at = r.at(helm.documents.PANEL)
+        r.send(.Wheel { x: at.x + 20.0, y: at.y + 10.0, dy: 200.0 })
+        assert r.at(helm.documents.PANEL).y < at.y && shape(r) == .Text
+    }
+}
+
+test "the hand over a diagram's part goes when the panel closes" {
+    provide { std.sys.Host } {
+        let r = helm.view.rig.open("artifact")?
+        r.app.a.reader.hovered = "d/0"
+        r.app.a.reader.zooms.insert("d/0", helm.diagram.Zoom { over: .Some(helm.parts.Hit { part: 0, at: 0 }) })
+        assert shape(r) == .Pointer
+        r.app.a.artifacts.panel = .None
+        assert shape(r) == .Default
+    }
+}
+
+test "a selection being dragged keeps its document when the pointer leaves it" {
+    provide { std.sys.Host } {
+        let r = helm.view.rig.open("artifact")?
+        let at = r.at(helm.documents.PANEL)
+        r.send(.Down { x: at.x + 5.0, y: at.y + 10.0 })
+        r.send(.Move { x: at.x + 60.0, y: at.y + 10.0 })
+        r.send(.Move { x: at.x - 60.0, y: at.y + 10.0 })
+        assert r.app.a.selection.dragging
+        r.send(.Up { x: at.x - 60.0, y: at.y + 10.0 })
+        assert !r.app.a.selection.dragging && shape(r) == .Default
+    }
+}
