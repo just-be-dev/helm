@@ -268,6 +268,7 @@ pub fn text_area<M>(mut v: ui.View<M>, key: str, a: Area, k: AreaLook, send: |mo
         paint(mut v, a, k, s)
     }
     if k.disabled { return }
+    takes_typing(mut v, send(AreaMsg { act: .Drop, first: s.first, rect: a.rect }))
     // `View.on_input` written out: its closure can't use `v`, and only `v` can measure text.
     if !ui.engine.mark_input_last(mut v, ui.InputMask.all()) { return }
     let .Some(e) = ui.engine.take_input_event(mut v, ui.InputMask.all()) else { return }

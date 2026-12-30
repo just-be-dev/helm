@@ -11,6 +11,7 @@ pub fn terminal(mut v: ui.View<helm.Msg>, key: str, t: helm.terminal.Terminal, w
     v.describe(0, if t.running { "Terminal: type here to answer the command" } else { "What the command left on its screen" })
     v.on_input(|move e| if terminal_msg(t, e) is .Some(m) { .Send(.Terminal(m)) } else { .Pass })
     v.on_key(mark(t.key), ui.Mods {}, .Woken)
+    if t.running { takes_typing(mut v, .Woken) }
 }
 
 /// What an event on the terminal is to it; none leaves it to the app.
@@ -92,14 +93,4 @@ pub fn tend<W: std.Copy + std.Eq + std.Storable>(mut r: ui.app.Runner<W, helm.Ms
     if a.terminals.pasting.take() is .Some(key) && ui.engine.host_clipboard_read(r.window_handle(win)) is .Some(text) {
         helm.update(mut a, .Terminal(.Paste { agent: key.0.clone(), item: key.1.clone(), text }), a.now)
     }
-}
-
-/// The pointer the window shows now: a hand over a link, in text and in a terminal.
-pub fn pointer(a: helm.App) -> ui.PointerCursor {
-    if a.markup.catching() { return if a.markup.capture { .Default } else { .Pointer } }
-    let read = a.artifacts.panel.is_some() || a.review.is_some()
-    let part: Option<helm.parts.Hit> = if a.images.open is .Some(o) { o.zoom.over } else if read && a.reader.zooms.lookup(a.reader.hovered) is .Some(z) { z.over } else { .None }
-    if part.is_some() { return .Pointer }
-    for key in a.terminals.keys() { if a.terminals.get(key) is .Some(t) && t.pane.hover is .Some(_) { return .Pointer } }
-    a.selection.cursor()
 }

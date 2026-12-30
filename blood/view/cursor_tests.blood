@@ -1,7 +1,7 @@
 /// The pointer's shape when what is under it goes, moves or changes while the mouse is still.
 namespace helm.view.cursor_tests
 
-fn shape(r: helm.view.rig.Rig) -> ui.PointerCursor { helm.view.pointer(r.app.a) }
+fn shape(r: helm.view.rig.Rig) -> ui.PointerCursor { helm.view.pointer(r.w, r.app.a) }
 
 /// Rests the pointer on the first words of the panel's document.
 fn on_words(mut r: helm.view.rig.Rig) {
@@ -88,5 +88,102 @@ test "a selection being dragged keeps its document when the pointer leaves it" {
         assert r.app.a.selection.dragging
         r.send(.Up { x: at.x - 60.0, y: at.y + 10.0 })
         assert !r.app.a.selection.dragging && shape(r) == .Default
+    }
+}
+
+fn scene(name: str) -> helm.view.rig.Rig needs { std.sys.Fs, std.sys.Env } fails { std.sys.IoError, std.Malformed, std.json.Bad, helm.sample.NoScene } {
+    helm.view.rig.Rig.of(helm.sample.open(helm.fixtures.path("blood/sample"), name)?)
+}
+
+/// Rests the pointer on the middle of what is keyed `key`.
+fn on(mut r: helm.view.rig.Rig, key: str) needs { std.r#test.Asserts } {
+    let at = r.at(key)
+    assert at.w > 0.0 && at.h > 0.0
+    r.send(.Move { x: at.x + at.w / 2.0, y: at.y + at.h / 2.0 })
+}
+
+test "the message box has the I-beam, and what is round it the arrow" {
+    provide { std.sys.Host } {
+        let r = scene("dispatch")?
+        on(mut r, helm.view.DRAFT_KEY)
+        assert shape(r) == .Text
+        on(mut r, "send")
+        assert shape(r) == .Default
+        on(mut r, helm.view.DRAFT_KEY)
+        assert shape(r) == .Text
+        on(mut r, "foot")
+        assert shape(r) == .Default
+    }
+}
+
+test "every kind of box that is typed in has the I-beam" {
+    provide { std.sys.Host } {
+        let boxes = [
+            ("thread", helm.view.DRAFT_KEY), ("artifact-doc-comment", helm.view.field_key(.Comment)), ("review-find", helm.view.field_key(.Find))
+            ("profiles-key", "key"), ("inline-password", "terminal")
+        ]
+        for (name, key) in boxes {
+            let r = scene(name)?
+            // Down to the key field, which starts at the window's edge.
+            if name == "profiles-key" { r.send(.Wheel { x: 800.0, y: 500.0, dy: 400.0 }) }
+            on(mut r, key)
+            assert shape(r) == .Text
+        }
+    }
+}
+
+test "a box that takes no typing, or is behind a dialog, has the arrow" {
+    provide { std.sys.Host } {
+        for (name, key) in [("offline", helm.view.DRAFT_KEY), ("inline-ended-expanded", "terminal"), ("dialog", helm.view.DRAFT_KEY)] {
+            let r = scene(name)?
+            on(mut r, key)
+            assert shape(r) == .Default
+        }
+    }
+}
+
+test "a box that closes under a still pointer takes its I-beam with it" {
+    provide { std.sys.Host } {
+        let r = scene("review-find")?
+        on(mut r, helm.view.field_key(.Find))
+        assert shape(r) == .Text
+        helm.update(mut r.app.a, .Find(.Close), r.app.a.now)
+        r.w.invalidate()
+        r.draw()
+        assert helm.view.drawn_as(r.w, helm.view.field_key(.Find)).is_none() && shape(r) != .Text
+        // One of Helm's own.
+        r = scene("dispatch")?
+        on(mut r, helm.view.DRAFT_KEY)
+        assert shape(r) == .Text
+        r.app.a.view = .Settings
+        r.w.invalidate()
+        r.draw()
+        assert helm.view.drawn_as(r.w, helm.view.DRAFT_KEY).is_none() && shape(r) != .Text
+    }
+}
+
+test "a press keeps the shape it began with" {
+    provide { std.sys.Host } {
+        let r = scene("dispatch")?
+        let (field, send) = (r.at(helm.view.DRAFT_KEY), r.at("send"))
+        let (fx, fy, sx, sy) = (field.x + 40.0, field.y + field.h / 2.0, send.x + send.w / 2.0, send.y + send.h / 2.0)
+        r.send(.Move { x: fx, y: fy })
+        r.send(.Down { x: fx, y: fy })
+        r.send(.Move { x: sx, y: sy })
+        assert shape(r) == .Text
+        r.send(.Up { x: sx, y: sy })
+        assert shape(r) == .Default
+    }
+}
+
+test "annotating keeps its own pointer over a box" {
+    provide { std.sys.Host } {
+        let r = scene("dispatch")?
+        on(mut r, helm.view.DRAFT_KEY)
+        r.app.a.markup.on = true
+        r.app.a.markup.draft.picking = true
+        r.w.invalidate()
+        r.draw()
+        assert r.app.a.markup.catching() && shape(r) == .Pointer
     }
 }
