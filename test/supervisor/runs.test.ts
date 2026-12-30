@@ -159,13 +159,13 @@ describe("supervisor: interrupted and failed runs", () => {
 		assert.ok(h.logs.some((l) => l.includes("shutting down (forced)")));
 	});
 
-	it("agent.reply carries the error of a run that failed after writing some text", async () => {
+	it("agent.reply carries the error of a run that failed, and the answer before it stands", async () => {
 		const hold = deferred();
 		const world = new FakePiWorld({
 			respond: async ({ text }) => {
 				if (text === "one") {
 					await hold.promise;
-					return "partial answer";
+					return "first answer";
 				}
 				if (text === "two") return { text: "", error: "overloaded" };
 				return `ok: ${text}`;
@@ -178,7 +178,10 @@ describe("supervisor: interrupted and failed runs", () => {
 		await h.client.request("agent.send", { agentId: "board", text: "two", messageId: "e2" });
 		hold.resolve();
 		const reply = await h.event("agent.reply", (e) => e.inReplyTo === "e2");
-		assert.equal(reply.text, "partial answer");
+		assert.equal(reply.text, "", "the failed turn does not claim the answer to the message before");
+		const first = await h.event("agent.reply", (e) => e.inReplyTo === "e1");
+		assert.equal(first.text, "first answer");
+		assert.equal(first.error, undefined);
 		assert.equal(reply.error, "overloaded");
 		assert.equal(h.supervisor.thread("board-agent").state, "error");
 		const ok = await h.client.request("agent.send", { agentId: "board", text: "three", messageId: "e3" });

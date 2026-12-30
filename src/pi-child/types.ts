@@ -69,6 +69,8 @@ export interface SettledRun {
 	usage: RunUsage;
 	/** Assistant messages in the run. */
 	assistantMessages: number;
+	/** `text` of what came after the last `answer_end` only (maybe empty). Set when the run had one. */
+	tailText?: string;
 }
 
 export type PiDialogRequest = Extract<RpcExtensionUIRequest, { method: "select" | "confirm" | "input" | "editor" }>;
@@ -80,6 +82,11 @@ export type DialogHandler = (request: PiDialogRequest) => DialogAnswer | Promise
 export type PiChildEvent =
 	/** A run started (first `agent_start` after being idle). */
 	| { type: "run_start" }
+	/**
+	 * The model finished an answer (`text`) and Pi goes on in the same run with a message that was
+	 * queued (`next`). Not sent for a message Pi takes up between tool calls: no answer ended there.
+	 */
+	| { type: "answer_end"; text: string; next: string }
 	/** The run settled (`agent_settled`). */
 	| { type: "settled"; run: SettledRun }
 	/** Something went wrong that the run itself may not report. The child may still be alive. */

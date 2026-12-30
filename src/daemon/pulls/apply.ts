@@ -15,6 +15,7 @@ import {
 	type PullRequest,
 } from "../../protocol/model.ts";
 import { attentionLabel, pullRequestAttention, pullRequestKey, raisesNeedsYou } from "../../protocol/pull-requests.ts";
+import type { WorkRef } from "../supervisor/pending.ts";
 import type { GhPull, GhReviewThread } from "./gh.ts";
 
 export interface PollOutcome {
@@ -22,9 +23,15 @@ export interface PollOutcome {
 	/** Needs-you items taken off as no longer needed (the rest of those that left count as resolved). */
 	dropped: Set<string>;
 	/** `[helm]` notes for the agent (merged, closed), sent without waking it. */
-	notes: string[];
+	notes: PullNote[];
 	/** Commits whose CI turned to failing, each recorded in `ciFailedCommits`: messages that wake the agent. */
 	failures: CiFailure[];
+}
+
+export interface PullNote {
+	text: string;
+	/** The PR's task and thread: the note is moot once they are closed. */
+	closes: WorkRef;
 }
 
 export interface CiFailure {
@@ -130,7 +137,7 @@ export function applyPoll(
 	const now = new Date(options.now).toISOString();
 	const before = JSON.stringify({ p: digest.pullRequests, n: digest.needsYou, d: digest.done });
 	const dropped = new Set<string>();
-	const notes: string[] = [];
+	const notes: PullNote[] = [];
 	const failures: CiFailure[] = [];
 	const pulls: PullRequest[] = [];
 	for (const p of digest.pullRequests ?? []) {
@@ -201,11 +208,14 @@ export function applyPoll(
 			const done: DigestItem = { id: options.newItemId(), text: `${verb} PR #${p.number} (${p.repo})`, link: p.url };
 			if (p.threadId) done.threadId = p.threadId;
 			digest.done = [done, ...digest.done];
-			notes.push(
+			const closes: WorkRef = {};
+			if (p.taskId) closes.taskId = p.taskId;
+			if (p.threadId) closes.threadId = p.threadId;
+			const text =
 				p.state === "merged"
 					? `[helm] Your pull request ${p.repo}#${p.number} was merged <${p.url}>. Close its task and clean up its worktree if that is left.`
-					: `[helm] Your pull request ${p.repo}#${p.number} was closed without merging <${p.url}>. Helm stopped tracking it; close or replan its task.`,
-			);
+					: `[helm] Your pull request ${p.repo}#${p.number} was closed without merging <${p.url}>. Helm stopped tracking it; close or replan its task.`;
+			notes.push({ text, closes });
 		}
 	}
 	digest.pullRequests = pulls;

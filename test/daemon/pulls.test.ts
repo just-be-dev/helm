@@ -391,7 +391,7 @@ describe("pull requests: a poll's transitions", () => {
 		assert.equal(p?.attention, "merged");
 		assert.equal(p?.closedAt, "2030-01-02T09:00:00.000Z");
 		assert.equal(merged.digest.done[0]?.text, "Merged PR #67 (Makisuo/bark)");
-		assert.match(merged.notes[0] ?? "", /was merged/);
+		assert.match(merged.notes[0]?.text ?? "", /was merged/);
 		assert.equal(poll(merged.digest, { ...ready, state: "MERGED" }), undefined, "no second done line");
 	});
 
@@ -400,7 +400,7 @@ describe("pull requests: a poll's transitions", () => {
 		const closed = poll(out!.digest, barkNode({ state: "CLOSED" }));
 		assert.ok(closed);
 		assert.equal(closed.dropped.size, 1);
-		assert.match(closed.notes[0] ?? "", /closed without merging/);
+		assert.match(closed.notes[0]?.text ?? "", /closed without merging/);
 		const later = applyPoll(closed.digest, new Map(), opts(Date.parse("2030-03-01T00:00:00Z")));
 		assert.deepEqual(later?.digest.pullRequests, []);
 	});

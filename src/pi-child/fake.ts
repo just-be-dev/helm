@@ -359,6 +359,8 @@ export class FakePiChild implements PiChild {
 		this.emit({ type: "run_start" });
 		const usage = emptyRunUsage();
 		let lastText = "";
+		let tailText = "";
+		let answersEnded = 0;
 		let stopReason = "stop";
 		let errorMessage: string | undefined;
 		let assistantMessages = 0;
@@ -428,14 +430,20 @@ export class FakePiChild implements PiChild {
 				break;
 			}
 			history.push({ role: "assistant", text: reply.text });
-			if (reply.text.length > 0) lastText = reply.text;
+			if (reply.text.length > 0) lastText = tailText = reply.text;
 			next = this.queue.shift();
+			if (next !== undefined && tailText.length > 0) {
+				this.emit({ type: "answer_end", text: tailText, next });
+				tailText = "";
+				answersEnded++;
+			}
 		}
 
 		if (this._status !== "ready" && !this.running) return; // crashed: crash() already cleaned up
 		const run: SettledRun = { text: lastText, aborted: this.aborted, usage, assistantMessages };
 		run.stopReason = this.aborted ? "aborted" : stopReason;
 		if (errorMessage !== undefined) run.errorMessage = errorMessage;
+		if (answersEnded > 0) run.tailText = tailText;
 		this.running = false;
 		this.queue = [];
 		this.emit({ type: "settled", run });

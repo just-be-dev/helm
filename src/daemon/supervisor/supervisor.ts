@@ -91,6 +91,7 @@ import {
 	loadPending,
 	type PendingState,
 	savePending,
+	type WorkRef,
 } from "./pending.ts";
 import { QUESTION_TTL_MS, QuestionBook, type TurnFacts } from "./questions.ts";
 import { sessionFileInUse } from "./session-use.ts";
@@ -669,21 +670,37 @@ export class Supervisor {
 	}
 
 	/**
-	 * A `[helm]` note that should not wake the thread: it goes into a running turn as a follow-up,
-	 * else it waits (`deferred`) and goes out with the thread's next run.
+	 * A `[helm]` note that should not cause a turn of its own: it always waits (`deferred`) and goes out
+	 * with the thread's next run. Never into the run in progress: queued there, Pi takes it up after the
+	 * final answer, as one more turn about the note. (`setNotice` reaches a running turn, but one that
+	 * arrives while the model writes its answer causes that same extra turn.) `closes`: work the note
+	 * asks to close; the note is dropped when that is closed by now, or by the time it would go out.
 	 */
-	async noteForNextRun(threadId: string, text: string): Promise<void> {
+	async noteForNextRun(threadId: string, text: string, closes?: WorkRef): Promise<void> {
 		if (this.closing) return;
 		const r = this.runner(threadId);
 		await r.lock.run(async () => {
 			const d: Delivery = { text, mode: "queue", source: "system", time: new Date(this.clock.now()).toISOString() };
-			if (r.run && r.child?.status === "ready") {
-				await this.deliverLocked(r, d);
-				return;
-			}
+			if (closes) d.closes = closes;
+			if (this.isMoot(d)) return;
 			r.pending.deferred.push(d);
 			this.persist(r);
 		});
+	}
+
+	/** A note whose work is closed: its task is over or its thread archived, and no worktree is left. */
+	private isMoot(d: Delivery): boolean {
+		if (!d.closes) return false;
+		const task = this.ctx.store.getTask(d.closes.taskId ?? d.closes.threadId ?? "");
+		const thread = this.ctx.store.getThread(d.closes.threadId ?? d.closes.taskId ?? "");
+		const over = task?.status === "done" || task?.status === "cancelled" || thread?.state === "archived";
+		return over && !(thread?.worktree && existsSync(thread.worktree.path));
+	}
+
+	/** Drop the waiting notes whose work was closed meanwhile. The caller persists. */
+	private dropMootNotes(r: ThreadRunner): void {
+		r.pending.inbox = r.pending.inbox.filter((d) => !this.isMoot(d));
+		r.pending.deferred = r.pending.deferred.filter((d) => !this.isMoot(d));
 	}
 
 	/** Whether the thread's notice `key` (`setNotice`) still waits, as far as helmd can tell. */
@@ -1010,6 +1027,7 @@ export class Supervisor {
 	 */
 	private async drainLocked(r: ThreadRunner): Promise<boolean> {
 		if (this.closing || r.run || r.retired || this.runners.get(r.id) !== r) return false;
+		this.dropMootNotes(r);
 		if (r.pending.inbox.length > 0 && r.pending.inbox.every((d) => d.notice !== undefined)) {
 			// Only notices (left in Pi's queue, or in flight when helmd stopped): they wait for the next run.
 			r.pending.deferred.push(...r.pending.inbox.splice(0));
@@ -1297,6 +1315,7 @@ export class Supervisor {
 	/** Start a run with `deliveries` (plus anything deferred). The caller holds the lock and a slot. */
 	private async startRunLocked(r: ThreadRunner, deliveries: Delivery[], carry: RunCarry = {}): Promise<ActiveRun> {
 		const thread = this.thread(r.id);
+		this.dropMootNotes(r);
 		const all = [...r.pending.deferred, ...deliveries];
 		r.pending.deferred = [];
 		// An agent's run takes every batched thread report along.
@@ -2069,6 +2088,9 @@ export class Supervisor {
 				// A run Pi started on its own (a prompt that raced a settle, or an extension).
 				this.beginUntrackedRun(r);
 				return;
+			case "answer_end":
+				if (run) this.publishAnswer(r, run, event.text, event.next);
+				return;
 			case "settled": {
 				const current = run ?? this.newRun([]);
 				r.run = undefined;
@@ -2369,10 +2391,10 @@ export class Supervisor {
 			}
 		} else if (!aborted) {
 			// A failed run with no text still ends the user's wait: the reply carries the error.
-			this.publishAgentReply(thread, run, text, stranded, settled?.errorMessage);
+			this.publishAgentReply(thread, run, settled?.tailText ?? text, stranded, settled?.errorMessage);
 		} else if (run.abortReason === "stop" || run.abortReason === "timeout") {
 			// Stopped (or timed out): the user's open messages get an outcome instead of a wait.
-			this.publishAgentReply(thread, run, text, stranded, statePatch.error, true);
+			this.publishAgentReply(thread, run, settled?.tailText ?? text, stranded, statePatch.error, true);
 		}
 
 		if (r.restartAfterRun && !r.run) await this.stopChild(r);
@@ -2419,6 +2441,31 @@ export class Supervisor {
 			this.log.warn(`${r.id}: could not check Pi's queue: ${errorMessage(error)}`);
 			return [];
 		}
+	}
+
+	/**
+	 * An agent finished an answer and Pi goes on in the same run with a queued message (`next`): publish
+	 * the answer now, as if the run had settled here, so that what the agent writes about `next` cannot
+	 * replace it. The rest of the run counts as a new turn: it answers only the messages taken up from
+	 * here on, also after a crash or restart (`runUserIds`).
+	 */
+	private publishAnswer(r: ThreadRunner, run: ActiveRun, text: string, next: string): void {
+		const thread = this.ctx.store.getThread(r.id);
+		if (!thread || thread.role !== "agent" || thread.state === "archived") return;
+		// Pi took `next` off its queue just before this event, so it is among the ones gone from there. Its
+		// text differs from the delivery's when Pi expanded it (a skill): then it is the newest one gone.
+		const left = this.unconsumed(r, run);
+		const gone = r.lastQueue ? run.queued.filter((d) => !left.includes(d)) : run.queued;
+		const taken = gone.findLast((d) => d.text === next) ?? gone.at(-1);
+		run.queued = left.filter((d) => d !== taken);
+		const later = [...(taken ? [taken] : []), ...run.queued];
+		this.publishAgentReply(thread, run, text, later, undefined);
+		run.deliveries = later;
+		run.carriedUserIds = [];
+		run.threadTouched = [];
+		run.digestBefore = this.ctx.store.getDigest(thread.agentId);
+		this.setRunUserIds(r, run);
+		this.persist(r);
 	}
 
 	private publishAgentReply(

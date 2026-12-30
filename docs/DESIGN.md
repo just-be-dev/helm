@@ -1109,8 +1109,15 @@ Fire-and-forget records (`notify`, `setStatus`, `setWidget`, …) are emitted as
   tree of one `bash` call: the shell's record (`BASH_ENV`) holds its command, helmd matches it to the
   open call and refuses when it finds none or two, and Pi's tool returns as if the command had died.
   A `tool_result` hook (`src/extension/tool-cancel`) adds who cancelled it.
-- A run's final text is only the last assistant message's text: when several messages are
-  answered in one run, `agent.reply.text` answers the last one (`inReplyToAll` lists all).
+- A run's final text is only the last assistant message's text. When the model has finished an answer
+  and Pi goes on in the same run with a queued message, `RpcPiChild` emits `answer_end`, and helmd
+  publishes that answer as its own `agent.reply` at once; the rest of the run counts as a new turn.
+  So a `[helm]` message, or another user message, taken up behind an answer never replaces it. Messages
+  steered in between tool calls share the one answer (`inReplyToAll` lists them).
+- A `[helm]` note that should not cause a turn (`noteForNextRun`: a merged or closed pull request, a
+  quiet thread, the user writing to a thread directly) is never put into a running turn: it waits for
+  the thread's next run. A pull request's note is dropped, when made or when it would go out, once its
+  task is over or its thread archived and no worktree is left; the digest keeps the done line.
 
 *WP7:* `agent.send` is idempotent on `messageId` per agent. A second send with an id
 helmd already accepted for that agent (a retry after a reconnect, an escalation that routes a
