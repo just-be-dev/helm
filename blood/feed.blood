@@ -811,7 +811,8 @@ pub fn shown(threads: Vec<str>) -> (Vec<str>, str) {
 @derive(Eq, Show) pub struct Note { pub text: str, pub tone: helm.Tone, pub fix: bool = false }
 
 /// Someone still at work: a line, with a spinner while it runs.
-@derive(Eq, Show) pub struct Wait { pub agent_id: str, pub note: Note, pub running: bool = false, pub ring: bool = false }
+/// `thread`: the one that waits on a command, when it is one: its card there says which.
+@derive(Eq, Show) pub struct Wait { pub agent_id: str, pub note: Note, pub running: bool = false, pub ring: bool = false, pub thread: Option<str> = .None }
 
 pub fn card(a: helm.App, t: Talk) -> Card {
     let (people, waiting, pending) = (t.people(), t.waiting(), t.pending())
@@ -896,7 +897,7 @@ pub fn reply_note(d: helm.protocol.ReplyDetails) -> Option<Note> {
 
 /// "Waiting on board-1 for the answer · 12m".
 fn question_wait(a: helm.App, agent_id: str, q: helm.protocol.ReplyQuestion) -> Wait {
-    if helm.waiting.threads_wait(a, q.thread_ids) is .Some(words) { return Wait { agent_id: agent_id.clone(), ring: true, note: Note { text: words, tone: .Faint } } }
+    if helm.waiting.threads_wait(a, q.thread_ids) is .Some(words) { return Wait { agent_id: agent_id.clone(), ring: true, thread: if q.thread_ids.len() == 1 { .Some(q.thread_ids[0].clone()) } else { .None }, note: Note { text: words, tone: .Faint } } }
     let threads = if q.thread_ids.is_empty() { "thread" } else { std.text.join(q.thread_ids, ", ") }
     let since = helm.time.elapsed(.Some(q.asked_at.clone()), a.now)
     let running = q.thread_ids.any({ id => a.activity_of(id).is_some() }) || a.agent_state(agent_id) == "running"
@@ -911,7 +912,7 @@ fn agent_wait(a: helm.App, who: (str, str)) -> Wait {
     if state == "error" && a.agent_error(id) is .Some(e) {
         return Wait { agent_id: id.clone(), note: Note { text: "$name could not run: $e. The message is kept for its next run.", tone: .Danger, fix: helm.login_fix.is_login_error(e) } }
     }
-    if helm.waiting.agent_wait(a, id, 60) is .Some(.On(words)) { return Wait { agent_id: id.clone(), ring: true, note: Note { text: words, tone: .Faint } } }
+    if helm.waiting.agent_wait(a, id, 60) is .Some(.On(words)) { return Wait { agent_id: id.clone(), ring: true, thread: helm.waiting.waits_in(a, id), note: Note { text: words, tone: .Faint } } }
     let running = state == "running"
     Wait { agent_id: id.clone(), running, note: Note { text: if running { "$name is working…" } else { "Waiting for $name" }, tone: .Faint } }
 }

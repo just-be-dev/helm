@@ -46,7 +46,7 @@ pub fn linked(mut a: helm.App, link: helm.client.Link) {
         a.session.lost()
         a.composer.sending = false
         a.activity.clear()
-        a.waiting = helm.waiting.Waiting {}
+        a.waiting = helm.waiting.Waiting { open: a.waiting.open.clone() }
         a.activity_sub = ""
         return
     }

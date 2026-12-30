@@ -1,0 +1,16 @@
+# The output of a command that has printed more than fits: open at its end, scrolled, copied.
+start scene=waiting-open-long size=1400x900
+expect "Copy output"
+expect "Started again 2 times"
+scroll up 300 "Output text"
+wait 300
+click button "Waiting on the first scheduled runs"
+expect no "Copy output"
+click button "Waiting on the staging deploy"
+click "Copy output"
+expect clipboard "Uploading 212 files to staging"
+click "Copy command"
+expect clipboard "gh pr checks 10 --watch"
+double-click "Output text"
+key cmd+c
+expect clipboard "staging"

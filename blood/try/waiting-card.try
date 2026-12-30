@@ -1,0 +1,9 @@
+# A thread that waits on a command: from the line that says so to the command itself and what it printed.
+start scene=waiting-silent size=1400x900
+expect "sleep 480; cd /tmp"
+expect "No output yet"
+click button "Waiting on the first scheduled runs"
+expect "Copy command"
+expect no "Copy output"
+click button "Waiting on the first scheduled runs"
+expect no "Copy command"

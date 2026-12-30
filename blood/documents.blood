@@ -26,6 +26,10 @@ pub fn block(b: helm.thread.Block) -> str { "thread/${b.key}" }
 pub fn diff(c: helm.thread.Call) -> str { "thread/${c.key()}/diff" }
 pub fn output(c: helm.thread.Call, i: u64) -> str { "thread/${c.key()}/$i" }
 
+/// A background command (`helm.waiting.key`) in its opened card, and what it printed.
+pub fn waits_command(key: str) -> str { "waits/$key/command" }
+pub fn waits_output(key: str) -> str { "waits/$key/output" }
+
 /// What a command's card says: why, the command, and the end of its output.
 pub fn command(agent: str, item: str, what: str) -> str { "run/$agent/$item/$what" }
 

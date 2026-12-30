@@ -56,7 +56,7 @@ pub fn show(mut a: helm.App, name: str, data: helm.sample.Data) -> bool fails { 
         "thread-full" | "thread-new-activity" => "thread"
         "crash-report" | "crash-report-narrow" => "feed"
         "offline" | "dispatch" | "composer" | "composer-markdown" => "mention"
-        "waiting" | "waiting-working" | "waiting-several" | "waiting-long" | "waiting-narrow" | "waiting-stopping" | "waiting-only" | "thread-starting" => "activity"
+        "waiting" | "waiting-working" | "waiting-several" | "waiting-long" | "waiting-narrow" | "waiting-stopping" | "waiting-only" | "waiting-silent" | "waiting-open" | "waiting-open-narrow" | "waiting-open-silent" | "waiting-open-long" | "thread-starting" => "activity"
         "sidebar-marks-working" | "sidebar-marks-working-narrow" => "pulls"
         _ => name
     }
@@ -132,15 +132,25 @@ pub fn show(mut a: helm.App, name: str, data: helm.sample.Data) -> bool fails { 
         "waiting-working" => waiting(mut a, "running", [ci(a)])
         "waiting-several" => {
             waiting(mut a, "idle", [ci(a), background(a, "bg-2", "the staging deploy", 140), background(a, "bg-3", "a review from Sam", 45)])
-            a.waiting.last.insert("board-4/bg-2", "Uploading 212 files to staging")
+            helm.waiting.heard(mut a, "board-4/bg-2", "Uploading 212 files to staging")
         }
         "waiting-long" | "waiting-narrow" => {
             waiting(mut a, "idle", [background(a, "bg-1", "the nightly end-to-end suite on macos-15-xlarge-runner-with-a-very-long-label/helm/board-4 for PR #10 to pass", 5400)])
-            a.waiting.last.insert("board-4/bg-1", "https://github.com/just-be-dev/helm/actions/runs/19283746501/job/55102938475?pr=10#step:14:1022 in_progress, 118 of 240 specs passed")
+            helm.waiting.heard(mut a, "board-4/bg-1", "https://github.com/just-be-dev/helm/actions/runs/19283746501/job/55102938475?pr=10#step:14:1022 in_progress, 118 of 240 specs passed")
         }
         "waiting-stopping" => {
             waiting(mut a, "idle", [ci(a)])
             helm.update(mut a, .Waiting(.Stop { thread: "board-4", id: "bg-1" }), a.now)
+        }
+        // A pause, then a check: ten lines that have printed nothing.
+        "waiting-silent" => { waiting(mut a, "idle", [quiet_check(a)]); helm.waiting.heard(mut a, "board-4/bg-1", "") }
+        "waiting-open" | "waiting-open-narrow" => { waiting(mut a, "idle", [ci(a)]); printed(mut a, 14); unfolded(mut a, "bg-1") }
+        "waiting-open-silent" => { waiting(mut a, "idle", [quiet_check(a)]); helm.waiting.heard(mut a, "board-4/bg-1", ""); unfolded(mut a, "bg-1") }
+        "waiting-open-long" => {
+            waiting(mut a, "idle", [helm.protocol.ThreadBackground { restarts: .Some(2), ..quiet_check(a) }, background(a, "bg-2", "the staging deploy", 140)])
+            printed(mut a, 40)
+            helm.waiting.heard(mut a, "board-4/bg-2", "Uploading 212 files to staging")
+            unfolded(mut a, "bg-1")
         }
         "waiting-only" => {
             // Docs itself waits on a build, with a message of yours to it still open: nothing in the window moves.
@@ -177,6 +187,29 @@ fn background(a: helm.App, id: str, on: str, since: i64) -> helm.protocol.Thread
     }
 }
 
+/// A command as threads write them: several lines, and quiet for its first minutes.
+const CHECK: str = r#"sleep 480; cd /tmp; python3 - <<'E'
+import json, urllib.request
+runs = json.load(urllib.request.urlopen("http://127.0.0.1:8787/api/schedules/runs?limit=20&include=result,started_at,finished_at,error"))
+for run in runs["items"]:
+    print(run["name"], run["started_at"], run["result"] or "still running")
+failed = [r for r in runs["items"] if r["result"] == "failed"]
+print(len(failed), "failed")
+for run in failed:
+    print(run["error"])
+E"#
+
+fn quiet_check(a: helm.App) -> helm.protocol.ThreadBackground { helm.protocol.ThreadBackground { command: CHECK, once: false, ..background(a, "bg-1", "the first scheduled runs", 492) } }
+
+/// The first command has printed `lines` lines, one of them long and without a space.
+fn printed(mut a: helm.App, lines: u64) {
+    let out: Vec<str> = []
+    for i in 1..lines + 1 { out.push(if i + 3 == lines { "https://github.com/just-be-dev/helm/actions/runs/19283746501/job/${std.text.repeat("55102938475", 12)}" } else { "check $i\tpass\t${i * 7}s" }) }
+    helm.waiting.heard(mut a, "board-4/bg-1", std.text.join(out, "\n"))
+}
+
+fn unfolded(mut a: helm.App, id: str) { helm.update(mut a, .Waiting(.Toggle { thread: "board-4", id: id.clone() }), a.now) }
+
 fn ci(a: helm.App) -> helm.protocol.ThreadBackground { background(a, "bg-1", "CI for PR #10", 1380) }
 
 /// Board's thread board-4, open, in `state` with these commands on; nothing asks the user.
@@ -190,7 +223,7 @@ fn waiting(mut a: helm.App, state: str, commands: Vec<helm.protocol.ThreadBackgr
         if state == "idle" { a.activity[i].doing = ""; a.activity[i].recent = []; a.activity[i].progress = .None }
     }
     helm.change(mut a.thread) { mut t => helm.change(mut t.read) { mut r => { r.thread.state = state.clone(); r.thread.background = commands.clone() } } }
-    if !commands.is_empty() { a.waiting.last.insert("board-4/bg-1", "build (macos-15)  in_progress  4 of 6 checks passed") }
+    if !commands.is_empty() { helm.waiting.heard(mut a, "board-4/bg-1", "build (macos-15)  in_progress  4 of 6 checks passed") }
 }
 
 /// What the scene of a thread shows open.

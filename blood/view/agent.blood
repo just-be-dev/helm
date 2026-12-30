@@ -50,6 +50,9 @@ fn agent_body(s: helm.App, mut v: ui.View<helm.Msg>, id: str, name: str, w: f32)
     }
     if s.leases.banner(id, s.connected()) is .Some(b) { lease_banner(mut v, id, b, w) }
     for p in helm.login_fix.of_agent(s, id) { v.col("login-${p.profile.id}-${p.what.provider}", ui.Box {}) { mut v => login_card(mut v, p, w) } }
+    // Its sidebar row says "Waiting on …" and leads here: this says which thread, a press from the command.
+    let waits = s.activity.filter { t => t.agent_id == id && t.waits() }
+    if !waits.is_empty() { section(mut v, "waits", "Waiting on a command") { mut v => for t in waits { activity_row(s, mut v, t, w) } } }
     if got is .Some(g) { section(mut v, "own", "Agent's own thread") { mut v => thread_card(s, mut v, g.thread, w) } }
     if digest is .Some(d) {
         if !d.digest.headline.is_empty() { section(mut v, "headline", "Headline") { mut v => text(s, mut v, "md", helm.documents.headline(id), w, helm.layout.Look {}) } }

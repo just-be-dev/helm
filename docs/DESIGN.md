@@ -2145,8 +2145,10 @@ comes as one `[helm]` message.
   the running box, the open thread, the talk card and, with nothing of the agent running, the agent's sidebar row say
   "Waiting on <waitingOn>" with the time the command has run and a still ring; no spinner, no warning colour. Stop
   waiting is in the running box (for one command) and on each command's card in the open thread, which also shows the
-  deadline and the last output line (`background.read` every 5 s, only while the thread is open). A working thread's
-  commands are listed as "Background: …". A thread whose worktree is still being made is "starting", not waiting.
+  deadline, the command's first line and the last output line, or "No output yet" (`background.read` every 5 s, only
+  while the thread is open). A press opens the card in place: the whole command and the end of its output, to select
+  and copy, which follows its end until the user scrolls up. The running box's row, the talk card's line and the agent
+  page's "Waiting on a command" open that thread. A working thread's commands are listed as "Background: …". A thread whose worktree is still being made is "starting", not waiting.
 - **Handover**: release ends them and puts them into `handover.json`; acquire starts them again once
   the worktree is there, and reports `once` commands as lost.
 - **Limits**: 3 per thread, 12 per machine; deadline 30 minutes by default, at most 180; 50 MB of
