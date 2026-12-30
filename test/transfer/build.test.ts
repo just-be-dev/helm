@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { after, describe, it } from "node:test";
 import { createMemoryLogger } from "../../src/daemon/log.ts";
 import { binaryState, releaseBinary, SidecarBuilder } from "../../src/daemon/transfer/build.ts";
-import { tempHome } from "../helpers.ts";
+import { tempHome, waitFor } from "../helpers.ts";
 
 describe("SidecarBuilder", () => {
 	const dirs = tempHome("helm-iroh-build-");
@@ -60,5 +60,50 @@ describe("SidecarBuilder", () => {
 		now += 61 * 60 * 1000;
 		assert.equal(await failing.maintain(), false);
 		assert.equal(runs(), 2, "retried after it");
+	});
+
+	/** A builder whose binary is missing, in its own directory. */
+	const setup = (name: string, command: string, logPath?: string) => {
+		const root = join(dirs.home, name);
+		mkdirSync(join(root, "sidecar"), { recursive: true });
+		writeFileSync(join(root, "sidecar", "Cargo.toml"), "");
+		const log = createMemoryLogger();
+		const path = logPath ?? join(root, "build.log");
+		return { log, builder: new SidecarBuilder({ root, logPath: path, log, now: () => 1_000_000, command }) };
+	};
+
+	it("builds without its log file when that can't be opened, and warns", async () => {
+		const missing = join(dirs.home, "no-such-dir", "build.log");
+		const ok = setup("no-log-ok", "echo built", missing);
+		assert.equal(await ok.builder.maintain(), true);
+		await waitFor(() => ok.log.lines.some((l) => /WARN.*build log.*ENOENT/.test(l)));
+
+		const failing = setup("no-log-failing", "echo 'error: linker failed' >&2; exit 1", missing);
+		assert.equal(await failing.builder.maintain(), false);
+		assert.match(failing.builder.status() ?? "", /linker failed/);
+	});
+
+	it("gives the reason when a failed build's output arrives after its process exits", async () => {
+		const { builder, log } = setup("late", "(sleep 0.2; echo 'error: late reason' >&2) & exit 1");
+		assert.equal(await builder.maintain(), false);
+		assert.match(builder.status() ?? "", /late reason/);
+		assert.ok(log.lines.some((l) => /WARN.*late reason/.test(l)));
+	});
+
+	it("gives the exit code or signal when a failed build prints nothing", async () => {
+		const silent = setup("silent", "exit 3");
+		assert.equal(await silent.builder.maintain(), false);
+		assert.match(silent.builder.status() ?? "", /exit 3/);
+		const killed = setup("killed", "kill -9 $$");
+		assert.equal(await killed.builder.maintain(), false);
+		assert.match(killed.builder.status() ?? "", /SIGKILL/);
+	});
+
+	it("does not wait for a process the build leaves behind with its output open", async () => {
+		const { builder } = setup("left-behind", "echo 'error: real reason' >&2; (sleep 6; echo late) & exit 1");
+		const start = Date.now();
+		assert.equal(await builder.maintain(), false);
+		assert.ok(Date.now() - start < 5000, "ended before the process left behind");
+		assert.match(builder.status() ?? "", /real reason/);
 	});
 });

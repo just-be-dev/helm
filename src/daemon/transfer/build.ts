@@ -11,6 +11,8 @@ import { join } from "node:path";
 import type { Logger } from "../log.ts";
 
 const RETRY_FAILED_MS = 60 * 60 * 1000;
+/** How long the output may stay open after the build exits (a process it left behind can hold it). */
+const OUTPUT_GRACE_MS = 2000;
 
 export function releaseBinary(root: string): string {
 	return join(root, "sidecar", "target", "release", "helm-iroh");
@@ -92,7 +94,7 @@ export class SidecarBuilder {
 				} else {
 					this.failedAt = this.options.now();
 					this.failedSources = sources;
-					this.options.log.warn(`building helm-iroh failed; see ${this.options.logPath}`);
+					this.options.log.warn(`building helm-iroh failed: ${this.lastError} (${this.options.logPath})`);
 				}
 				return ok;
 			},
@@ -108,24 +110,35 @@ export class SidecarBuilder {
 		const command = this.options.command ?? "mise run sidecar:build";
 		return new Promise((resolve) => {
 			const out = createWriteStream(this.options.logPath, { flags: "a" });
+			// Without a listener, a log that can't be opened or written would end helmd.
+			out.on("error", (error) => this.options.log.warn(`can't write helm-iroh's build log: ${error.message}`));
 			out.write(`\n=== ${new Date(this.options.now()).toISOString()} ${command}\n`);
 			const child = spawn("sh", ["-c", command], { cwd: this.options.root, stdio: ["ignore", "pipe", "pipe"] });
 			let tail = "";
+			let done = false;
+			let grace: NodeJS.Timeout | undefined;
 			const keep = (chunk: Buffer) => {
+				if (done) return;
 				out.write(chunk);
 				tail = (tail + chunk.toString("utf8")).slice(-400);
 			};
+			const finish = (ok: boolean, reason: string) => {
+				if (done) return;
+				done = true;
+				clearTimeout(grace);
+				out.end();
+				if (!ok) this.lastError = reason;
+				resolve(ok);
+			};
+			const ended = (code: number | null, signal: NodeJS.Signals | null) =>
+				finish(code === 0, tail.trim().split("\n").pop() || `exit ${code ?? signal}`);
 			child.stdout.on("data", keep);
 			child.stderr.on("data", keep);
-			child.on("error", (error) => {
-				this.lastError = error.message;
-				out.end();
-				resolve(false);
-			});
-			child.on("exit", (code) => {
-				out.end();
-				if (code !== 0) this.lastError = tail.trim().split("\n").pop() ?? `exit ${code}`;
-				resolve(code === 0);
+			child.on("error", (error) => finish(false, error.message));
+			// `close`, not `exit`: the output, with the reason in it, can arrive after the process exits.
+			child.on("close", ended);
+			child.on("exit", (code, signal) => {
+				grace = setTimeout(() => ended(code, signal), OUTPUT_GRACE_MS);
 			});
 		});
 	}
