@@ -110,7 +110,7 @@ pub fn passage(a: helm.protocol.ArtifactCommentAnchor) -> str {
     pub text: str = ""
     /// "on v2 · Summary · line 3 · not found in v3"
     pub place: str = ""
-    /// "sent Nov 24 18:02", "asked …"
+    /// "sent Nov 24 6:02 PM", "asked …"
     pub sent: str = ""
     pub buttons: Vec<Button> = []
     /// A sent comment greys; a sent question stays live.

@@ -533,7 +533,7 @@ pub const EXTRA_ESTIMATE_HELP: str = "The growth split by API-equivalent cost of
 pub struct Extra {
     /// "Main · you@example.com"
     pub who: str
-    /// "Read Nov 24 14:05, recorded since Nov 1 09:00"
+    /// "Read Nov 24 2:05 PM, recorded since Nov 1 9:00 AM"
     pub help: str
     /// This month's total (`extra_words`).
     pub total: str
