@@ -19,7 +19,7 @@ namespace helm.sample
 }
 
 /// The scenes [open] knows (`--list-scenes`).
-pub const SCENES: [str; 299] = [
+pub const SCENES: [str; 304] = [
     "dispatch", "mention", "composer-markdown", "pick-agent", "pick-agent-done", "mention-ambiguous", "reply", "stream", "dispatch-thinking"
     "avatars-pixel", "avatars-letters", "characters", "characters-creator", "agent-settings-character", "agent-settings-character-phone"
     "settings-appearance", "agents-recent", "usage-pace", "usage-low", "usage-unused", "usage-unavailable", "usage-no-login", "usage-multi"
@@ -57,6 +57,7 @@ pub const SCENES: [str; 299] = [
     "feed-transfer-offer", "feed-cards", "feed-flagged", "feed-quiet", "feed-days", "feed-since", "feed-question", "feed-question-answered", "feed-failed"
     "crash-report", "crash-report-narrow", "feed-acked", "quote", "feed-transcript", "feed-mine", "feed-mine-narrow", "feed-mine-news", "feed-mine-empty", "feed-peek"
     "waiting", "waiting-working", "waiting-several", "waiting-long", "waiting-narrow", "waiting-stopping", "waiting-only", "thread-starting"
+    "waiting-silent", "waiting-open", "waiting-open-narrow", "waiting-open-silent", "waiting-open-long"
     "markup", "markup-restored", "markup-idle", "markup-dialog", "markup-ask"
     "markup-changed", "markup-bottom-left", "markup-ask-waiting", "markup-ask-answer"
     "artifact-answer", "artifact-answer-full", "artifact-answer-full-narrow", "artifact-answer-open"
@@ -68,7 +69,7 @@ pub const SCENES: [str; 299] = [
 /// the size of its picture.
 pub const SIZES: [(str, str); 41] = [
     ("520x900", "needs-context-narrow")
-    ("640x760", "waiting-narrow")
+    ("640x760", "waiting-narrow waiting-open-narrow")
     ("640x1000", "artifact-video-full-tall")
     ("720x760", "crash-report-narrow")
     ("760x1100", "artifact-video-transcript-tall")

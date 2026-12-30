@@ -69,7 +69,7 @@ test "Stop waiting asks once, and stays pressed until the command is gone" {
         assert a.calls.count({ c => c.request.method == "background.stop" }) == 1
         assert a.waiting.stopping.contains("board-4/bg-1")
         a.waiting.keep([])
-        assert a.waiting.stopping.is_empty() && a.waiting.last.is_empty()
+        assert a.waiting.stopping.is_empty() && a.waiting.output.is_empty()
     }
 }
 
@@ -86,5 +86,109 @@ test "the open thread's output is read every few seconds" {
         helm.waiting.tick(mut a)
         assert reads(a) == 1
         assert helm.waiting.last_line("one\ntwo  \n\n") == "two"
+    }
+}
+
+const KEY: str = "board-4/bg-1"
+
+fn toggle(mut a: helm.App) { helm.update(mut a, .Waiting(.Toggle { thread: "board-4", id: "bg-1" }), a.now) }
+
+/// What the opened card shows of the output.
+fn shown(a: helm.App) -> str { a.docs.of(helm.documents.waits_output(KEY)).text.clone() }
+
+test "no output is said, and told from output that wasn't read yet" {
+    provide { std.sys.Host } {
+        let a = scene("waiting-silent")?
+        assert helm.waiting.silence(a.waiting, KEY) == "No output yet"
+        a.waiting.output.clear()
+        assert helm.waiting.silence(a.waiting, KEY) == "Reading its output…"
+        helm.waiting.replied(mut a, .Read(KEY), helm.Reply { text: .Err(helm.request.Failure { code: 5, message: "gone" }) })
+        assert helm.waiting.silence(a.waiting, KEY) == "Its output couldn't be read"
+    }
+}
+
+test "a command is shown by its first line, and how many follow" {
+    let cases: Vec<(str, (str, u64))> = [
+        ("npm test", ("npm test", 1)), ("\n\n  sleep 480;\tcd /tmp; python3 - <<'E'\nimport json\nE\n", ("sleep 480; cd /tmp; python3 - <<'E'", 3))
+        ("echo \u{1b}[31mred\r\nls\u{7}", ("echo [31mred", 2)), ("", ("", 0))
+    ]
+    for (command, is) in cases { std.test.assert_eq(command, helm.waiting.first_line(command), is) }
+}
+
+test "output that comes shows in an open card" {
+    provide { std.sys.Host } {
+        let a = scene("waiting-silent")?
+        let .Some(live) = a.activity_of("board-4") else { assert false; return }
+        let quiet = live.background[0].command.clone()
+        toggle(mut a)
+        assert a.waiting.open.contains(KEY) && shown(a).is_empty()
+        assert a.docs.of(helm.documents.waits_command(KEY)).text == helm.waiting.clean(quiet)
+        helm.waiting.heard(mut a, KEY, "one")
+        helm.waiting.heard(mut a, KEY, "one\ntwo\u{7}")
+        assert shown(a) == "one\ntwo"
+        toggle(mut a)
+        assert !a.waiting.open.contains(KEY)
+        // Opened again, it has what came meanwhile.
+        helm.waiting.heard(mut a, KEY, "one\ntwo\nthree")
+        toggle(mut a)
+        assert shown(a) == "one\ntwo\nthree"
+        a.waiting.keep([])
+        assert a.waiting.open.is_empty() && a.waiting.output.is_empty()
+    }
+}
+
+test "new output goes under the old" {
+    let cases: Vec<(str, str, (str, u64))> = [
+        ("a\nb", "a\nb\nc", ("a\nb\nc", 3)), ("a\nb\nc", "b\nc\nd", ("a\nb\nc\nd", 5)), ("a\nb", "a\nb", ("a\nb", 3)), ("a", "", ("a", 1))
+        // A cut in the middle of a line; a line written over; one that is all there is; lines that were missed.
+        ("one two\nthree", "…two\nthree\nfour", ("one two\nthree\nfour", 13)), ("a\n10%", "a\n20%", ("a\n20%", 2)), ("10%", "20%", ("20%", 0)), ("a\nb", "x\ny", ("a\nb\n…\nx\ny", 3))
+        ("é\nü", "ü\nö", ("é\nü\nö", 5))
+    ]
+    for (before, now, is) in cases { std.test.assert_eq("$before | $now", helm.waiting.joined(before, now), is) }
+}
+
+fn lines(from: u64, to: u64) -> str { std.text.join(["line $i" for i in from..to], "\n") }
+
+test "long output says it is cut, and stays put while the user reads or selects in it" {
+    provide { std.sys.Host } {
+        let a = scene("waiting-silent")?
+        toggle(mut a)
+        helm.waiting.heard(mut a, KEY, lines(100, 110))
+        assert helm.waiting.cut_note(shown(a)).is_empty()
+        helm.waiting.heard(mut a, KEY, lines(100, 140))
+        assert helm.waiting.cut_note(shown(a)) == "the last 40 lines"
+        // At its end, it has what helmd sent.
+        helm.waiting.heard(mut a, KEY, lines(110, 150))
+        assert shown(a) == lines(110, 150)
+        let _ = a.waiting.up.insert(KEY.clone())
+        helm.waiting.heard(mut a, KEY, lines(120, 160))
+        assert shown(a) == lines(110, 160) && helm.waiting.cut_note(shown(a)) == "the last 50 lines"
+        a.waiting.up.clear()
+        let doc = helm.documents.waits_output(KEY)
+        a.selection = helm.selection.Selection { doc: doc.clone(), from: 0, to: 8, head: 8, ..helm.selection.Selection {} }
+        helm.waiting.heard(mut a, KEY, lines(130, 170))
+        assert shown(a) == lines(110, 170) && a.selection.within(doc) == .Some((0, 8))
+        a.selection = a.selection.none()
+        helm.waiting.heard(mut a, KEY, lines(130, 170))
+        assert shown(a) == lines(130, 170)
+        assert helm.waiting.cut_note("…${std.text.repeat("x", 2999)}") == "cut: only the end is shown"
+    }
+}
+
+test "a restart is said" {
+    let cases: Vec<(u32, str)> = [(0, ""), (1, "Started again once: it was killed before it finished."), (3, "Started again 3 times: it was killed before it finished.")]
+    for (n, is) in cases {
+        assert helm.waiting.again(helm.protocol.ThreadBackground { restarts: .Some(n) }) == is
+    }
+}
+
+test "opening a card reads nothing sooner" {
+    provide { std.sys.Host } {
+        let a = scene("waiting")?
+        helm.waiting.tick(mut a)
+        toggle(mut a)
+        a.now += helm.waiting.EVERY_MS - 1
+        helm.waiting.tick(mut a)
+        assert reads(a) == 1
     }
 }

@@ -1,0 +1,7 @@
+# The feed's line about an agent that waits opens the thread that does: here the agent's own.
+start scene=waiting-only size=1400x900
+key escape
+expect no "Copy command"
+click "Waiting on the docs preview build · 4m" in "Helm"
+click button "Waiting on the docs preview build"
+expect "Copy command"

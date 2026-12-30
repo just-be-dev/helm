@@ -1,0 +1,12 @@
+# The places that say what is waited on, each to the card that says what runs.
+start scene=waiting-silent size=1400x900
+key escape
+expect no "sleep 480; cd /tmp"
+click "board-4 Upgrade the date"
+expect "sleep 480; cd /tmp"
+key escape
+click button "Board" #1
+expect no "sleep 480; cd /tmp"
+expect "Waiting on a command"
+click "board-4 Upgrade the date"
+expect "sleep 480; cd /tmp"

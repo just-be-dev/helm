@@ -102,6 +102,7 @@ fn show(mut app: App, move desk: helm.desk.Desk, wires: helm.desk.Wires, images:
     let (turns, window, replaced): (u64, Vec<helm.desk.Ask>, bool) = (0, [], false)
     // The feed and the thread stay at their end until the reader scrolls up.
     let (feed, mine, thread) = (tail(app, .Feed, app.feed.scrolled_up), tail(app, .Mine, false), tail(app, .Thread, app.thread is .Some(t) && t.scrolled_up))
+    let outputs = helm.view.Outputs {}
     app.images.store = desk.paths.attachments.clone()
     let start = app.now
     let mac = helm.mac.Bridge.new()
@@ -144,6 +145,7 @@ fn show(mut app: App, move desk: helm.desk.Desk, wires: helm.desk.Wires, images:
         if !(snap && app.feed.scrolled_up) { helm.view.follow(mut r, .Main, mut feed) }
         helm.view.follow(mut r, .Main, mut mine)
         if !(snap && app.thread is .Some(t) && t.scrolled_up) { helm.view.follow(mut r, .Main, mut thread) }
+        helm.view.follow_outputs(mut r, mut app, mut outputs)
         if follows(mut app, if app.feed.mine { mine.following } else { feed.following }, thread.following) { r.invalidate_all(); r.wake_now() }
         for o in app.images.take_orders() { if still { helm.view.upload(mut r, mut app, helm.images.load(o.clone())) } else { images.order(o.clone()) } }
         while images.next() is .Some(done) { helm.view.upload(mut r, mut app, done) }

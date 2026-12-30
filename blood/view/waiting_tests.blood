@@ -1,0 +1,68 @@
+/// The cards of background commands, pressed and scrolled as a user would.
+namespace helm.view.waiting_tests
+
+fn rig(scene: str) -> helm.view.rig.Rig needs { std.sys.Fs, std.sys.Env } fails { std.sys.IoError, std.Malformed, std.json.Bad, helm.sample.NoScene } {
+    helm.view.rig.Rig.of(helm.sample.open(helm.fixtures.path("blood/sample"), scene)?)
+}
+
+/// Where a part of command `id`'s card is.
+fn part(r: helm.view.rig.Rig, id: str, keys: [str]) -> ui.Rect {
+    let at = helm.view.row_id(r.app.a, .Thread, "background-$id")
+    for k in keys { at = at.child(k) }
+    r.w.rect_of(at) ?? ui.Rect.zero()
+}
+
+test "a press opens the card in place, with the command and its output in boxes of a bounded height" {
+    provide { std.sys.Host } {
+        let r = rig("waiting-open-long")?
+        // The one that is closed.
+        assert part(r, "bg-2", ["fold", "command"]).h > 0.0 && part(r, "bg-2", ["body"]).h == 0.0
+        let command = part(r, "bg-1", ["body", "command"])
+        let output = part(r, "bg-1", ["body", "output"])
+        assert command.h > 60.0 && command.h <= 120.0 && output.h > 100.0 && output.h <= 176.0
+        assert r.w.scroll_of(helm.view.output_id(r.app.a, "bg-1")) == 0.0
+        let head = part(r, "bg-1", ["fold", "head"])
+        r.click(head.x + 60.0, head.y + 6.0)
+        assert !r.app.a.waiting.open.contains("board-4/bg-1") && part(r, "bg-1", ["body"]).h == 0.0
+        let first = part(r, "bg-2", ["fold", "command"])
+        r.click(first.x + 60.0, first.y + 6.0)
+        assert r.app.a.waiting.open.contains("board-4/bg-2") && part(r, "bg-2", ["body", "output"]).h > 0.0
+        // Stop waiting does only that.
+        let stop = part(r, "bg-1", ["fold", "head", "stop-waiting"])
+        r.click(stop.x + stop.w / 2.0, stop.y + stop.h / 2.0)
+        assert r.app.a.waiting.stopping.contains("board-4/bg-1") && !r.app.a.waiting.open.contains("board-4/bg-1")
+    }
+}
+
+test "the output stays at its end as it grows, until the user scrolls up" {
+    provide { std.sys.Host } {
+        let r = rig("waiting-open-long")?
+        let id = helm.view.output_id(r.app.a, "bg-1")
+        let tail = helm.view.Tail.of(id)
+        for _i in 0..3 { let _ = tail.turn(mut r.w); r.draw() }
+        let end = r.w.scroll_of(id)
+        assert tail.following && end > 100.0
+        let more = "${r.app.a.waiting.output.lookup("board-4/bg-1") ?? ""}\nand one\nand two\nand three"
+        helm.waiting.heard(mut r.app.a, "board-4/bg-1", more)
+        r.w.invalidate()
+        for _i in 0..3 { r.draw(); let _ = tail.turn(mut r.w) }
+        assert tail.following && r.w.scroll_of(id) > end + 30.0
+        let at = r.w.rect_of(id) ?? ui.Rect.zero()
+        r.send(.Wheel { x: at.x + 40.0, y: at.y + 40.0, dy: -80.0 })
+        let _ = tail.turn(mut r.w)
+        let held = r.w.scroll_of(id)
+        assert !tail.following && held < end
+        helm.waiting.heard(mut r.app.a, "board-4/bg-1", "$more\nand four")
+        r.w.invalidate()
+        for _i in 0..3 { r.draw(); let _ = tail.turn(mut r.w) }
+        assert std.f32.abs(r.w.scroll_of(id) - held) < 1.0
+    }
+}
+
+test "the feed's line that says what an agent waits on opens that thread" {
+    provide { std.sys.Host } {
+        let a = helm.sample.open(helm.fixtures.path("blood/sample"), "waiting")?
+        assert helm.waiting.waits_in(a, "board") == .Some("board-4")
+        assert helm.waiting.waits_in(a, "ops") is .None
+    }
+}

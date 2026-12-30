@@ -5,7 +5,9 @@
 ///   run. Nothing spins and nothing turns orange: the deadline ends it.
 /// - A working thread's commands are listed under its live step in the open thread.
 /// - "Stop waiting" ends one command (`background.stop`); helmd tells the thread to go on without it.
-/// - The last output line is read (`background.read`) every few seconds, only for the open thread.
+/// - What the open thread's commands printed is read (`background.read`) every few seconds; no other thread's.
+/// - A command's card opens in place to the whole command and the end of its output, which grows as it is read. While the
+///   user reads further up, or has some of it selected, nothing of it is taken away: new lines only go under it.
 ///
 /// `view/waiting.blood` draws it.
 namespace helm.waiting
@@ -17,8 +19,14 @@ pub const EVERY_MS: i64 = 5000
 pub struct Waiting {
     /// Those whose "Stop waiting" was pressed, until the picture drops them or it failed.
     pub stopping: Set<str> = []
-    /// The last output line.
-    pub last: Map<str, str> = Map.new()
+    /// What they printed, as it is shown: the end of it, in plain text. Not listed until it was read.
+    pub output: Map<str, str> = Map.new()
+    /// Those whose output couldn't be read the last time.
+    pub unread: Set<str> = []
+    /// Those whose card is open.
+    pub open: Set<str> = []
+    /// Of these, those whose output the user has scrolled up in.
+    pub up: Set<str> = []
     /// Those whose output is being read.
     reading: Set<str> = []
     /// The commands read last, and when the next round is due.
@@ -43,6 +51,72 @@ fn short(commands: Vec<helm.protocol.ThreadBackground>, max: u64, now: i64) -> s
     let time = since(commands, now)
     let what = if commands.len() == 1 { helm.text.one_line(commands[0].waiting_on, max - std.num.min(time.len(), max)) } else { "${commands.len()} commands" }
     "Waiting on $what · $time"
+}
+
+/// The thread to open for what `agent_wait` says; none when several wait.
+pub fn waits_in(a: helm.App, agent_id: str) -> Option<str> {
+    let on = a.activity.filter { t => t.agent_id == agent_id && t.waits() }
+    if on.len() == 1 { .Some(on[0].thread_id.clone()) } else { .None }
+}
+
+/// `text` without the control characters that would draw as boxes, or not at all. helmd has taken escape sequences out
+/// of output already; a command comes as the agent wrote it.
+pub fn clean(text: str) -> str {
+    let out = ""
+    for c in text.chars() { if c == '\n' || c == '\t' || (c >= 0x20 && !(c >= 0x7f && c < 0xa0)) { std.text.push_scalar(mut out, c) } }
+    out
+}
+
+/// The first line of `command` that isn't empty, and how many lines it has.
+pub fn first_line(command: str) -> (str, u64) {
+    let text = clean(command).trim()
+    for l in text.split("\n") { return (helm.text.words(l), text.lines().len()) }
+    ("", 0)
+}
+
+/// How much helmd sends of the end of a command's output (`COMMAND_TAIL_LINES` and `COMMAND_TAIL_CHARS` there).
+const TAIL_LINES: u64 = 40
+const TAIL_CHARS: u64 = 3000
+/// The most that is kept, in bytes, for a user who reads further up.
+const MOST: u64 = 100_000
+
+/// What to say when `output` may not be all of it.
+pub fn cut_note(output: str) -> str {
+    if output.starts_with("…") && output.len() >= TAIL_CHARS { return "cut: only the end is shown" }
+    let lines = output.lines().len()
+    if lines >= TAIL_LINES { "the last $lines lines" } else { "" }
+}
+
+/// What stands in the place of output that isn't there.
+pub fn silence(w: Waiting, k: str) -> str { if w.output.contains(k) { "No output yet" } else if w.unread.contains(k) { "Its output couldn't be read" } else { "Reading its output…" } }
+
+/// How often helmd had to start the command again.
+pub fn again(b: helm.protocol.ThreadBackground) -> str {
+    let n = b.restarts ?? 0
+    if n == 0 { "" } else { "Started again ${if n == 1 { "once" } else { "$n times" }}: it was killed before it finished." }
+}
+
+/// How many bytes `a` ends with that `b` begins with.
+fn overlap(a: str, b: str) -> u64 {
+    let ends = [i for (i, _) in b.char_indices() if i > 0]
+    ends.push(b.len())
+    for back in 1..ends.len() + 1 {
+        let n = ends[ends.len() - back]
+        if n <= a.len() && a.ends_with(b[0..n]) { return n }
+    }
+    0
+}
+
+/// `shown` with what `now` has beyond it, and how much of `shown` is still there. `now` is a later look at the end of
+/// the same output, so it begins somewhere in `shown`. The last line of `shown` may have been written over since, as a
+/// progress bar is. Where nothing fits, lines between the two were missed.
+pub fn joined(shown: str, now: str) -> (str, u64) {
+    let new = if now.starts_with("…") { now["…".len()..].clone() } else { now.clone() }
+    if new.is_empty() { return (shown.clone(), shown.len()) }
+    let last: u64 = try { shown.rfind("\n")? + 1 } catch { std.NotFound { .. } => 0 }
+    let (whole, less) = (overlap(shown, new), overlap(shown[0..last], new))
+    if whole == 0 && less == 0 { return if last == 0 { (new, 0) } else { ("$shown\n…\n$new", shown.len()) } }
+    if whole >= less { ("$shown${new[whole..]}", shown.len()) } else { ("${shown[0..last]}${new[less..]}", last) }
 }
 
 /// The last line of a command's output that says something.
@@ -85,7 +159,10 @@ pub fn Waiting.keep(mut w: Waiting, threads: Vec<helm.activity.ThreadActivity>) 
     let on: Set<str> = []
     for t in threads { for b in t.background { on.insert(key(t.thread_id, b.id)) } }
     w.stopping.retain { k => on.contains(k) }
-    for k in w.last.keys() { if !on.contains(k) { w.last.remove(k) } }
+    w.unread.retain { k => on.contains(k) }
+    w.open.retain { k => on.contains(k) }
+    w.up.retain { k => on.contains(k) }
+    for k in w.output.keys() { if !on.contains(k) { w.output.remove(k) } }
 }
 
 /// "Stop waiting", and while that is on its way.
@@ -94,7 +171,11 @@ pub const STOP_HELP: str = "End this command and tell the thread you said to sto
 
 // ---------------------------------------------------------------- in the app
 
-@derive(Eq, Show) pub enum Msg { Stop { thread: str, id: str } }
+@derive(Eq, Show) pub enum Msg {
+    Stop { thread: str, id: str }
+    /// Opens or closes a command's card.
+    Toggle { thread: str, id: str }
+}
 
 /// What a call was for, by the command's `key`.
 @derive(Eq, Show) pub enum Tag { Stopped(str), Read(str) }
@@ -104,6 +185,13 @@ fn request(method: str, thread: str, id: str) -> helm.request.Request { .new(met
 pub fn on(mut a: helm.App, move msg: Msg) {
     match move msg {
         .Stop { thread, id } => if a.waiting.stopping.insert(key(thread, id)) { a.ask(.Waiting(.Stopped(key(thread, id))), request("background.stop", thread, id)) }
+        .Toggle { thread, id } => {
+            let k = key(thread, id)
+            if a.waiting.open.remove(k) { a.waiting.up.remove(k); return }
+            let _ = a.waiting.open.insert(k.clone())
+            if a.activity_of(thread) is .Some(t) { for b in t.background { if b.id == id { a.docs.plain(helm.documents.waits_command(k), clean(b.command).trim()) } } }
+            a.docs.plain(helm.documents.waits_output(k), a.waiting.output.lookup(k) ?? "")
+        }
     }
 }
 
@@ -116,10 +204,30 @@ pub fn replied(mut a: helm.App, move tag: Tag, reply: helm.Reply) {
         }
         .Read(k) => {
             a.waiting.reading.remove(k)
-            // A failed read keeps the line that is there: the next round asks again.
-            if reply.read<helm.protocol.BackgroundReadResult>() is .Ok(r) { a.waiting.last.insert(k, last_line(r.output)) }
+            // A failed read keeps what is there: the next round asks again.
+            match reply.read<helm.protocol.BackgroundReadResult>() {
+                .Ok(r) => { a.waiting.unread.remove(k); heard(mut a, k, r.output) }
+                .Err(_) => { let _ = a.waiting.unread.insert(k) }
+            }
         }
     }
+}
+
+/// Takes in what command `k` printed.
+pub fn heard(mut a: helm.App, k: str, output: str) {
+    let (text, doc) = (clean(output), helm.documents.waits_output(k))
+    let before = a.waiting.output.lookup(k) ?? ""
+    let mine = a.selection.doc == doc
+    let kept: u64 = 0
+    if !before.is_empty() && before.len() < MOST && (a.waiting.up.contains(k) || (mine && (a.selection.dragging || !a.selection.is_empty()))) {
+        let (all, still) = joined(before, text)
+        text = all
+        kept = still
+    }
+    // What is selected is a range of the text: of another one it would be other words.
+    if mine && text != before && a.selection.range().1 > kept { a.selection = a.selection.none() }
+    if a.waiting.open.contains(k) { a.docs.plain(doc, text) }
+    a.waiting.output.insert(k.clone(), text)
 }
 
 /// Reads the open thread's output, when that is due.
