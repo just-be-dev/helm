@@ -64,9 +64,9 @@ fn image_surface(s: helm.App, mut v: ui.View<helm.Msg>, p: helm.artifacts.Panel,
     v.stack("surface", ui.Box { w: .Fixed(w), h: .Fixed(h), style: v.style(ui.Style { radius: 6.0, clip_children: true }) }) { mut v =>
         v.image("i", ui.Size { w, h }, i.image)
         v.describe(0, p.title())
-        for pin in pins { image_pin(mut v, pin, w, h) }
+        for pin in pins { image_pin(mut v, pin, w, h, note_pressed) }
         if s.reader.drag is .Some((x0, y0, x1, y1)) {
-            image_pin(mut v, helm.picture.Pin { id: .None, number: pins.len() + 1, at: helm.picture.dragged(x0, y0, x1, y1), is_region: true, current: true }, w, h)
+            image_pin(mut v, helm.picture.Pin { id: .None, number: pins.len() + 1, at: helm.picture.dragged(x0, y0, x1, y1), is_region: true, current: true }, w, h, note_pressed)
         }
         v.row("corner", ui.Box { w: .Fixed(w), justify: .End, pad: ui.Insets.all(8.0) }) { mut v =>
             v.row("in", ui.Box { w: .Hug, h: .Hug, style: v.style(ui.Style { radius: 8.0, bg: .Some(ink(v, RAISED).with_alpha(0.92)), border: .Some(ink(v, EDGE)), border_w: 1.0, blocks_input: true }) }) { mut v =>
@@ -91,8 +91,12 @@ fn image_surface(s: helm.App, mut v: ui.View<helm.Msg>, p: helm.artifacts.Panel,
 /// A box of `w` by `h` at a place in a stack.
 fn placed(x: f32, y: f32, w: f32, h: f32) -> ui.Box { ui.Box { w: .Fixed(x + w), h: .Fixed(y + h), pad: ui.Insets { left: x, top: y, right: 0.0, bottom: 0.0 } } }
 
+fn note_pressed(id: str) -> helm.Msg { .Notes(.Focus(id.clone())) }
+fn shot_pressed(id: str) -> helm.Msg { .Review(.Pin(id.clone())) }
+
 /// A numbered pin at a point, or a box with its number. A press on one goes to its comment.
-fn image_pin(mut v: ui.View<helm.Msg>, p: helm.picture.Pin, w: f32, h: f32) {
+/// `press`: what a press on the pin of a comment does.
+fn image_pin(mut v: ui.View<helm.Msg>, p: helm.picture.Pin, w: f32, h: f32, press: |str| -> helm.Msg) {
     let (x, y) = (p.at.x.to_f32() * w, p.at.y.to_f32() * h)
     let mark = if p.question { PIN_QUESTION } else { PIN }
     let key = if p.id is .Some(id) { "pin-$id" } else { "pin-new" }
@@ -101,7 +105,7 @@ fn image_pin(mut v: ui.View<helm.Msg>, p: helm.picture.Pin, w: f32, h: f32) {
         let st = ui.Style { radius: 11.0, bg: .Some(ink(v, mark).with_alpha(if p.muted { 0.6 } else { 1.0 })), border: .Some(ui.Color.from_rgb(0xffffff, ring)), border_w: if p.current { 3.0 } else { 2.0 } }
         v.row(key, placed(std.f32.max(x - 11.0, 0.0), std.f32.max(y - 11.0, 0.0), 22.0, 22.0)) { mut v =>
             v.row("dot", ui.Box { w: .Fixed(22.0), h: .Fixed(22.0), align: .Center, justify: .Center, style: v.style(st) }) { mut v =>
-                if p.id is .Some(id) { v.on_click(.Notes(.Focus(id.clone()))); v.describe(0, "Comment ${p.number}") }
+                if p.id is .Some(id) { v.on_click(press(id)); v.describe(0, "Comment ${p.number}") }
                 let _ = tag(mut v, "n", "${p.number}", 20.0, XSMALL, ON_PIN)
             }
         }
@@ -111,7 +115,7 @@ fn image_pin(mut v: ui.View<helm.Msg>, p: helm.picture.Pin, w: f32, h: f32) {
     let st = ui.Style { radius: 3.0, bg: .Some(ink(v, PIN).with_alpha(if p.current { 0.08 } else { 0.03 })), border: .Some(ink(v, mark)), border_w: if p.current { 3.0 } else { 2.0 } }
     v.row(key, placed(x, y, rw, rh)) { mut v =>
         v.row("box", ui.Box { w: .Fixed(rw), h: .Fixed(rh), style: v.style(st) }) { mut v =>
-            if p.id is .Some(id) { v.on_click(.Notes(.Focus(id.clone()))); v.describe(0, "Comment ${p.number}") }
+            if p.id is .Some(id) { v.on_click(press(id)); v.describe(0, "Comment ${p.number}") }
             v.row("n", ui.Box { w: .Fixed(18.0), h: .Fixed(18.0), align: .Center, justify: .Center, style: v.style(ui.Style { radius: 3.0, bg: .Some(ink(v, mark)) }) }) { mut v => { let _ = tag(mut v, "t", "${p.number}", 18.0, XSMALL, ON_PIN) } }
         }
     }

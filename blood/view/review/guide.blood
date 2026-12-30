@@ -11,7 +11,11 @@ fn guide_words(s: helm.App, mut v: ui.View<helm.Msg>, key: str, r: helm.review.R
                 .Text(_) | .Diagram(_) => guide_doc(s, mut v, r, helm.documents.guide(words, i), w, look)
                 .Callstack(b) => call_rows(mut v, "calls-$i", b, r.guide().refs, w)
                 .Services { title, lines } => service_rows(mut v, "services-$i", helm.services.parse(title ?? "", lines), r.guide().refs, w)
-                .Gallery { title, lines } => shots(s, mut v, "gallery-$i", r, title, helm.review.gallery.items(lines), w)
+                .Gallery { title, lines } => {
+                    let items = helm.review.gallery.items(lines)
+                    shots(s, mut v, "gallery-$i", r, title, items, w)
+                    shot_comments(s, mut v, "on-gallery-$i", r, [x.src.clone() for x in items], w)
+                }
             }
         }
     }
@@ -183,7 +187,7 @@ fn shots(s: helm.App, mut v: ui.View<helm.Msg>, key: str, r: helm.review.Review,
                 let item = items[i]
                 v.col_ix(i, ui.Box { w: .Fixed(cell), gap: 4.0 }) { mut v =>
                     let size = ui.Size { w: cell, h: cell / ratio }
-                    if shown[i] is .Some(p) && g.assets.lookup(item.src) is .Some(file) { shot(mut v, item.caption, file, p, size) } else {
+                    if shown[i] is .Some(p) && g.assets.lookup(item.src) is .Some(file) { shot(mut v, r, item, file, p, size) } else {
                         let st = v.style(ui.Style { radius: 6.0, bg: .Some(ink(v, BAND)), border: .Some(ink(v, PANEL_EDGE)), border_w: 1.0 })
                         let why: Option<str> = if g.assets.lookup(item.src) is .Some(file) { s.images.failed(file) } else { .None }
                         v.row("missing", ui.Box { w: .Fixed(size.w), h: .Fixed(size.h), align: .Center, justify: .Center, style: st }) { mut v => { let _ = tag(mut v, "t", helm.review.gallery.missing(item, g.assets, why), cell - 16.0, SMALL, MUTED) } }
@@ -196,18 +200,38 @@ fn shots(s: helm.App, mut v: ui.View<helm.Msg>, key: str, r: helm.review.Review,
     }
 }
 
-fn shot(mut v: ui.View<helm.Msg>, caption: str, file: str, p: helm.images.Shown, box_: ui.Size) {
-    let title = helm.attach.describe(.Some(caption.clone()), .Some((p.w, p.h)))
+/// The comments on a gallery's pictures, and the one being written on one of them.
+fn shot_comments(s: helm.App, mut v: ui.View<helm.Msg>, key: str, r: helm.review.Review, srcs: Vec<str>, w: f32) {
+    if enlarging(s) { return }
+    let section = helm.review.section_id(r.step)
+    let list = r.comments_on { a => helm.review.on_shots(a, srcs, section) }
+    let writing = r.composer_on { a => helm.review.on_shots(a, srcs, section) }
+    if list.is_empty() && !writing { return }
+    v.col(key, ui.Box { w: .Fixed(w), gap: 8.0 }) { mut v =>
+        review_comments(s, mut v, r, list, w)
+        if writing { review_composer(s, mut v, r, w) }
+    }
+}
+
+/// One screenshot with its marks. A press opens it over the window, where it takes comments.
+fn shot(mut v: ui.View<helm.Msg>, r: helm.review.Review, item: helm.review.gallery.Item, file: str, p: helm.images.Shown, box_: ui.Size) {
+    let on = helm.review.shot.Shot { src: item.src.clone(), caption: item.caption.clone(), group: helm.review.section_id(r.step) }
+    let title = helm.attach.describe(.Some(item.caption.clone()), .Some((p.w, p.h)))
     // All of it, in the middle.
     let k = std.f32.min(box_.w / std.num.max(p.w, 1).to_f32(), box_.h / std.num.max(p.h, 1).to_f32())
     let (w, h) = (p.w.to_f32() * k, p.h.to_f32() * k)
     v.stack("shot", ui.Box { w: .Fixed(box_.w), h: .Fixed(box_.h), style: v.style(ui.Style { radius: 6.0, clip_children: true }) }) { mut v =>
-        v.on_click(.Images(.Enlarge(helm.lightbox.Open { title: title.clone(), file: file.clone() })))
+        v.on_click(.Images(.Enlarge(helm.lightbox.Open { title: title.clone(), file: file.clone(), shot: .Some(on.clone()) })))
         v.describe(0, "Enlarge image $title")
-        v.col("at", placed((box_.w - w) / 2.0, (box_.h - h) / 2.0, w, h)) { mut v => v.image("i", ui.Size { w, h }, p.image) }
+        v.col("at", placed((box_.w - w) / 2.0, (box_.h - h) / 2.0, w, h)) { mut v =>
+            v.stack("in", ui.Box { w: .Fixed(w), h: .Fixed(h) }) { mut v =>
+                v.image("i", ui.Size { w, h }, p.image)
+                for pin in helm.review.shot.pins(r, item.src) { image_pin(mut v, pin, w, h, shot_pressed) }
+            }
+        }
         v.rect("edge", ui.Box { w: .Fixed(box_.w), h: .Fixed(box_.h), style: v.style(ui.Style { radius: 6.0, border: .Some(ink(v, PANEL_EDGE)), border_w: 1.0 }) })
         v.decorative()
-        if rested(mut v, v.scope_id()) { help_box(mut v, helm.lightbox.ENLARGE, .Below, box_.h) }
+        if rested(mut v, v.scope_id()) { help_box(mut v, if r.older().is_none() { helm.review.shot.ENLARGE } else { helm.lightbox.ENLARGE }, .Below, box_.h) }
     }
     image_menu(mut v, file)
 }

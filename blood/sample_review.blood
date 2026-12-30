@@ -56,12 +56,14 @@ pub fn show(mut a: helm.App, json: str, name: str) fails { std.json.Bad } {
 /// What helmd answers for page `page`.
 fn told(s: Samples, page: str) -> helm.protocol.ReviewGetResult {
     let g = s.got.clone()
-    let about = match page { "mermaid-diff-group" | "mermaid-diff" => "diff", "diagram-group" => "diagram", _ => page.clone() }
+    let shots = page is "gallery" | "shots" | "shot"
+    let about = match page { "shots" | "shot" => "gallery", "mermaid-diff-group" | "mermaid-diff" => "diff", "diagram-group" => "diagram", _ => page.clone() }
     if s.overviews.lookup(about) is .Some(t) { g.guide.overview = t.clone() }
     if s.whys.lookup(about) is .Some(t) { g.guide.groups[0].why = t.clone() }
     if s.refs.lookup(if about == "refs" { "callstack" } else { about }) is .Some(r) { g.guide.refs = r.clone() }
     if page == "refs" { g.guide.groups[0].hunks[0].notes = s.notes.clone() }
-    if page == "gallery" { for (src, file) in [("before/checkout-dark.png", "sample/shot.svg"), ("after/checkout-dark.png", "sample/shot.svg"), ("after/retries-dark.png", "sample/feed.svg")] { g.assets.insert(src.clone(), file.clone()) } }
+    if page is "shots" | "shot" { for c in shot_comments() { g.state.comments.push(c.clone()) } }
+    if shots { for (src, file) in [("before/checkout-dark.png", "sample/shot.svg"), ("after/checkout-dark.png", "sample/shot.svg"), ("after/retries-dark.png", "sample/feed.svg")] { g.assets.insert(src.clone(), file.clone()) } }
     if page == "syntax" { g.guide.groups[1].hunks = [helm.protocol.ReviewHunkRef { id: s.rust.id.clone() }, g.guide.groups[1].hunks[0].clone(), g.guide.groups[1].hunks[1].clone()] }
     for i in 0..g.state.comments.len() { if page == "follow-up" && g.state.comments[i].id == "c0" { for t in s.follow_ups { g.state.comments[i].replies.push(t.clone()) } } }
     if page == "marks" {
@@ -94,6 +96,17 @@ fn told(s: Samples, page: str) -> helm.protocol.ReviewGetResult {
     g
 }
 
+/// What was said about the retry's screenshots: a region sent, a point still a draft.
+fn shot_comments() -> Vec<helm.protocol.ReviewComment> {
+    let on = helm.protocol.ReviewImageMark { src: "after/checkout-dark.png", asset: "shot.svg", caption: .Some("After: a notice under Pay"), width: 1280, height: 800 }
+    let notice = helm.protocol.ReviewImageMark { r#region: .Some(helm.protocol.ImageRegion { x: 300.0, y: 420.0, w: 520.0, h: 150.0 }), ..on.clone() }
+    let corner = helm.protocol.ReviewImageMark { point: .Some(helm.protocol.ImagePoint { x: 960.0, y: 180.0 }), ..on }
+    [
+        helm.protocol.ReviewComment { id: "s1", anchor: helm.protocol.ReviewAnchor { image: .Some(notice) }, text: "The notice is close to the button. Give it 8 px more.", created_at: "2026-11-24T18:20:00Z", sent_at: .Some("2026-11-24T18:22:00Z") }
+        helm.protocol.ReviewComment { id: "s2", anchor: helm.protocol.ReviewAnchor { image: .Some(corner) }, text: "Is this meant to move while the frame reloads?", created_at: "2026-11-24T18:31:00Z" }
+    ]
+}
+
 fn newest(mut g: helm.protocol.ReviewGetResult) {
     g.guide.head = "e7f8a9b0c1"
     g.guide.revision = .Some(2)
@@ -112,6 +125,14 @@ fn works(mut a: helm.App) {
 fn then(mut a: helm.App, page: str, s: Samples) {
     match page {
         "group" | "full" | "docked" => helm.change(mut a.review) { mut r => r.selection = .Some(helm.review.lines.Range { hunk: RETRY, from: 9, to: 10 }) }
+        "shot" => {
+            helm.review.on(mut a, .Pin("s2"))
+            let shot: Option<helm.review.shot.Shot> = if a.images.open is .Some(o) { o.shot.clone() } else { .None }
+            if shot is .Some(on) {
+                helm.review.on(mut a, .MarkShot { on: on.clone(), at: helm.protocol.ArtifactImageMark { width: 1280, height: 800, r#region: .Some(helm.protocol.ImageRegion { x: 860.0, y: 560.0, w: 260.0, h: 120.0 }) } })
+                helm.reader.put(mut a, .ReviewComment, "This corner is empty now.")
+            }
+        }
         "range" => {
             helm.review.on(mut a, .Line { hunk: RETRY, at: 8, press: .Down })
             helm.review.on(mut a, .Line { hunk: RETRY, at: 11, press: .Over })

@@ -778,3 +778,40 @@ test "approving the commit an item offers to merge merges it" {
     r.summary = "Squash it"
     assert r.merges(agents) is .None
 }
+
+/// The review with a picture in the first group's words, under the stored name `name`.
+fn pictured(name: str) -> helm.review.Review fails { std.json.Bad } {
+    let g = guide()?
+    g.assets.insert("after/a.png", "/drive/assets/$name")
+    showing(g)
+}
+fn on_shot() -> helm.review.shot.Shot { helm.review.shot.Shot { src: "after/a.png", caption: "After: a", group: .Some("g1") } }
+fn spot(x: f64, y: f64) -> helm.protocol.ArtifactImageMark { helm.protocol.ArtifactImageMark { width: 100, height: 50, point: .Some(helm.protocol.ImagePoint { x, y }) } }
+
+test "a mark on a screenshot is a draft with its picture, place and crop" {
+    let r = pictured("aa.png")?
+    r.mark_shot(on_shot(), spot(10.0, 20.0))
+    helm.change(mut r.composer) { mut c => c.text = "Too close" }
+    // Another place keeps the words.
+    r.mark_shot(on_shot(), spot(30.0, 20.0))
+    assert r.composer is .Some(c) && c.text == "Too close"
+    assert helm.review.shot.pins(r, "after/a.png").len() == 1 && helm.review.shot.pins(r, "before/a.png").is_empty()
+    helm.change(mut r.composer) { mut c => c.crop = .Some([1, 2, 3]) }
+    r.compose_submit(NOW)
+    let params = only(mut r, "review.setState").1
+    assert params.contains(r#""image":{"src":"after/a.png","asset":"aa.png","caption":"After: a","width":100,"height":50,"point":{"x":30.0,"y":20.0}}"#)
+    assert params.contains(r#""groupId":"g1""#) && params.contains(r#""crop":{"#)
+    let c = r.drafts()[0].clone()
+    assert helm.review.shot.number(r, c) == .Some(1)
+    assert helm.review.on_shots(c.anchor, ["after/a.png"], .Some("g1")) && !helm.review.on_group(c.anchor, "g1")
+}
+
+test "a mark is not drawn on another picture under the same name" {
+    let r = pictured("aa.png")?
+    r.mark_shot(on_shot(), spot(10.0, 20.0))
+    helm.change(mut r.composer) { mut c => c.text = "Here" }
+    r.compose_submit(NOW)
+    let c = r.drafts()[0].clone()
+    helm.change(mut r.got) { mut g => g.assets.insert("after/a.png", "/drive/assets/bb.png") }
+    assert helm.review.shot.pins(r, "after/a.png").is_empty() && helm.review.shot.number(r, c).is_none()
+}

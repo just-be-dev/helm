@@ -5,7 +5,13 @@ namespace helm.view
 /// The key of a comment's card.
 fn talk_key(id: str) -> str { "talk-$id" }
 
-fn review_comments(s: helm.App, mut v: ui.View<helm.Msg>, r: helm.review.Review, list: Vec<helm.protocol.ReviewComment>, w: f32) { for c in list { review_comment(s, mut v, r, c, w) } }
+fn review_comments(s: helm.App, mut v: ui.View<helm.Msg>, r: helm.review.Review, list: Vec<helm.protocol.ReviewComment>, w: f32) {
+    // Those on a screenshot are beside it while it is enlarged.
+    for c in list { if !(enlarging(s) && c.anchor.image.is_some()) { review_comment(s, mut v, r, c, w) } }
+}
+
+/// Whether a screenshot of the review fills the window.
+fn enlarging(s: helm.App) -> bool { s.images.open is .Some(o) && o.shot.is_some() }
 
 fn review_comment(s: helm.App, mut v: ui.View<helm.Msg>, r: helm.review.Review, c: helm.protocol.ReviewComment, w: f32) {
     // A draft being edited gives its place to the field.
@@ -26,7 +32,7 @@ fn review_comment(s: helm.App, mut v: ui.View<helm.Msg>, r: helm.review.Review, 
         }
         return
     }
-    let st = v.style(ui.Style { radius: 8.0, bg: .Some(ink(v, RAISED)), border: .Some(ink(v, if sent { PANEL_EDGE } else { ACCENT })), border_w: 1.0 })
+    let st = v.style(ui.Style { radius: 8.0, bg: .Some(ink(v, RAISED)), border: .Some(ink(v, if r.pin == .Some(c.id.clone()) { FOCUS } else if sent { PANEL_EDGE } else { ACCENT })), border_w: 1.0 })
     v.col(talk_key(c.id), ui.Box { w: .Fixed(w), gap: 4.0, pad: ui.Insets.xy(10.0, 6.0), style: st }) { mut v =>
         v.row("head", ui.Box { w: .Fixed(inner), h: .Fixed(20.0), align: .Center, gap: 6.0 }) { mut v =>
             badge(mut v, "badge", k.badge, if sent { .Subtle } else { .Accent })
@@ -35,6 +41,18 @@ fn review_comment(s: helm.App, mut v: ui.View<helm.Msg>, r: helm.review.Review, 
             if sent { button(mut v, "fold", "Collapse", Button { kind: .GhostMuted, icon: .Some(.Up), help: "Fold this conversation to one line" }, .Review(.Collapse { id: c.id.clone(), on: true })) }
             if k.edit { button(mut v, "edit", "Edit", Button { kind: .GhostMuted }, .Review(.Edit(c.id.clone()))) }
             if k.delete { button(mut v, "delete", "Delete", Button { kind: .GhostMuted }, .Review(.Delete(c.id.clone()))) }
+        }
+        if c.anchor.image is .Some(m) {
+            let n = helm.review.shot.number(r, c)
+            v.row("mark", ui.Box { w: .Fixed(inner) }) { mut v =>
+                if n.is_some() { v.on_click(shot_pressed(c.id)); v.describe(0, "Show the place on the picture") }
+                head_line(mut v, helm.review.shot.label(m), if n is .Some(n) { .Pin(n) } else { .Passage }, sent, inner)
+            }
+            // What it was about, when the review shows another picture now.
+            if n.is_none() && c.crop is .Some(ref) {
+                let size = ui.Size { w: std.f32.min(inner, 220.0), h: 110.0 }
+                picture_button(s, mut v, "crop", helm.lightbox.Open { file: s.images.stored(ref), title: helm.review.shot.label(m) }, size, helm.lightbox.ENLARGE)
+            }
         }
         para(mut v, "text", c.text, inner, UI, if sent { BODY } else { TEXT })
         for i in 0..c.replies.len() { review_turn(s, mut v, r, c, i, inner) }
@@ -84,7 +102,7 @@ fn review_composer(s: helm.App, mut v: ui.View<helm.Msg>, r: helm.review.Review,
         reader_area(s, mut v, .ReviewComment, c.text, AreaLook { label: "Review comment", hint: helm.review.say.COMPOSER_PLACEHOLDER, w, min: 2, max: 8 })
         v.on_key(.Enter, ui.Mods { cmd: true, shift: true }, .Review(.Ask))
         v.row("foot", ui.Box { w: .Fixed(w), align: .Center, gap: 6.0 }) { mut v =>
-            line(mut v, "on", c.error ?? helm.review.say.composer_place(c.anchor), w - 230.0, SMALL, if c.error.is_some() { DANGER } else { MUTED })
+            line(mut v, "on", c.error ?? (if enlarging(s) { "" } else { helm.review.say.composer_place(c.anchor) }), w - 230.0, SMALL, if c.error.is_some() { DANGER } else { MUTED })
             v.space()
             button(mut v, "cancel", "Cancel", Button { kind: .Ghost }, .Review(.Cancel))
             button(mut v, "ask", if c.asking { "Asking…" } else { "Ask" }, Button { kind: .Outline, disabled: off, help: "⇧⌘↩", help_side: .AboveEnd }, .Review(.Ask))

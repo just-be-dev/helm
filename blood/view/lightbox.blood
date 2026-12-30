@@ -19,12 +19,22 @@ fn enlarged(s: helm.App, mut v: ui.View<helm.Msg>, o: helm.lightbox.Open) {
         v.key(.Char { ch: 61 }, ui.Mods { cmd: true }, .Images(.In))
         v.key(.Char { ch: 45 }, ui.Mods { cmd: true }, .Images(.Out))
         v.key(.Char { ch: 48 }, ui.Mods { cmd: true }, .Images(.Fit))
-        if o.what == .Image { enlarged_image(s, mut v, o, vp) } else { enlarged_drawing(s, mut v, o, vp) }
+        if o.what == .Image {
+            if o.shot is .Some(on) && s.review is .Some(r) {
+                let stage = o.stage(vp)
+                v.row("both", ui.Box { w: .Fixed(vp.w), h: .Fixed(vp.h) }) { mut v =>
+                    v.stack("stage", ui.Box { w: .Fixed(stage.w), h: .Fixed(stage.h), style: v.style(ui.Style { clip_children: true }) }) { mut v => enlarged_image(s, mut v, o, stage) }
+                    shot_notes(s, mut v, r, on, vp.w - stage.w, vp.h)
+                }
+            } else { enlarged_image(s, mut v, o, vp) }
+        } else { enlarged_drawing(s, mut v, o, vp) }
     }
 }
 
 fn enlarged_image(s: helm.App, mut v: ui.View<helm.Msg>, o: helm.lightbox.Open, vp: ui.Size) {
-    v.key(.Char { ch: 99 }, ui.Mods { cmd: true }, .Images(.Copy))
+    // ⌘C in a comment being written is its text's.
+    let writing = o.shot.is_some() && s.review is .Some(r) && (r.composer.is_some() || r.follow_up.is_some())
+    if !writing { v.key(.Char { ch: 99 }, ui.Mods { cmd: true }, .Images(.Copy)) }
     let .Some(i) = s.images.of(o.file) else {
         v.on_click(.Images(.Close))
         let why = s.images.failed(o.file) ?? (if o.file.is_empty() { helm.peek.NOT_FOUND } else { "Loading…" })
@@ -35,7 +45,24 @@ fn enlarged_image(s: helm.App, mut v: ui.View<helm.Msg>, o: helm.lightbox.Open, 
     let (w, h) = (i.w.to_f32() * fit, i.h.to_f32() * fit)
     let z = o.zoom
     v.row("room", ui.Box { w: .Fixed(vp.w), h: .Fixed(vp.h), align: .Center, justify: .Center }) { mut v => enlarged_by(mut v, o.title, i, ui.Size { w, h }, z, 6.0) }
+    // On an earlier version it is only looked at.
+    let marks: Option<helm.review.shot.Shot> = if s.review is .Some(r) && r.older().is_none() { o.shot.clone() } else { .None }
+    if o.shot is .Some(on) && s.review is .Some(r) { shot_pins(s, mut v, r, on, z, vp, w, h) }
+    let from = s.reader.drag
     v.on_input(|move e| {
+        if marks is .Some(on) {
+            let (x, y) = helm.lightbox.within(z, vp, w, h, e.x, e.y)
+            let inside = x >= 0.0 && x <= 1.0 && y >= 0.0 && y <= 1.0
+            match e.kind {
+                .Down { button: .Left, .. } if inside => return .Send(.Reader(.Drag(.Some((x, y, x, y)))))
+                // A near miss doesn't close it over a comment being written.
+                .Down { button: .Left, .. } if writing || z.zoomed() => return .Pass
+                .Move => return if from is .Some((x0, y0, _, _)) { .Send(.Reader(.Drag(.Some((x0, y0, x, y))))) } else { .Pass }
+                .Up { .. } => return if from is .Some((x0, y0, _, _)) { .Send(.Review(.MarkShot { on: on.clone(), at: helm.picture.mark_zoomed(i.w, i.h, x, y, helm.picture.dragged(x0, y0, x, y), z.scale.to_f64()) })) } else { .Pass }
+                .Cancel => return .Send(.Reader(.Drag(.None)))
+                _ => {}
+            }
+        }
         let beside = !z.zoomed() && (std.f32.abs(e.x - vp.w / 2.0) > w / 2.0 || std.f32.abs(e.y - vp.h / 2.0) > h / 2.0)
         if beside && e.kind is .Down { button: .Left, .. } { return .Send(.Images(.Close)) }
         if is_right(e) { return .Send(ask_image(o.file, pointed(e))) }
@@ -48,7 +75,7 @@ fn enlarged_image(s: helm.App, mut v: ui.View<helm.Msg>, o: helm.lightbox.Open, 
     v.row("band", ui.Box { w: .Fixed(vp.w), h: .Fixed(helm.lightbox.BAND_H), align: .Center, gap: 10.0, pad: ui.Insets { left: TRAFFIC + 14.0, right: 16.0, top: 0.0, bottom: 0.0 } }) { mut v =>
         v.col("words", ui.Box { w: .Fixed(vp.w - 360.0) }) { mut v =>
             line(mut v, "title", o.title, vp.w - 360.0, Type { lh: 17.0, ..UI_MEDIUM }, ON_SCRIM)
-            line(mut v, "hint", helm.lightbox.HINT, vp.w - 360.0, SMALL, ON_SCRIM_SOFT)
+            line(mut v, "hint", if marks.is_some() { helm.review.shot.HINT } else { helm.lightbox.HINT }, vp.w - 360.0, SMALL, ON_SCRIM_SOFT)
         }
         v.space()
         scrim_icon(mut v, "copy", .Copy, "Copy image", .Images(.Copy))
@@ -72,6 +99,40 @@ fn enlarged_image(s: helm.App, mut v: ui.View<helm.Msg>, o: helm.lightbox.Open, 
             scrim_icon(mut v, "in", .Plus, "Zoom in", .Images(.In))
             v.rect("rule", ui.Box { w: .Fixed(1.0), h: .Fixed(16.0), style: v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0xffffff, 0.14)) }) })
             scrim_icon(mut v, "close", .Close, "Close", .Images(.Close))
+        }
+    }
+}
+
+/// The comments' marks where they are on the screenshot as it is zoomed, and the box being dragged.
+fn shot_pins(s: helm.App, mut v: ui.View<helm.Msg>, r: helm.review.Review, on: helm.review.shot.Shot, z: helm.diagram.Zoom, stage: ui.Size, w: f32, h: f32) {
+    let pins = helm.review.shot.pins(r, on.src)
+    if s.reader.drag is .Some((x0, y0, x1, y1)) {
+        pins.push(helm.picture.Pin { id: .None, number: helm.review.shot.next_number(r, on.src), at: helm.picture.dragged(x0, y0, x1, y1), is_region: true, current: true })
+    }
+    v.stack("pins", ui.Box { w: .Fixed(stage.w), h: .Fixed(stage.h) }) { mut v =>
+        for i in 0..pins.len() {
+            let p = pins[i].clone()
+            // The box being dragged stands in for the mark it replaces.
+            if p.id.is_none() && i + 1 < pins.len() { continue }
+            if helm.lightbox.on_stage(z, stage, w, h, p.at) is .Some(at) { image_pin(mut v, helm.picture.Pin { at, ..p }, stage.w, stage.h, shot_pressed) }
+        }
+    }
+}
+
+/// Beside the enlarged screenshot: its comments, oldest first, then the one being written.
+fn shot_notes(s: helm.App, mut v: ui.View<helm.Msg>, r: helm.review.Review, on: helm.review.shot.Shot, w: f32, h: f32) {
+    let inner = w - 24.0
+    let all = helm.review.shot.pinned(r, on.src)
+    let writing = r.composer is .Some(c) && c.editing.is_none() && c.anchor.image is .Some(m) && m.src == on.src
+    v.scroll("notes", ui.Box { w: .Fixed(w), h: .Fixed(h), gap: 8.0, pad: ui.Insets { left: 12.0, right: 12.0, top: 14.0, bottom: 16.0 }, style: v.style(ui.Style { bg: .Some(ink(v, PANEL)), blocks_input: true }) }) { mut v =>
+        line(mut v, "title", "Comments on this picture", inner, UI_MEDIUM, STRONG)
+        if all.is_empty() && !writing { para(mut v, "none", if r.older().is_none() { helm.review.shot.EMPTY } else { helm.review.shot.EMPTY_OLDER }, inner, SMALL_PARA, MUTED) }
+        for c in all { review_comment(s, mut v, r, c, inner) }
+        if writing && r.composer is .Some(c) && c.anchor.image is .Some(m) {
+            v.col("new", ui.Box { w: .Fixed(inner), gap: 6.0 }) { mut v =>
+                head_line(mut v, helm.picture.place(helm.review.shot.place_of(m)), .Pin(helm.review.shot.next_number(r, on.src)), false, inner)
+                review_composer(s, mut v, r, inner)
+            }
         }
     }
 }

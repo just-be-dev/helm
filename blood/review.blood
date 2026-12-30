@@ -68,6 +68,8 @@ pub fn parse_link(link: str) -> Option<str> {
     pub asking: bool = false
     /// Why the last Ask failed (shown in the composer; the text stays).
     pub error: Option<str> = .None
+    /// What a new mark on a screenshot points at, as a PNG (`helm.review.shot.cut`).
+    pub crop: Option<Vec<u8>> = .None
 }
 
 /// The user's follow-up on a sent comment the thread answered, written in its card.
@@ -141,6 +143,8 @@ pub struct Review {
     /// The caret is in the general comment.
     pub summary_focused: bool = false
     pub follow_up: Option<FollowUp> = .None
+    /// The comment on a screenshot whose pin was pressed.
+    pub pin: Option<str> = .None
     /// The thread is archived or gone (from the agent's thread list, or helmd refused a follow-up): the
     /// cards say so instead of offering "Follow up".
     pub thread_closed: Option<str> = .None
@@ -361,7 +365,7 @@ fn Review.place_for(r: Review, old: helm.review.find.Step, hunks: Vec<str>) -> h
     @std.Json(omit_empty: true) merge_commit: Option<str> = .None
 }
 @derive(std.Json) struct Marks { groups: Vec<str>, hunks: Vec<str> }
-@derive(std.Json) struct CommentOut { id: str, anchor: AnchorOut, text: str }
+@derive(std.Json) struct CommentOut { id: str, anchor: AnchorOut, text: str, @std.Json(omit_empty: true) crop: Option<helm.attach.Upload> = .None }
 @derive(std.Json) struct Collapse { @std.Json(rename: "commentId") id: str, collapsed: bool }
 @derive(std.Json) struct AnchorOut {
     @std.Json(rename_all: "camelCase", omit_empty: true) group_id: Option<str> = .None
@@ -369,12 +373,16 @@ fn Review.place_for(r: Review, old: helm.review.find.Step, hunks: Vec<str>) -> h
     @std.Json(omit_empty: true) start_line: Option<u32> = .None
     @std.Json(omit_empty: true) end_line: Option<u32> = .None
     @std.Json(omit_empty: true) side: Option<str> = .None
+    @std.Json(omit_empty: true) image: Option<helm.review.shot.Out> = .None
 }
 
-fn comment_out(id: str, a: helm.protocol.ReviewAnchor, text: str) -> CommentOut {
+fn comment_out(id: str, a: helm.protocol.ReviewAnchor, text: str, crop: Option<Vec<u8>>) -> CommentOut {
+    let image: Option<helm.review.shot.Out> = if a.image is .Some(m) { .Some(helm.review.shot.wire(m)) } else { .None }
+    let cut: Option<helm.attach.Upload> = if a.image is .Some(m) && crop is .Some(png) { .Some(helm.picture.upload(png, if m.r#region.is_some() { "region.png" } else { "point.png" })) } else { .None }
     CommentOut {
+        crop: cut
         id: id.clone(), text: text.clone()
-        anchor: AnchorOut { group_id: a.group_id.clone(), hunk_id: a.hunk_id.clone(), start_line: a.start_line, end_line: a.end_line, side: a.side.clone() }
+        anchor: AnchorOut { group_id: a.group_id.clone(), hunk_id: a.hunk_id.clone(), start_line: a.start_line, end_line: a.end_line, side: a.side.clone(), image }
     }
 }
 
@@ -790,7 +798,9 @@ pub fn Review.comments_on(r: Review, at: helm.protocol.ReviewAnchor -> bool) -> 
 pub fn Review.earlier_comments(r: Review) -> Vec<helm.protocol.ReviewComment> { if r.got is .Some(g) { g.state.comments.filter { c => r.earlier(c) } } else { [] } }
 
 /// Whether an anchor is a group itself, or a hunk as a whole.
-pub fn on_group(a: helm.protocol.ReviewAnchor, id: str) -> bool { a.group_id is .Some(g) && g == id && a.hunk_id.is_none() }
+pub fn on_group(a: helm.protocol.ReviewAnchor, id: str) -> bool { a.group_id is .Some(g) && g == id && a.hunk_id.is_none() && a.image.is_none() }
+/// Whether it is on one of the pictures `srcs` in the words of the group `section` (none: the overview).
+pub fn on_shots(a: helm.protocol.ReviewAnchor, srcs: Vec<str>, section: Option<str>) -> bool { a.image is .Some(m) && a.group_id == section && srcs.contains(m.src) }
 pub fn on_hunk(a: helm.protocol.ReviewAnchor, id: str) -> bool { in_hunk(a, id) && a.start_line.is_none() }
 fn in_hunk(a: helm.protocol.ReviewAnchor, id: str) -> bool { a.hunk_id is .Some(h) && h == id }
 
@@ -822,11 +832,11 @@ pub fn Review.edit_comment(mut r: Review, id: str) {
 }
 
 /// The composer's comment, when it says something and is not on its way: its id, where and what.
-fn Review.composed(mut r: Review, now: i64) -> Option<(str, helm.protocol.ReviewAnchor, str)> {
+fn Review.composed(mut r: Review, now: i64) -> Option<(str, helm.protocol.ReviewAnchor, str, Option<Vec<u8>>)> {
     let .Some(c) = r.composer.clone() else { return .None }
     if c.text.trim().is_empty() || c.asking { return .None }
     r.made += 1
-    .Some((c.editing ?? helm.request.new_id(now, r.made), c.anchor.clone(), c.text.trim()))
+    .Some((c.editing ?? helm.request.new_id(now, r.made), c.anchor.clone(), c.text.trim(), c.crop.clone()))
 }
 
 /// The version comments made now belong to.
@@ -834,14 +844,14 @@ fn Review.guide_head(r: Review) -> Option<str> { if r.got is .Some(g) && g.guide
 
 /// Save the composer as a draft (new, or the edited one's new text).
 pub fn Review.compose_submit(mut r: Review, now: i64) {
-    let .Some((id, anchor, text)) = r.composed(now) else { return }
+    let .Some((id, anchor, text, crop)) = r.composed(now) else { return }
     r.composer = .None
     r.selection = .None
     let old = r.comment(id)
     r.put_comment(if old is .Some(c) { helm.protocol.ReviewComment { text: text.clone(), ..c } } else {
         helm.protocol.ReviewComment { id: id.clone(), anchor: anchor.clone(), text: text.clone(), created_at: helm.time.format_iso_ms(now), guide_head: r.guide_head() }
     }, true)
-    r.call("review.setState", Params { comment: .Some(comment_out(id, anchor, text)), ..r.params() }, .SetState)
+    r.call("review.setState", Params { comment: .Some(comment_out(id, anchor, text, crop)), ..r.params() }, .SetState)
 }
 
 /// "Ask": send the composer's comment (new, or the draft being edited) to the thread now as a question
@@ -850,10 +860,10 @@ pub fn Review.compose_submit(mut r: Review, now: i64) {
 /// the text, with the reason. `thread_state`: the thread's, when its agent's list is loaded.
 pub fn Review.compose_ask(mut r: Review, thread_state: Option<str>, now: i64) {
     let closed = r.closed(thread_state)
-    let .Some((id, anchor, text)) = r.composed(now) else { return }
+    let .Some((id, anchor, text, crop)) = r.composed(now) else { return }
     let .Some(c) = r.composer.take() else { return }
     r.composer = .Some(Composer { asking: closed.is_none(), error: closed.clone(), ..c })
-    if closed.is_none() { r.call("review.ask", Params { comment: .Some(comment_out(id, anchor, text)), ..r.params() }, .Ask(id)) }
+    if closed.is_none() { r.call("review.ask", Params { comment: .Some(comment_out(id, anchor, text, crop)), ..r.params() }, .Ask(id)) }
 }
 
 @derive(std.Json) struct AskResult { comment: helm.protocol.ReviewComment = helm.protocol.ReviewComment {} }
@@ -1120,6 +1130,9 @@ pub fn Review.card_height(r: Review, id: str) -> f32 {
     CommentLines
     /// "Comment" on a group or a hunk.
     Comment(helm.protocol.ReviewAnchor)
+    /// A place marked on a screenshot; its pin or its comment's place pressed.
+    MarkShot { on: helm.review.shot.Shot, at: helm.protocol.ArtifactImageMark }
+    Pin(str)
     Edit(str)
     Delete(str)
     /// Folds or unfolds a sent comment.
@@ -1154,6 +1167,7 @@ pub fn Review.card_height(r: Review, id: str) -> f32 {
 @derive(Eq, Show) pub struct Tag { pub thread: str, pub why: For }
 
 pub fn on(mut a: helm.App, move msg: Msg) {
+    if msg is .Save | .Ask { helm.review.shot.cut(mut a) }
     let .Some(r) = a.review.take() else { return }
     let state = thread_state(a, r)
     let writes = false
@@ -1176,6 +1190,12 @@ pub fn on(mut a: helm.App, move msg: Msg) {
         .ClearLines => r.selection = .None
         .CommentLines => { r.compose_lines(); writes = true }
         .Comment(anchor) => { r.compose(anchor); writes = true }
+        .MarkShot { on, at } => { a.reader.drag = .None; r.mark_shot(on, at); writes = true }
+        .Pin(id) => {
+            r.pin = .Some(id.clone())
+            // From under the small picture, or a small pin: it opens.
+            if a.images.open is .None && helm.review.shot.open_at(a, r, id) is .Some(o) { a.peek.close(); a.images.open = .Some(o) }
+        }
         .Edit(id) => { r.edit_comment(id); writes = true }
         .Delete(id) => r.delete_comment(id)
         .Collapse { id, on } => r.collapse(id, on)

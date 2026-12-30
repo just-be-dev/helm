@@ -133,6 +133,8 @@ class App {
 		this.child = spawn("/usr/bin/sandbox-exec", args, {
 			stdio: ["ignore", errors, errors, "pipe", "pipe"],
 			detached: true,
+			// The scenes name their pictures from here (`sample/shot.svg`).
+			cwd: join(REPO, "blood"),
 		});
 		this.to = this.child.stdio[3] as Writable;
 		this.to.on("error", () => {});

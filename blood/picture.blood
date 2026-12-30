@@ -66,9 +66,13 @@ fn px(f: f64, of: u32) -> f64 { std.f64.round(unit(f) * of.to_f64()) }
 
 /// The mark a gesture made on an image of `w` × `h` pixels: its box, or the point it ended at (`x`, `y`
 /// in fractions) when that is no larger than a click.
-pub fn mark(w: u32, h: u32, x: f64, y: f64, b: Box) -> helm.protocol.ArtifactImageMark {
+pub fn mark(w: u32, h: u32, x: f64, y: f64, b: Box) -> helm.protocol.ArtifactImageMark { mark_zoomed(w, h, x, y, b, 1.0) }
+
+/// The same on an image drawn `scale` times as large, where a click is as many times smaller.
+pub fn mark_zoomed(w: u32, h: u32, x: f64, y: f64, b: Box, scale: f64) -> helm.protocol.ArtifactImageMark {
+    let least = MIN_REGION / std.num.max(scale, 1.0)
     let out = helm.protocol.ArtifactImageMark { width: w, height: h }
-    if b.w > MIN_REGION && b.h > MIN_REGION {
+    if b.w > least && b.h > least {
         let (x0, y0) = (px(b.x, w), px(b.y, h))
         out.r#region = .Some(helm.protocol.ImageRegion { x: x0, y: y0, w: std.num.max(px(b.x + b.w, w) - x0, 1.0), h: std.num.max(px(b.y + b.h, h) - y0, 1.0) })
     } else { out.point = .Some(helm.protocol.ImagePoint { x: px(x, w), y: px(y, h) }) }
@@ -89,7 +93,7 @@ pub fn mark(w: u32, h: u32, x: f64, y: f64, b: Box) -> helm.protocol.ArtifactIma
     pub question: bool = false
 }
 
-fn pin(m: helm.protocol.ArtifactImageMark, id: Option<str>, number: u64, current: bool) -> Option<Pin> {
+pub fn pin(m: helm.protocol.ArtifactImageMark, id: Option<str>, number: u64, current: bool) -> Option<Pin> {
     let (w, h) = (std.num.max(m.width, 1).to_f64(), std.num.max(m.height, 1).to_f64())
     if m.r#region is .Some(r) { return .Some(Pin { id: id.clone(), number, at: Box { x: r.x / w, y: r.y / h, w: r.w / w, h: r.h / h }, is_region: true, current }) }
     if m.point is .Some(p) { .Some(Pin { id: id.clone(), number, at: Box { x: p.x / w, y: p.y / h, w: 0.0, h: 0.0 }, is_region: false, current }) } else { .None }

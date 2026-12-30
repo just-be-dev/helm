@@ -127,6 +127,8 @@ pub fn Images.came(mut i: Images, name: str, move got: Result<helm.image_load.Pi
     match move got {
         .Err(why) => i.all.insert(name.clone(), .Failed(why))
         .Ok(p) => {
+            // Read again for its pixels.
+            if i.all.get_view(name) is .Some(s) && s is .Ready { shown, .. } { i.dropped.push(shown.image) }
             i.all.insert(name.clone(), .Ready { shown: Shown { image: texture, w: p.w, h: p.h, drawing: p.drawing }, bytes: p.pixels.pixels.len() })
             if name == i.keep { i.kept = .Some((name.clone(), p.pixels)) }
         }
@@ -278,17 +280,20 @@ pub fn card_picture(a: helm.App, c: helm.artifacts.say.Card) -> Option<str> {
 /// After every change: loads what is shown and is not there yet.
 pub fn look(mut a: helm.App) {
     let files = wanted(a)
-    let keep: str = if a.artifacts.panel is .Some(p) && p.kind == "image" && p.got.is_some() { p.path() } else { "" }
+    let shot = helm.review.shot.needed(a)
+    let keep: str = if shot is .Some(file) { file.clone() } else if a.artifacts.panel is .Some(p) && p.kind == "image" && p.got.is_some() { p.path() } else { "" }
     if keep != a.images.keep {
         a.images.kept = .None
         // Its pixels went when it was only looked at.
-        if !keep.is_empty() { a.images.forget(keep) }
+        // A screenshot of the review stays on screen meanwhile.
+        if shot is .Some(file) { if a.images.of(file).is_some() { a.images.orders.push(.File(file.clone())) } } else if !keep.is_empty() { a.images.forget(keep) }
         a.images.keep = keep.clone()
     }
     for f in files { a.images.want(f) }
     for id in a.images.sample.keys() { if a.images.sample.lookup(id) is .Some(png) { a.images.put("image/$id", png) } }
     for i in a.composer.images.items { a.images.put(attached(i.key), i.bytes.clone()) }
     a.images.trim(files.len())
+    helm.review.shot.cut(mut a)
     // The panel says when its picture can take comments, and why there is none.
     let size: Option<Result<(u32, u32), str>> = .None
     if a.artifacts.panel is .Some(p) && p.picture.is_none() && helm.artifacts.say.body(p) == .Picture {
@@ -318,7 +323,7 @@ pub fn look(mut a: helm.App) {
 pub fn on(mut a: helm.App, move msg: Msg) {
     match move msg {
         .Nothing => {}
-        .Enlarge(open) => { a.peek.close(); a.images.open = .Some(open) }
+        .Enlarge(open) => { a.peek.close(); a.reader.drag = .None; a.images.open = .Some(open) }
         .Close => a.images.open = .None
         .Zoom(zoom) => helm.change(mut a.images.open) { mut o => o.zoom = zoom }
         .In => helm.change(mut a.images.open) { mut o => o.step(true) }

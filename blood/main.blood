@@ -147,7 +147,7 @@ fn show(mut app: App, move desk: helm.desk.Desk, wires: helm.desk.Wires, images:
         if !(snap && app.thread is .Some(t) && t.scrolled_up) { helm.view.follow(mut r, .Main, mut thread) }
         helm.view.follow_outputs(mut r, mut app, mut outputs)
         if follows(mut app, if app.feed.mine { mine.following } else { feed.following }, thread.following) { r.invalidate_all(); r.wake_now() }
-        for o in app.images.take_orders() { if still { helm.view.upload(mut r, mut app, helm.images.load(o.clone())) } else { images.order(o.clone()) } }
+        for o in app.images.take_orders() { if still || app.sample { helm.view.upload(mut r, mut app, helm.images.load(o.clone())) } else { images.order(o.clone()) } }
         while images.next() is .Some(done) { helm.view.upload(mut r, mut app, done) }
         helm.view.follow_reader(mut r, mut app)
         if !snap { helm.view.pick.follow(mut r, mut app, std.sys.temp_dir()) }
