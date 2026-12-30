@@ -312,6 +312,29 @@ describe("artifact comments: the message", () => {
 		);
 	});
 
+	it("names the pressed part of a diagram beside its source line", () => {
+		const on = (line: number, quote: string, text: string) => ({
+			version: 2,
+			anchor: { quote, prefix: "", suffix: "", start: 9, line, headings: ["Access"], text },
+		});
+		const text = artifactCommentsMessage({
+			artifact,
+			comments: [
+				{ ...on(12, "A->>B: hi", 'diagram message "hi" from "Alice" to "B" (2 of 2)'), id: "c1", text: "Drop this." },
+				{ ...on(4, "sequenceDiagram", "diagram as a whole"), id: "c2", text: "Add a decline." },
+				{ ...on(20, "diagram **of** it", "diagram of it"), id: "c3", text: "Which?" },
+			],
+		});
+		assert.ok(
+			text.includes(
+				'1. On v2, under "Access", line 12, diagram message "hi" from "Alice" to "B" (2 of 2):\n   > A->>B: hi\n\n   Drop this.',
+			),
+			text,
+		);
+		assert.ok(text.includes("line 4, diagram as a whole:\n   > sequenceDiagram"), text);
+		assert.ok(text.includes("line 20:\n   > diagram **of** it"), text);
+	});
+
 	it("keeps comments and questions apart when both are sent", () => {
 		const text = artifactCommentsMessage({
 			artifact,

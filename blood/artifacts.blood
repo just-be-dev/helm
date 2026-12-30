@@ -123,7 +123,7 @@ pub fn Panel.doc(p: Panel) -> Option<helm.decide.Doc> {
 
 /// What the panel's comments are on; none when what it shows takes none.
 pub fn Panel.on(p: Panel) -> Option<helm.annotate.On> {
-    helm.annotate.on(p.doc()?, p.kind, if p.show_source { .None } else { p.text.clone() }, p.picture is .Some(.Ok(_)))
+    helm.annotate.on(p.doc()?, p.kind, if p.show_source && p.kind == "markdown" { .None } else { p.text.clone() }, p.picture is .Some(.Ok(_)))
 }
 
 pub fn Panel.expandable(p: Panel) -> bool { helm.fullscreen.expandable(p.kind, p.got.is_some() && p.picture is .Some(.Ok(_))) }

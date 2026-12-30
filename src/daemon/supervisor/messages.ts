@@ -382,6 +382,9 @@ const FOLLOW_UP_ENTRY_CHARS = 2000;
 /** A decision's question, whole (`DECISION_LIMITS.maxQuestionChars`). */
 const DECISION_QUESTION_CHARS = 2000;
 
+/** `diagram message "hi" from "A" to "B" (2 of 3)`, `diagram node "Start"`, `diagram as a whole`. */
+const DIAGRAM_PART = /^diagram (as a whole$|[a-z ]+ ")/;
+
 type CommentForMessage = Pick<ArtifactComment, "version" | "anchor" | "text"> &
 	Partial<Pick<ArtifactComment, "id" | "kind" | "proposedIn" | "video" | "image" | "decision">>;
 
@@ -565,8 +568,10 @@ function commentPlace(
 	}
 	const where = c.anchor.headings?.length ? `under "${c.anchor.headings.join(" › ")}", ` : "";
 	const quote = truncateText(c.anchor.quote.trim(), COMMENT_QUOTE_CHARS);
+	// The app names the part of a diagram that was pressed (blood/annotate/node.blood); the quote is its source line.
+	const part = DIAGRAM_PART.test(c.anchor.text ?? "") ? `, ${truncateText(c.anchor.text ?? "", 500)}` : "";
 	return [
-		`${numbered}${label} v${c.version}${old}, ${where}line ${c.anchor.line}:`,
+		`${numbered}${label} v${c.version}${old}, ${where}line ${c.anchor.line}${part}:`,
 		...quote.split("\n").map((line) => (line ? `   > ${line}` : "   >")),
 	];
 }

@@ -10,14 +10,14 @@ pub struct DiagramLook {
     bar: bool = false
     /// The bar's button that opens the diagram on its own.
     expand: bool = false
-    /// A press on a node is one.
-    nodes: bool = false
+    /// What can be pressed, and those that are lit.
+    parts: Vec<helm.parts.Part> = []
     lights: Vec<helm.annotate.node.Light> = []
     /// Larger than its own size, where there is room.
     grow: bool = false
 }
 
-@derive(Eq, Show) pub enum DiagramDid { Zoom(helm.diagram.Zoom), Node(str), Alone }
+@derive(Eq, Show) pub enum DiagramDid { Zoom(helm.diagram.Zoom), Part(helm.parts.Press), Alone }
 
 /// Draws `scene` in a card of `w` by `h`, seen through `zoom`. ⌘ and the wheel zoom about the pointer,
 /// a zoomed one pans with the wheel or a drag, a double-click goes to 2× there or back to fit.
@@ -38,45 +38,91 @@ pub fn diagram<M: std.Storable>(mut v: ui.View<M>, key: str, scene: mermaid.Scen
             v.decorative()
             from = to
         }
+        if zoom.over is .Some(o) && o.part.to_u64() < look.parts.len() { paint_lines(mut v, "over", look.parts[o.part.to_u64()], ACCENT, 0.6, x, y, k, ui.Size { w, h }) }
+        for l in look.lights {
+            if l.part.to_u64() < look.parts.len() { paint_lines(mut v, "lit-${l.comment ?? "new"}", look.parts[l.part.to_u64()], WARN, if l.current { 0.8 } else { 0.35 }, x, y, k, ui.Size { w, h }) }
+        }
         // Triangles cover the text of their own box.
         v.stack("labels", ui.Box { w: .Fixed(w), h: .Fixed(h) }) { mut v => for l in scene.labels { paint_label(mut v, l, x, y, k) } }
+        if zoom.over is .Some(o) && o.part.to_u64() < look.parts.len() { paint_part(mut v, "over", look.parts[o.part.to_u64()], ACCENT, 0.08, 0.6, x, y, k) }
+        let on_whole = false
         for l in look.lights {
-            let .Some(n) = scene.nodes.find({ n => n.key == l.id }) else { continue }
-            let at = ui.Rect.new(x + n.rect.x * k, y + n.rect.y * k, n.rect.w * k, n.rect.h * k)
-            let (fill, edge): (f32, f32) = if l.current { (0.07, 0.8) } else { (0.035, 0.35) }
-            v.stack("at-${l.id}", ui.Box { w: .Fixed(at.right()), h: .Fixed(at.bottom()), pad: ui.Insets { left: at.x, top: at.y, right: 0.0, bottom: 0.0 } }) { mut v =>
-                v.rect("light-${l.comment ?? "new"}", ui.Box { h: .Fill, style: v.style(ui.Style { radius: 6.0, bg: .Some(ink(v, WARN).with_alpha(fill)), border: .Some(ink(v, WARN).with_alpha(edge)), border_w: 1.0 }) })
+            if l.part.to_u64() >= look.parts.len() { continue }
+            let p = look.parts[l.part.to_u64()]
+            // Its light is around its button.
+            if p.kind == .Whole { on_whole = true; continue }
+            let name = l.comment ?? "new"
+            paint_part(mut v, "lit-$name", p, WARN, if l.current { 0.07 } else { 0.035 }, if l.current { 0.8 } else { 0.35 }, x, y, k)
+            // Where its popover hangs from, and its card is level with.
+            let r = p.spot(l.at)
+            let at = ui.Rect.new(x + r.x * k, y + r.y * k, r.w * k, r.h * k)
+            v.stack("at-$name", ui.Box { w: .Fixed(at.right()), h: .Fixed(at.bottom()), pad: ui.Insets { left: at.x, top: at.y, right: 0.0, bottom: 0.0 } }) { mut v =>
+                v.rect("light-$name", ui.Box { h: .Fill })
             }
         }
-        if look.bar || zoom.zoomed() {
-            zoom_corner(mut v, w, h, zoom, look.expand, send)
+        if look.bar || zoom.zoomed() || !look.parts.is_empty() {
+            v.row("corner", ui.Box { w: .Fixed(w), justify: .End, align: .Center, gap: 6.0, pad: ui.Insets.all(6.0) }) { mut v =>
+                if look.bar || zoom.zoomed() { zoom_buttons(mut v, w, h, zoom, look.expand, send) }
+                if !look.parts.is_empty() {
+                    let last = look.parts.len() - 1
+                    whole_button(mut v, look.lights, last.to_u32(), on_whole, send(.Part(helm.parts.Press { hit: helm.parts.Hit { part: last.to_u32(), at: 0 }, zoom, twice: zoom })))
+                }
+            }
         }
     }
     v.on_input(|move e| {
-        // A click, not a drag nor half of a double-click, on a node.
-        if look.nodes && e.kind is .Up { button: .Left } && !(zoom.grab is .Some(g) && (std.f32.abs(e.x - w / 2.0 - g.x - zoom.x) > 3.0)) {
-            if node_at(scene, (e.x - x) / k, (e.y - y) / k) is .Some(id) { return .Send(send(.Node(id))) }
-        }
-        if zoom.on(e) is .Some(z) { return .Send(send(.Zoom(z))) }
-        if look.nodes && e.kind is .Down { button: .Left, .. } && node_at(scene, (e.x - x) / k, (e.y - y) / k).is_some() { .Take } else { .Pass }
+        let hit = helm.parts.at(look.parts, (e.x - x) / k, (e.y - y) / k, helm.parts.REACH / k)
+        let to = zoom.point(e, hit)
+        if zoom.clicked(e) is .Some(on) { return .Send(send(.Part(helm.parts.Press { hit: on, zoom: to, twice: to.toggle(e.x - w / 2.0, e.y - h / 2.0, w, h) }))) }
+        if zoom.on(e).is_some() || to != zoom { .Send(send(.Zoom(to))) } else { .Pass }
     })
 }
 
-fn node_at(scene: mermaid.Scene, x: f32, y: f32) -> Option<str> {
-    let n = scene.nodes.find({ n => x >= n.rect.x && y >= n.rect.y && x < n.rect.x + n.rect.w && y < n.rect.y + n.rect.h })?
-    .Some(n.key.clone())
+/// A part in a colour of its own, over what is drawn.
+fn paint_part<M>(mut v: ui.View<M>, key: str, p: helm.parts.Part, role: Ink, fill: f32, edge: f32, x: f32, y: f32, k: f32) {
+    let (soft, line) = (ink(v, role).with_alpha(fill), ink(v, role).with_alpha(edge))
+    let around = if p.kind is .Node | .Participant | .Note { 0.0f32 } else { 3.0 }
+    for i in 0..p.boxes.len() {
+        let r = p.boxes[i]
+        let at = ui.Rect.new(x + r.x * k - around, y + r.y * k - around, r.w * k + around * 2.0, r.h * k + around * 2.0)
+        v.stack("$key-$i", ui.Box { w: .Fixed(at.right()), h: .Fixed(at.bottom()), pad: ui.Insets { left: at.x, top: at.y, right: 0.0, bottom: 0.0 } }) { mut v =>
+            v.rect("r", ui.Box { h: .Fill, style: v.style(ui.Style { radius: 6.0, bg: .Some(soft), border: .Some(line), border_w: 1.0 }) })
+        }
+    }
+    for t in p.fan { v.tri(ui.engine.tri_solid(x + t.a.x * k, y + t.a.y * k, x + t.b.x * k, y + t.b.y * k, x + t.c.x * k, y + t.c.y * k, ink(v, role).with_alpha(fill * 2.0), 1.0, ui.engine.NO_CLIP, t.sharp_bits)) }
+}
+
+/// Its lines, under the diagram's words.
+fn paint_lines<M>(mut v: ui.View<M>, key: str, p: helm.parts.Part, role: Ink, edge: f32, x: f32, y: f32, k: f32, size: ui.Size) {
+    if p.lines.is_empty() { return }
+    let st = ui.canvas.StrokeStyle { width: 5.0, ink: ink(v, role).with_alpha(edge * 0.5), caps: ui.CAP_ROUND }
+    v.canvas_static("$key-lines", size) { mut c => for l in p.lines { c.line(seen(l.from, x, y, k), seen(l.to, x, y, k), st) } }
+    v.decorative()
 }
 
 @derive(Copy, Eq, Show) pub enum ZoomPress { Out, In, Fit, Expand }
 
+/// "Comment on the whole diagram", in its corner without pointing at it; its popover hangs from here.
+fn whole_button<M>(mut v: ui.View<M>, lights: Vec<helm.annotate.node.Light>, whole: u32, on: bool, move msg: M) {
+    v.stack("whole", ui.Box { w: .Fixed(24.0), h: .Fixed(24.0) }) { mut v =>
+        for l in lights { if l.part == whole { v.rect("light-${l.comment ?? "new"}", ui.Box { w: .Fixed(24.0), h: .Fixed(24.0) }) } }
+        icon_button(mut v, "comment-diagram", .Comment, "Comment on the whole diagram", Button { kind: .GhostMuted, on, help: "Comment on the whole diagram, or press a part of it", help_side: .BelowEnd }, move msg)
+    }
+}
+
 /// The bar in the corner of a card of `w` by `h`.
 fn zoom_corner<M: std.Storable>(mut v: ui.View<M>, w: f32, h: f32, zoom: helm.diagram.Zoom, expand: bool, send: |move DiagramDid| -> M) {
-    v.row("corner", ui.Box { w: .Fixed(w), justify: .End, pad: ui.Insets.all(6.0) }) { mut v => zoom_bar(mut v, "bar", zoom.level(), expand, |press| match press {
+    v.row("corner", ui.Box { w: .Fixed(w), justify: .End, pad: ui.Insets.all(6.0) }) { mut v => zoom_buttons(mut v, w, h, zoom, expand, send) }
+}
+
+/// The zoom bar of a card of `w` by `h`.
+fn zoom_buttons<M: std.Storable>(mut v: ui.View<M>, w: f32, h: f32, zoom: helm.diagram.Zoom, expand: bool, send: |move DiagramDid| -> M) {
+    zoom_bar(mut v, "bar", zoom.level(), expand, |press| match press {
         .Out => send(.Zoom(zoom.at(zoom.scale / helm.diagram.STEP, 0.0, 0.0, w, h)))
         .In => send(.Zoom(zoom.at(zoom.scale * helm.diagram.STEP, 0.0, 0.0, w, h)))
         .Fit => send(.Zoom(helm.diagram.Zoom {}))
         .Expand => send(.Alone)
-    }) }
+    })
 }
 
 /// −, the level, +, Fit, and what opens it on its own.

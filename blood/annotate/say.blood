@@ -73,9 +73,9 @@ pub fn composer(c: helm.annotate.Composer) -> ComposerText {
 pub const COMMENT_HELP: str = "A change to the document: sent with your other comments, for a new version"
 pub const ASK_HELP: str = "A question: sent now on its own, answered under it; the document does not change"
 
-/// The heading of a composer that floats: on a diagram's node, or on the whole artifact.
+/// The heading of a composer that floats: on a part of a diagram, or on the whole artifact.
 pub fn popover(c: helm.annotate.Composer, kind: str) -> str {
-    if c.pin.is_some() && c.anchor is .Some(a) { return "Comment on ${if helm.annotate.node.label_of(a) is .Some(l) { "“$l”" } else { "the node" }}" }
+    if c.pin.is_some() && c.anchor is .Some(a) { return "Comment on ${if helm.annotate.node.part_of(a) is .Some(l) { if l == "as a whole" { "the diagram as a whole" } else { curled(l) } } else { "the diagram" }}" }
     if c.editing.is_some() { "Edit general comment" } else { "Comment on the whole ${whole(kind)}" }
 }
 
@@ -83,8 +83,20 @@ pub fn popover(c: helm.annotate.Composer, kind: str) -> str {
 
 /// The passage a card is about, on one line.
 pub fn passage(a: helm.protocol.ArtifactCommentAnchor) -> str {
-    if helm.annotate.node.label_of(a) is .Some(l) { return "diagram node ${helm.video.mark.quoted(l)}" }
+    if helm.annotate.node.part_of(a) is .Some(l) { return "diagram ${curled(l)}" }
     helm.video.mark.quoted(if a.text is .Some(t) && !t.is_empty() { t } else { a.r#quote })
+}
+
+/// `node "a"` as `node “a”`.
+fn curled(s: str) -> str {
+    let out = ""
+    let first = true
+    for piece in s.split("\"") {
+        if !first { out.push(if out.ends_with(" ") { "“" } else { "”" }) }
+        first = false
+        out.push(piece)
+    }
+    out.clone()
 }
 
 /// What pressing a card goes to.
@@ -132,8 +144,8 @@ pub fn card(n: helm.annotate.Notes, on: helm.annotate.On, c: helm.protocol.Artif
         current: n.is_current(c.id), muted: sent && !question, text: c.text.trim(), unread: question && n.unread.contains(c.id)
         found: c.video.is_some() || c.image.is_some() || helm.annotate.anchor.located(c, on.doc.version, on.src).is_some()
     }
-    // A general one is edited under the button that makes it.
-    out.editing = n.edits(c.id) && !helm.annotate.general(c)
+    // A general one is edited under the button that makes it, one on a pressed part at the part.
+    out.editing = n.edits(c.id) && !helm.annotate.general(c) && !(n.composer is .Some(w) && w.pin.is_some())
     out.tag = if question { "Question" } else if c.proposed_in.is_some() { "Proposed change, accepted" } else { "" }
     if c.anchor is .Some(a) && !in_card { out.head = .Some(passage(a)) }
     if helm.annotate.general(c) { out.head = .Some("General") }

@@ -1487,6 +1487,16 @@ user's pick wins).
 
 - **Comments** ask for a change. They stay drafts (editable, deletable) until "Send n comments",
   which sends them together; the agent answers with a new version.
+- **Parts of a diagram.** In a mermaid diagram (in a document, on its own over the window, or a
+  mermaid artifact) a press on a part opens the composer at it, and the part is lit while its draft
+  stands; hovering shows what a press would pick. Parts (`blood/parts.blood`): nodes, edges and
+  subgraph titles of flowcharts, and the same of state and class diagrams; participants, actors,
+  messages, notes, block labels and branches of sequence diagrams; slices of pies. The comment icon in
+  the diagram's corner is for the diagram as a whole, also when it can't be drawn. A drag pans, a
+  double-click zooms. The anchor has no new shape: `quote` is the part's source line (a node's
+  definition), `start` tells equal lines apart, and `text` is its title, `diagram message "hi" from
+  "Alice" to "B" (2 of 2)` or `diagram as a whole`, which helmd puts beside the line for the agent.
+  Review guides' diagrams have no comments of their own.
 - **Questions** ask about the artifact and need no new version. One goes at once, on its own
   (`artifact.sendComments` with its id), and its answer shows under it in the panel, as a side
   thread: answers (markdown), the user's follow-ups, oldest first, "Waiting for <thread>…" while

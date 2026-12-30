@@ -23,7 +23,8 @@ namespace helm.sample_docs
 fn Samples.doc(s: Samples, id: str) -> str { s.docs.lookup(id) ?? "" }
 
 /// Every page there is.
-pub const PAGES: [str; 115] = [
+pub const PAGES: [str; 119] = [
+    "sequence-hover", "sequence-comment", "sequence-draft", "edge-comment"
     "answer-earlier", "answer-earlier-full", "answer-earlier-open-full"
     "answer", "answer-full", "answer-open", "answer-open-full"
     "artifact", "saved", "link-missing", "comments", "full", "general", "edit", "question", "accepted", "decisions", "decision-ask", "decision-list", "cancelled"
@@ -90,11 +91,26 @@ pub fn show(mut a: helm.App, json: str, scene: str) fails { std.json.Bad } {
             open(mut a, flake, s.doc("nodes"), [])
             a.artifacts.full = true
             helm.documents.read(mut a)
-            helm.annotate.node(mut a, helm.documents.PANEL, 3, "B")
+            press(mut a, 3, "diagram node \"Flag")
             write(mut a, "Who decides what counts as declared? Say it in the plan.")
             helm.annotate.act(mut a, .Submit)
-            helm.annotate.node(mut a, helm.documents.PANEL, 3, "D")
+            press(mut a, 3, "diagram node \"packages")
             write(mut a, "Say where the owner list comes from.")
+        }
+        "sequence-hover" | "sequence-comment" | "sequence-draft" | "edge-comment" => {
+            open(mut a, flake, s.doc(if name == "edge-comment" { "nodes" } else { "sequence" }), [])
+            a.artifacts.full = true
+            helm.documents.read(mut a)
+            if name == "edge-comment" {
+                press(mut a, 3, "diagram edge \"no")
+                write(mut a, "Say what happens to a flag nobody declared.")
+            } else if name == "sequence-hover" {
+                a.reader.zooms.insert("${helm.documents.PANEL}/2", helm.diagram.Zoom { over: hit(mut a, 2, "diagram message \"approve") })
+            } else {
+                press(mut a, 2, "diagram message \"approve")
+                write(mut a, "Maya should be able to decline here too.")
+                if name == "sequence-draft" { helm.annotate.act(mut a, .Submit) }
+            }
         }
         "mermaid-diff" => open(mut a, helm.protocol.Artifact { kind: "markdown", ..sequence.clone() }, s.doc("diff"), [])
         "full-path-copied" => {
@@ -304,6 +320,17 @@ fn answered(mut a: helm.App, s: Samples) {
         p.notes.comments.push(ask("q1", .None, "Does this plan call for the usage of the booking domain?", s.doc("answer")))
         p.notes.comments.push(ask("q2", at.clone(), "Can a host have more than one link?", s.doc("answer-text")))
     }
+}
+
+/// Presses the part of the panel's diagram at `block` whose title starts so.
+fn press(mut a: helm.App, block: u64, title: str) {
+    if hit(mut a, block, title) is .Some(h) { helm.annotate.part(mut a, helm.documents.PANEL, block, h) }
+}
+
+fn hit(mut a: helm.App, block: u64, title: str) -> Option<helm.parts.Hit> {
+    let .Some((_, parts)) = helm.annotate.node.drawn(a.docs.of(helm.documents.PANEL), block) else { return .None }
+    for i in 0..parts.len() { if parts[i].title.starts_with(title) { return .Some(helm.parts.Hit { part: i.to_u32(), at: 0 }) } }
+    .None
 }
 
 fn write(mut a: helm.App, text: str) { helm.reader.put(mut a, .Comment, text) }

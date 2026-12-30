@@ -1,0 +1,108 @@
+namespace helm.parts_tests
+
+fn of(code: str) -> Vec<helm.parts.Part> {
+    let r = helm.diagram.scene(code)
+    match r { .Ok(scene) => helm.parts.of(scene, code), .Err(_) => [] }
+}
+
+/// Every part's title and its line in the source; a press in the middle of each of its boxes and lines picks it.
+fn told(code: str) -> Vec<str> {
+    let parts = of(code)
+    let out: Vec<str> = []
+    for i in 0..parts.len() {
+        let p = parts[i]
+        if p.kind == .Whole { continue }
+        assert !p.boxes.is_empty() || !p.lines.is_empty() || !p.fan.is_empty()
+        for b in p.boxes {
+            assert helm.parts.at(parts, b.x + b.w / 2.0, b.y + b.h / 2.0, helm.parts.REACH) is .Some(h) && h.part == i.to_u32()
+        }
+        let at = helm.parts.source(code, p.kind, p.index)
+        out.push("${p.title} | ${if at is .Some(s) { code[s.start..s.end] } else { "?" }}")
+    }
+    out
+}
+
+fn same(got: Vec<str>, want: Vec<str>) { assert std.text.join(got, "\n") == std.text.join(want, "\n") }
+
+const SEQUENCE: str = "sequenceDiagram\n  participant W as Web app\n  participant D as Directory\n  actor M as Maya\n  W->>D: canRead\n  D->>D: look up grants\n  D-->>W: not yet\n  Note over W,M: Nothing is shared\n  alt Maya agrees\n    M->>D: approve\n    D-->>W: not yet\n  else she declines\n    M->>D: no\n  end\n"
+
+test "a sequence diagram's parts" {
+    same(told(SEQUENCE), [
+        "diagram participant \"Web app\" | participant W as Web app"
+        "diagram participant \"Directory\" | participant D as Directory"
+        "diagram actor \"Maya\" | actor M as Maya"
+        "diagram message \"canRead\" from \"Web app\" to \"Directory\" | W->>D: canRead"
+        "diagram message \"look up grants\" from \"Directory\" to \"Directory\" | D->>D: look up grants"
+        "diagram message \"not yet\" from \"Directory\" to \"Web app\" (1 of 2) | D-->>W: not yet"
+        "diagram note \"Nothing is shared\" | Note over W,M: Nothing is shared"
+        "diagram alt block \"Maya agrees\" | alt Maya agrees"
+        "diagram message \"approve\" from \"Maya\" to \"Directory\" | M->>D: approve"
+        "diagram message \"not yet\" from \"Directory\" to \"Web app\" (2 of 2) | D-->>W: not yet"
+        "diagram else branch \"she declines\" | else she declines"
+        "diagram message \"no\" from \"Maya\" to \"Directory\" | M->>D: no"
+    ])
+    let parts = of(SEQUENCE)
+    for p in parts {
+        if p.kind == .Participant { assert p.boxes.len() == 2 }
+        if p.kind == .Message { assert !p.lines.is_empty() }
+    }
+}
+
+test "a flowchart's parts" { same(told("flowchart TD\n  A[Start] --> B{Ok?}\n  subgraph S[Later]\n    C[Wait]\n  end\n  B -- no --> C\n  C --> A\n"), [
+        "diagram node \"Start\" | A[Start] --> B{Ok?}"
+        "diagram node \"Ok?\" | A[Start] --> B{Ok?}"
+        "diagram node \"Wait\" | C[Wait]"
+        "diagram edge \"Start → Ok?\" | A[Start] --> B{Ok?}"
+        "diagram edge \"no\" from \"Ok?\" to \"Wait\" | B -- no --> C"
+        "diagram edge \"Wait → Start\" | C --> A"
+        "diagram subgraph \"Later\" | subgraph S[Later]"
+    ]) }
+
+test "a state diagram's parts" { same(told("stateDiagram-v2\n  [*] --> Draft\n  Draft --> Sent: send\n  Sent --> [*]\n"), [
+        "diagram node \"start\" | [*] --> Draft"
+        "diagram node \"Draft\" | [*] --> Draft"
+        "diagram node \"Sent\" | Draft --> Sent: send"
+        "diagram node \"end\" | Sent --> [*]"
+        "diagram edge \"start → Draft\" | [*] --> Draft"
+        "diagram edge \"send\" from \"Draft\" to \"Sent\" | Draft --> Sent: send"
+        "diagram edge \"Sent → end\" | Sent --> [*]"
+    ]) }
+
+test "a class diagram's parts" { same(told("classDiagram\n  class Store {\n    +get() Item\n  }\n  Store <|-- Disk\n  Store --> Item : keeps\n"), [
+        "diagram node \"Store\" | class Store {"
+        "diagram node \"Disk\" | Store <|-- Disk"
+        "diagram node \"Item\" | Store --> Item : keeps"
+        "diagram edge \"Store → Disk\" | Store <|-- Disk"
+        "diagram edge \"keeps\" from \"Store\" to \"Item\" | Store --> Item : keeps"
+    ]) }
+
+test "a pie's parts" { same(told("pie title Time\n  \"Build\" : 30\n  \"Test\" : 70\n"), [
+        "diagram slice \"Build\" | \"Build\" : 30"
+        "diagram slice \"Test\" | \"Test\" : 70"
+    ]) }
+
+test "near a line is on it, and far from all is on none" {
+    let parts = of("flowchart LR\n  A[One] --> B[Two]\n")
+    for i in 0..parts.len() {
+        if parts[i].kind != .Edge { continue }
+        let l = parts[i].lines[0]
+        let (x, y) = ((l.from.x + l.to.x) / 2.0, (l.from.y + l.to.y) / 2.0)
+        assert helm.parts.at(parts, x, y + 6.0, helm.parts.REACH) is .Some(h) && h.part == i.to_u32()
+        assert helm.parts.at(parts, x, y + 6.0, 3.0) is .None
+    }
+    assert helm.parts.at(parts, -40.0, -40.0, helm.parts.REACH) is .None
+}
+
+test "a click is a press let go in place; a drag is not" {
+    let hit = helm.parts.Hit { part: 1, at: 0 }
+    let e: fn(ui.InputKind, f32) -> ui.InputEvent = { kind, x => ui.InputEvent { kind: kind.clone(), x, y: 10.0, rect: ui.Rect.new(0.0, 0.0, 400.0, 200.0), mods: ui.Mods {}, time_ns: 0 } }
+    let down = helm.diagram.Zoom {}.point(e(.Down { button: .Left, clicks: 1 }, 10.0), .Some(hit))
+    assert down.clicked(e(.Up { button: .Left }, 11.0)) == .Some(hit)
+    assert down.clicked(e(.Up { button: .Left }, 40.0)) is .None
+    let away = down.point(e(.Move, 40.0), .Some(hit))
+    assert away.point(e(.Move, 10.0), .Some(hit)).clicked(e(.Up { button: .Left }, 10.0)) is .None
+}
+
+test "a sequence diagram's scene names no nodes: its parts come from its source" {
+    if helm.diagram.scene(SEQUENCE) is .Ok(scene) { assert scene.nodes.is_empty() && scene.edges.is_empty() && !scene.labels.is_empty() } else { assert false }
+}

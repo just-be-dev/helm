@@ -19,7 +19,8 @@ namespace helm.sample
 }
 
 /// The scenes [open] knows (`--list-scenes`).
-pub const SCENES: [str; 306] = [
+pub const SCENES: [str; 310] = [
+    "artifact-sequence-hover", "artifact-sequence-comment", "artifact-sequence-draft", "artifact-edge-comment"
     "dispatch", "mention", "composer-markdown", "pick-agent", "pick-agent-done", "mention-ambiguous", "reply", "stream", "dispatch-thinking"
     "avatars-pixel", "avatars-letters", "characters", "characters-creator", "agent-settings-character", "agent-settings-character-phone"
     "settings-appearance", "agents-recent", "usage-pace", "usage-low", "usage-unused", "usage-unavailable", "usage-no-login", "usage-multi"

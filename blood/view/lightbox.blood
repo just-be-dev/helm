@@ -158,7 +158,14 @@ fn enlarged_drawing(s: helm.App, mut v: ui.View<helm.Msg>, o: helm.lightbox.Open
             if o.what is .Diagram { doc, block } {
                 let d = s.docs.of(doc)
                 if block >= d.blocks.len() { return }
-                if d.blocks[block].kind is .Diagram { scene, .. } { diagram(mut v, "d", scene, room.w, room.h, o.zoom, DiagramLook { bar: true, grow: true }, |move did| zoomed_alone(move did)) }
+                if d.blocks[block].kind is .Diagram { src, scene, parts } {
+                    let look = DiagramLook { bar: true, grow: true }
+                    if s.review is .None && helm.documents.in_panel(doc) && s.artifacts.panel is .Some(p) && p.got.is_some() && p.on() is .Some(on) {
+                        look.parts = parts.clone()
+                        look.lights = helm.annotate.node.lights(p.notes, on, "$doc/$block/", src, parts)
+                    }
+                    diagram(mut v, "d", scene, room.w, room.h, o.zoom, look, |move did| zoomed_alone(move did))
+                }
             } else if s.images.drawn(o.file, o.zoom.scale * 2.0) is .Some(i) {
                 // As large as it goes, up to twice its size.
                 let own = i.points()
@@ -169,4 +176,4 @@ fn enlarged_drawing(s: helm.App, mut v: ui.View<helm.Msg>, o: helm.lightbox.Open
     }
 }
 
-fn zoomed_alone(move did: DiagramDid) -> helm.Msg { if did is .Zoom(z) { .Images(.Zoom(z)) } else { .Images(.Nothing) } }
+fn zoomed_alone(move did: DiagramDid) -> helm.Msg { match move did { .Zoom(z) => .Images(.Zoom(z)), .Part(press) => .Images(.Part(press)), .Alone => .Images(.Nothing) } }

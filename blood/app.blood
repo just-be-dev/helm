@@ -496,7 +496,14 @@ pub fn update(mut a: App, move msg: Msg, now: i64) {
         .Waiting(m) => helm.waiting.on(mut a, m)
         .Crash(m) => helm.crash.on(mut a, m)
         .Artifacts(m) => helm.artifacts.on(mut a, m)
-        .Notes(m) => helm.annotate.act(mut a, m)
+        .Notes(m) => {
+            // The second click of a double-click on a part lands outside the comment that the first one opened.
+            let pressed = a.reader.pressed.take()
+            if m is .Cancel && pressed is .Some((at, key, twice)) && a.now - at < helm.parts.TWICE_MS {
+                if a.images.open.is_some() { helm.images.on(mut a, .Zoom(twice)) } else { helm.reader.on(mut a, .Zoom { key, zoom: twice }) }
+            }
+            helm.annotate.act(mut a, m)
+        }
         .Decide(did) => helm.decide.act(mut a, did)
         .Review(m) => helm.review.on(mut a, m)
         .Find(m) => helm.find.on(mut a, m)
@@ -553,7 +560,11 @@ priv fn App.text(mut a: App, e: helm.selection.Event) {
         .Alone { doc, block } => a.images.open = .Some(helm.lightbox.Open { title: if a.review is .Some(r) { r.guide().title } else if a.artifacts.panel is .Some(p) { p.title() } else { "Diagram" }, what: .Diagram { doc: doc.clone(), block } })
         .Picture { src, alt } => helm.images.press(mut a, src, alt)
         .PictureMenu { src, at } => if helm.images.file_of(a, src) is .Some(file) { helm.window.on(mut a, .Menu { menu: .Image { file, at: at.clone() }, msg: .Open(at.at) }) }
-        .Node { doc, block, node } => helm.annotate.node(mut a, doc, block, node)
+        .Part { doc, block, press } => {
+            helm.reader.on(mut a, .Zoom { key: "$doc/$block", zoom: press.zoom })
+            helm.annotate.part(mut a, doc, block, press.hit)
+            a.reader.pressed = .Some((a.now, "$doc/$block", press.twice))
+        }
         .Run(_) | .None => {}
     }
 }

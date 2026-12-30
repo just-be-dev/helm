@@ -151,7 +151,10 @@ fn over_all(s: helm.App, mut v: ui.View<helm.Msg>) {
     usage_card(s, mut v)
     peek(s, mut v)
     sheets(s, mut v)
-    if s.images.open is .Some(o) { enlarged(s, mut v, o) }
+    if s.images.open is .Some(o) {
+        enlarged(s, mut v, o)
+        if o.what is .Diagram { .. } && s.review is .None && s.artifacts.panel is .Some(p) { comment_popover(s, mut v, p) }
+    }
     menus(s, mut v)
     markup(s, mut v)
 }

@@ -331,38 +331,63 @@ test "margin cards stack" {
 
 const CODE: str = "flowchart TD\n  A[Start] --> B{Ok?}\n  B -- no --> D[\"a (b) label\"]\n  D --> A\n"
 
-test "a node is found in the diagram's source" {
-    let src = "## Plan\n\n```mermaid\n$CODE```\n"
-    let .Some(a) = helm.annotate.node.anchor(src, CODE, "D", "a (b) label") else { return }
-    assert a.r#quote == "D[\"a (b) label\"]" && a.text == .Some("diagram node \"a (b) label\"") && a.headings == ["Plan"] && a.line == 6
-    assert helm.annotate.node.label_of(a) == .Some("a (b) label") && helm.annotate.say.passage(a) == "diagram node “a (b) label”"
-    // A participant's name is in the line that declares it: it has no bracketed definition.
-    let seq = "sequenceDiagram\n  participant A as Alice\n  A->>B: hi\n"
-    assert helm.annotate.node.anchor("```mermaid\n$seq```\n", seq, "p0", "Alice") is .Some(b) && b.r#quote == "participant A as Alice"
-    assert helm.annotate.node.anchor("no diagram", seq, "p0", "Alice") is .None
+fn parts_of(code: str) -> Vec<helm.parts.Part> {
+    let r = helm.diagram.scene(code)
+    match r { .Ok(scene) => helm.parts.of(scene, code), .Err(_) => [helm.parts.whole()] }
 }
 
-test "clicking a node comments on it, and again opens the draft" {
+fn titled(parts: Vec<helm.parts.Part>, title: str) -> helm.parts.Part {
+    for p in parts { if p.title == title { return p.clone() } }
+    helm.parts.Part { kind: .Whole, index: 0, title: "nothing" }
+}
+
+test "a part is found in the diagram's source" {
+    let src = "## Plan\n\n```mermaid\n$CODE```\n"
+    let parts = parts_of(CODE)
+    let .Some(a) = helm.annotate.node.anchor(src, CODE, titled(parts, "diagram node \"a (b) label\"")) else { assert false; return }
+    assert a.r#quote == "D[\"a (b) label\"]" && a.text == .Some("diagram node \"a (b) label\"") && a.headings == ["Plan"] && a.line == 6
+    assert helm.annotate.node.part_of(a) == .Some("node \"a (b) label\"") && helm.annotate.say.passage(a) == "diagram node “a (b) label”"
+    let .Some(e) = helm.annotate.node.anchor(src, CODE, titled(parts, "diagram edge \"no\" from \"Ok?\" to \"a (b) label\"")) else { assert false; return }
+    assert e.r#quote == "B -- no --> D[\"a (b) label\"]" && e.line == 6
+    let .Some(w) = helm.annotate.node.anchor(src, CODE, helm.parts.whole()) else { assert false; return }
+    assert w.r#quote == "flowchart TD" && w.line == 4 && helm.annotate.say.passage(w) == "diagram as a whole"
+    assert helm.annotate.node.anchor("no diagram", CODE, helm.parts.whole()) is .None
+}
+
+test "two messages with the same words are told apart" {
+    let code = "sequenceDiagram\n  participant A as Alice\n  A->>B: hi\n  B-->>A: ok\n  A->>B: hi\n"
+    let src = "```mermaid\n$code```\n"
+    let parts = parts_of(code)
+    let (one, two) = (titled(parts, "diagram message \"hi\" from \"Alice\" to \"B\" (1 of 2)"), titled(parts, "diagram message \"hi\" from \"Alice\" to \"B\" (2 of 2)"))
+    let .Some(a) = helm.annotate.node.anchor(src, code, one) else { assert false; return }
+    let .Some(b) = helm.annotate.node.anchor(src, code, two) else { assert false; return }
+    assert a.r#quote == "A->>B: hi" && b.r#quote == "A->>B: hi" && a.line == 4 && b.line == 6 && a.start < b.start
+    let .Some(p) = helm.annotate.node.anchor(src, code, titled(parts, "diagram participant \"Alice\"")) else { assert false; return }
+    assert p.r#quote == "participant A as Alice"
+}
+
+test "clicking a part comments on it, and again opens the draft" {
     let o = on()
     o.src = "## Plan\n\n```mermaid\n$CODE```\n"
-    let (n, nodes) = (helm.annotate.Notes {}, [("A", "Start"), ("D", "a (b) label")].to_vec())
-    n.start_node(o, CODE, "D", "a (b) label", "d1/n:D")
-    assert n.composer is .Some(c) && helm.annotate.say.popover(c, "markdown") == "Comment on “a (b) label”"
-    assert helm.annotate.node.lights(n, o, "d1/", CODE, nodes) == [helm.annotate.node.Light { id: "D", current: true }]
-    assert helm.annotate.node.lights(n, o, "d2/", CODE, nodes).is_empty()
+    let (n, parts) = (helm.annotate.Notes {}, parts_of(CODE))
+    let part = titled(parts, "diagram node \"a (b) label\"")
+    n.start_part(o, CODE, part, "d1/2/0")
+    assert n.composer is .Some(c) && helm.annotate.say.popover(c, "markdown") == "Comment on node “a (b) label”"
+    assert helm.annotate.node.lights(n, o, "d1/", CODE, parts) == [helm.annotate.node.Light { part: 2, current: true }]
+    assert helm.annotate.node.lights(n, o, "d2/", CODE, parts).is_empty()
     type_in(mut n, "Name the owner?")
     n.submit(o, .None, NOW)
     let id = n.comments[0].id.clone()
-    // The node is lit, not its source.
-    assert n.highlights(o).is_empty() && helm.annotate.node.lights(n, o, "d1/", CODE, nodes) == [helm.annotate.node.Light { id: "D", comment: .Some(id.clone()), current: true }]
-    n.start_node(o, CODE, "D", "a (b) label", "d1/n:D")
+    // The part is lit, not its source.
+    assert n.highlights(o).is_empty() && helm.annotate.node.lights(n, o, "d1/", CODE, parts) == [helm.annotate.node.Light { part: 2, comment: .Some(id.clone()), current: true }]
+    n.start_part(o, CODE, part, "d1/2/0")
     assert n.edits(id)
     // A sent question keeps its light: its card is level with it.
     n.comments[0].sent_at = .Some("x")
     n.composer = .None
-    assert helm.annotate.node.lights(n, o, "d1/", CODE, nodes).len() == 1
+    assert helm.annotate.node.lights(n, o, "d1/", CODE, parts).len() == 1
     n.comments[0].kind = .None
-    assert helm.annotate.node.lights(n, o, "d1/", CODE, nodes).is_empty()
+    assert helm.annotate.node.lights(n, o, "d1/", CODE, parts).is_empty()
 }
 
 test "a new video comment waits for its frame" {

@@ -70,8 +70,8 @@ impl std.Show for Selection {
     /// A picture was pressed: its address and its words. Or its menu was asked for.
     Picture { src: str, alt: str }
     PictureMenu { src: str, at: helm.view.Popup }
-    /// The diagram's node `node` was pressed.
-    Node { doc: str, block: u64, node: str }
+    /// A part of the diagram was pressed.
+    Part { doc: str, block: u64, press: helm.parts.Press }
 }
 
 /// A range of a document shown in a colour of its own: a comment's passage, a match.
