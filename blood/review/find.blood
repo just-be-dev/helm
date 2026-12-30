@@ -4,8 +4,8 @@
 /// artifact panel's find does) and the diff lines of every hunk, in rail order (the overview, the
 /// groups, then the mechanical sections; a mechanical section's sample and the hunks "Show all"
 /// draws). Opening find loads the text of every hunk not loaded yet in one `review.get`. Sections
-/// hidden by "Hide reviewed" or "Hide mechanical" and collapsed reviewed files are searched too:
-/// going to a match there selects its section, opens the file's card (an opened file stays shown
+/// hidden by "Hide reviewed" or "Hide mechanical" and collapsed reviewed hunks are searched too:
+/// going to a match there selects its section, opens the hunk's card (an opened one stays shown
 /// under "Hide reviewed") and "Show all" when the match is outside the sample. Lines past the
 /// `HUNK_LINES` a card draws are not searched.
 ///

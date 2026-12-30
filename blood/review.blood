@@ -8,11 +8,12 @@
 ///
 /// - **Rail**: the overview first, then the groups (risk dot, hunk count, a check when reviewed), then
 ///   the mechanical sections. "Hide mechanical" and "Hide reviewed" thin it.
-/// - **Stepping**: `J` (or Next) goes to the next section, `K` back, `R` marks the group reviewed (and
-///   all its files) and goes on, `Shift-R` unmarks it. Marks persist in helmd (`review.setState`).
-/// - **Files**: a file's "Reviewed" (or `V`, the topmost card's file) marks its hunks in every group and
-///   collapses its cards; a group whose files are all reviewed counts as reviewed. Hunk marks are
-///   content-addressed, so a file a new version changed comes back unreviewed.
+/// - **Stepping**: `J` (or Next) goes to the next section, `K` back, `R` marks the group's own
+///   hunks reviewed and goes on, `Shift-R` unmarks it. Marks persist in helmd (`review.setState`).
+/// - **Hunks**: a card's "Reviewed" (or `V`, the topmost card) marks that hunk only and collapses its card;
+///   other hunks of the file stay as they are. A file is reviewed once all its hunks are, and a group once it
+///   is marked or all its own hunks are. Hunk marks are content-addressed, so a hunk a new version changed
+///   comes back unreviewed.
 /// - **Mechanical** sections show their reason and the spot-check sample; "Show all N hunks" behind a
 ///   click.
 /// - **Comments** on a group, a hunk, or a line range (click a line, then another to extend, or drag):
@@ -126,7 +127,7 @@ pub struct Review {
     pub hide_reviewed: bool = false
     /// Mechanical sections opened with "Show all".
     pub show_all: Set<str> = []
-    /// Reviewed files opened again (their cards otherwise collapse to the file row).
+    /// Reviewed hunks opened again, by id (their cards otherwise collapse to the head).
     pub expanded: Set<str> = []
     pub selection: Option<helm.review.lines.Range> = .None
     /// A line drag in progress.
@@ -156,7 +157,7 @@ pub struct Review {
     pub head: Option<str> = .None
     /// A newer version than the one on screen, offered and never shown by itself.
     pub newer: Option<helm.protocol.ReviewGetResult> = .None
-    /// The topmost hunk on screen (`V` marks its file), as the hunk list reports it.
+    /// The topmost hunk on screen (`V` marks it), as the hunk list reports it.
     pub top_hunk: Option<str> = .None
     /// A jump waiting for its hunk's text.
     pub jump: Option<helm.protocol.ReviewSymbolRef> = .None
@@ -199,7 +200,8 @@ pub fn section_id(step: helm.review.find.Step) -> Option<str> {
     match step { .Overview => .None, .Group(id) | .Mechanical(id) => .Some(id.clone()) }
 }
 
-/// A group or mechanical section is reviewed when marked so, or when every file it touches is.
+/// A group or mechanical section is reviewed when marked so, or when every one of its hunks is (a mechanical
+/// section's too, not only the sample on screen).
 pub fn Review.reviewed(r: Review, section: str) -> bool {
     r.marked(section) || r.index.section_done(section)
 }
@@ -208,13 +210,6 @@ pub fn Review.reviewed(r: Review, section: str) -> bool {
 pub fn Review.section_hunks(r: Review, id: str) -> Vec<str> {
     if r.group(id) is .Some(x) { return [h.id.clone() for h in x.hunks] }
     if r.mechanical(id) is .Some(m) { m.hunks.clone() } else { [] }
-}
-
-/// The file paths a group or mechanical section touches, in order, once each.
-pub fn Review.section_files(r: Review, id: str) -> Vec<str> {
-    let paths: Set<str> = []
-    for h in r.section_hunks(id) { if r.hunk_path(h) is .Some(p) { paths.insert(p.clone()) } }
-    paths.items()
 }
 
 /// A hunk's stats and excerpt from the skeleton.
@@ -236,11 +231,18 @@ pub fn path_of(id: str) -> str { id.split("#")[0].clone() }
 /// changed comes back unreviewed and an unchanged one stays reviewed).
 pub fn Review.file_reviewed(r: Review, path: str) -> bool { r.index.reviewed.contains(path) }
 
-/// Whether a hunk's card is folded to its head: its file is reviewed and was not opened again.
-pub fn Review.folded(r: Review, id: str) -> bool { r.hunk_path(id) is .Some(p) && r.file_reviewed(p) && !r.expanded.contains(p) }
+pub fn Review.hunk_reviewed(r: Review, id: str) -> bool { r.index.marked(id) }
 
-/// "Expand" or "Collapse" on a reviewed file.
-pub fn Review.toggle_expanded(mut r: Review, path: str) { if !r.expanded.remove(path) { let _ = r.expanded.insert(path.clone()) } }
+/// Whether a hunk's card is folded to its head: it is reviewed and was not opened again. Never while a comment
+/// or a follow-up is being written in it, which would go on taking the keys unseen.
+pub fn Review.folded(r: Review, id: str) -> bool { r.hunk_reviewed(id) && !r.expanded.contains(id) && !r.writing_in(id) }
+
+fn Review.writing_in(r: Review, id: str) -> bool {
+    r.composer is .Some(c) && in_hunk(c.anchor, id) || r.follow_up is .Some(f) && r.comment(f.id) is .Some(c) && in_hunk(c.anchor, id)
+}
+
+/// "Expand" or "Collapse" on a reviewed hunk's card.
+pub fn Review.toggle_expanded(mut r: Review, id: str) { if !r.expanded.remove(id) { let _ = r.expanded.insert(id.clone()) } }
 
 /// High-risk groups not marked reviewed: what the soft gate warns about.
 pub fn Review.unreviewed_high_risk(r: Review) -> Vec<str> {
@@ -282,8 +284,8 @@ pub fn Review.section_shown(r: Review, step: helm.review.find.Step) -> Vec<str> 
     }
 }
 
-/// The hunk cards drawn: the section's, less those of reviewed files when "Hide reviewed" is on (a
-/// reviewed file opened again stays).
+/// The hunk cards drawn: the section's, less the reviewed ones when "Hide reviewed" is on (one
+/// opened again stays).
 pub fn Review.cards(r: Review) -> Vec<str> { [h.clone() for h in r.section_shown(r.step) if !(r.hide_reviewed && r.folded(h))] }
 
 // ---------------------------------------------------------------- versions
@@ -608,11 +610,11 @@ pub fn Review.go(mut r: Review, step: helm.review.find.Step) {
 /// `J` / Next, `K` / Previous.
 pub fn Review.step_by(mut r: Review, forward: bool) { if r.neighbour(forward) is .Some(next) { r.go(next) } }
 
-/// Shows a hunk in its section, wherever that is drawn: its file's card opened, and in a mechanical
+/// Shows a hunk in its section, wherever that is drawn: its card opened, and in a mechanical
 /// section "Show all" on or off, whichever draws it.
 fn Review.reveal(mut r: Review, step: helm.review.find.Step, hunk: str) {
     if r.step != step { r.go(step) }
-    if r.folded(hunk) && r.hunk_path(hunk) is .Some(p) { r.expanded.insert(p.clone()) }
+    if r.folded(hunk) { r.expanded.insert(hunk.clone()) }
     if step is .Mechanical(id) && !r.section_shown(step).contains(hunk) && !r.show_all.remove(id) { r.show_all.insert(id.clone()) }
     // Its card is there before its text: go to it now, to the line once loaded.
     r.scroll_to = .Some(ScrollTo { hunk: hunk.clone() })
@@ -624,7 +626,7 @@ pub fn Review.go_to_match(mut r: Review, spot: helm.review.find.Spot) {
     r.scroll_to = .Some(ScrollTo { hunk: spot.hunk.clone(), line: .Some(spot.line) })
 }
 
-/// Go to `to` in the diff: its hunk's section, its file's card opened, then its lines, lit (once the
+/// Go to `to` in the diff: its hunk's section, its card opened, then its lines, lit (once the
 /// hunk's text is loaded). Nothing when no section holds the hunk.
 pub fn Review.jump_to(mut r: Review, to: helm.protocol.ReviewSymbolRef) {
     let g = r.guide()
@@ -671,7 +673,7 @@ pub fn Review.key(mut r: Review, key: str, shift: bool, plain: bool) -> bool {
             if section is .Some(id) { r.mark(id, !shift && key != "R") }
             if !shift && key != "R" { r.step_by(true) }
         }
-        "v" => r.toggle_top_file()
+        "v" => r.toggle_top_hunk()
         _ => return false
     }
     true
@@ -679,37 +681,33 @@ pub fn Review.key(mut r: Review, key: str, shift: bool, plain: bool) -> bool {
 
 // ---------------------------------------------------------------- marks
 
-/// Mark a group or mechanical section reviewed (or not), with all its files; kept by helmd.
+/// Mark a group or mechanical section reviewed (or not), with its own hunks only: those its files have in
+/// other sections were not on screen here. Kept by helmd.
 pub fn Review.mark(mut r: Review, section: str, on: bool) {
-    let hunks: Vec<str> = []
-    for p in r.section_files(section) { hunks.append_move(move r.index.file_hunks(p)) }
-    r.mark_hunks(hunks, .Some(section.clone()), on, false)
+    r.mark_hunks(r.section_hunks(section), .Some(section.clone()), on)
 }
 
-/// The rail menu's mark: only the section's own hunks, so a file split with another section counts as
-/// reviewed once both are.
-pub fn Review.mark_section_only(mut r: Review, section: str, on: bool) { r.mark_hunks(r.section_hunks(section), .Some(section.clone()), on, true) }
+/// Mark one hunk reviewed (or not); the file's other hunks stay as they are.
+pub fn Review.mark_hunk(mut r: Review, id: str, on: bool) { r.mark_hunks([id.clone()], .None, on) }
 
-/// Mark one file reviewed (or not) in every card and group it shows in.
-pub fn Review.mark_file(mut r: Review, path: str, on: bool) { r.mark_hunks(r.index.file_hunks(path), .None, on, false) }
-
-/// `V`: toggle the file of the topmost card on screen.
-pub fn Review.toggle_top_file(mut r: Review) {
+/// `V`: toggle the topmost card on screen, as its button does.
+pub fn Review.toggle_top_hunk(mut r: Review) {
     let shown = r.cards()
     let id = if r.top_hunk is .Some(top) && shown.contains(top) { top.clone() } else if shown.is_empty() { return } else { shown[0].clone() }
-    if r.hunk_path(id) is .Some(path) { r.mark_file(path, !r.file_reviewed(path)) }
+    r.mark_hunk(id, !r.hunk_reviewed(id))
 }
 
 /// Mark hunks and maybe a section; the groups whose derived state changes go along, so helmd's high-risk
-/// gate sees what the rail shows. Unmarking with `section_only` leaves the marks of other sections that
-/// share a file.
-fn Review.mark_hunks(mut r: Review, hunks: Vec<str>, section: Option<str>, on: bool, section_only: bool) {
+/// gate sees what the rail shows. A hunk listed in two sections is one mark, so unmarking it unmarks both.
+fn Review.mark_hunks(mut r: Review, hunks: Vec<str>, section: Option<str>, on: bool) {
     let .Some(g) = std.mem.take(mut r.got) else { return }
     let named: Set<str> = []
     for h in hunks { named.insert(h.clone()) }
     let marked: Set<str> = []
     for h in g.state.reviewed_hunks { marked.insert(h.clone()) }
     let changed = if on { [h.clone() for h in named.items_view() if !marked.contains(h)] } else { g.state.reviewed_hunks.filter { h => named.contains(h) } }
+    // A card opened again folds when it is marked again.
+    for h in changed { r.expanded.remove(h) }
     let marks = Marks { groups: [], hunks: changed }
     let sections = [x.id.clone() for x in g.guide.groups]
     for m in g.guide.mechanical { sections.push(m.id.clone()) }
@@ -717,7 +715,7 @@ fn Review.mark_hunks(mut r: Review, hunks: Vec<str>, section: Option<str>, on: b
         g.state.reviewed_hunks.append_cloned(marks.hunks)
         r.got = .Some(g)
         r.reindex()
-        // Groups follow their files: all reviewed marks the group.
+        // Groups follow their hunks: all reviewed marks the group.
         for id in sections { if (section == .Some(id.clone()) || r.index.section_done(id)) && !r.marked(id) { marks.groups.push(id.clone()) } }
     } else {
         // One unmarked unmarks it.
@@ -725,7 +723,7 @@ fn Review.mark_hunks(mut r: Review, hunks: Vec<str>, section: Option<str>, on: b
         r.got = .Some(g)
         r.reindex()
         for id in r.marked_groups() {
-            if section == .Some(id.clone()) || !section_only && r.section_hunks(id).any({ h => named.contains(h) }) { marks.groups.push(id.clone()) }
+            if section == .Some(id.clone()) || r.section_hunks(id).any({ h => named.contains(h) }) { marks.groups.push(id.clone()) }
         }
     }
     let .Some(g) = std.mem.take(mut r.got) else { return }
@@ -796,8 +794,12 @@ fn in_hunk(a: helm.protocol.ReviewAnchor, id: str) -> bool { a.hunk_id is .Some(
 /// place of its card.
 pub fn Review.composer_on(r: Review, at: helm.protocol.ReviewAnchor -> bool) -> bool { r.composer is .Some(c) && c.editing is .None && at(c.anchor) }
 
-/// Start a comment on `anchor` (a group, a hunk, or the picked lines).
-pub fn Review.compose(mut r: Review, anchor: helm.protocol.ReviewAnchor) { if r.older().is_none() { r.composer = .Some(Composer { anchor: anchor.clone() }) } }
+/// Start a comment on `anchor` (a group, a hunk, or the picked lines). A folded card opens for it, and stays open.
+pub fn Review.compose(mut r: Review, anchor: helm.protocol.ReviewAnchor) {
+    if r.older().is_some() { return }
+    if anchor.hunk_id is .Some(id) && r.folded(id) { r.expanded.insert(id.clone()) }
+    r.composer = .Some(Composer { anchor: anchor.clone() })
+}
 
 /// Comment on the picked lines.
 pub fn Review.compose_lines(mut r: Review) { if r.picked_anchor() is .Some(a) { r.compose(a) } }
@@ -1085,11 +1087,11 @@ pub fn Review.card_height(r: Review, id: str) -> f32 {
     Step { forward: bool }
     /// A letter: J, K, R, V.
     Key { key: str, shift: bool }
-    /// "Mark reviewed" on a section, and the rail menu's, which leaves files it shares alone.
+    /// "Mark reviewed" on a section, which goes on to the next, and the rail menu's, which stays.
     Mark { section: str, on: bool }
     MarkOnly { section: str, on: bool }
-    MarkFile { path: str, on: bool }
-    /// "Expand" and "Collapse" on a reviewed file.
+    MarkHunk { id: str, on: bool }
+    /// "Expand" and "Collapse" on a reviewed hunk.
     Fold(str)
     ShowAll(str)
     HideMechanical
@@ -1143,9 +1145,9 @@ pub fn on(mut a: helm.App, move msg: Msg) {
         .Step { forward } => r.step_by(forward)
         .Key { key, shift } => { let _ = r.key(key, shift, true) }
         .Mark { section, on } => { r.mark(section, on); if on { r.step_by(true) } }
-        .MarkOnly { section, on } => r.mark_section_only(section, on)
-        .MarkFile { path, on } => r.mark_file(path, on)
-        .Fold(path) => r.toggle_expanded(path)
+        .MarkOnly { section, on } => r.mark(section, on)
+        .MarkHunk { id, on } => r.mark_hunk(id, on)
+        .Fold(id) => r.toggle_expanded(id)
         .ShowAll(id) => r.show_all_of(id)
         .HideMechanical => r.hide_mechanical = !r.hide_mechanical
         .HideReviewed => r.hide_reviewed = !r.hide_reviewed

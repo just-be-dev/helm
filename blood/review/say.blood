@@ -113,10 +113,10 @@ pub fn rail(r: helm.review.Review) -> Vec<RailRow> {
         if helm.review.section_id(step) is .Some(id) { row.done = r.reviewed(id) }
         if step is .Group(id) && r.group(id) is .Some(x) {
             row.risk = .Some(risk_tone(x.risk))
-            row.sub = "${if x.attention == "skim" { "skim" } else { "judgment" }} · ${helm.text.count(x.hunks.len(), "hunk")}"
-            let (files, done) = r.index.files_of(id)
-            // A checked group (marked from the menu) may still share a file.
-            if done > 0 && done < files && !row.done { row.sub.push(" · $done/$files files") }
+            let count = helm.text.count(x.hunks.len(), "hunk")
+            let (hunks, done) = r.index.hunks_of(id)
+            if done > 0 && !row.done { count = "$done/$hunks hunks" }
+            row.sub = "${if x.attention == "skim" { "skim" } else { "judgment" }} · $count"
         }
         if step is .Mechanical(id) && r.mechanical(id) is .Some(m) { row.sub = "mechanical · ${m.kind} · ${helm.text.count(m.hunks.len(), "hunk")}" }
         out.push(row)
@@ -154,10 +154,10 @@ pub fn badges(x: helm.protocol.ReviewGroup) -> (str, str) {
     (match x.risk { "high" => "High risk", "medium" => "Medium risk", _ => "Low risk" }, if x.attention == "skim" { "Skim" } else { "Judgment" })
 }
 
-/// Under a section with reviewed files hidden.
-pub fn hidden_files(r: helm.review.Review) -> Option<str> {
+/// Under a section with reviewed hunks hidden.
+pub fn hidden_hunks(r: helm.review.Review) -> Option<str> {
     let n = r.section_shown(r.step).len() - r.cards().len()
-    if n == 0 { .None } else { .Some("${helm.text.count(n, "hunk")} of reviewed files hidden.") }
+    if n == 0 { .None } else { .Some("${helm.text.count(n, "reviewed hunk")} hidden.") }
 }
 
 /// Over a mechanical section's hunks, and its "Show all n hunks" when there are more.
@@ -183,7 +183,7 @@ pub fn mark_button(r: helm.review.Review, id: str) -> (str, str) {
     pub header: Option<str> = .None
     /// An older version takes no comments.
     pub comment: bool = false
-    /// "Expand" or "Collapse", on a reviewed file.
+    /// "Expand" or "Collapse", on a reviewed hunk.
     pub fold: Option<str> = .None
     pub done: bool = false
 }
@@ -191,17 +191,17 @@ pub fn mark_button(r: helm.review.Review, id: str) -> (str, str) {
 pub fn hunk_head(r: helm.review.Review, id: str) -> HunkHead {
     let sk = r.skeleton_hunk(id)
     let path = r.hunk_path(id) ?? helm.review.path_of(id)
-    let out = HunkHead { done: r.file_reviewed(path), comment: r.older().is_none(), path: path.clone() }
+    let out = HunkHead { done: r.hunk_reviewed(id), comment: r.older().is_none(), path: path.clone() }
     if sk is .Some(h) { out.added = "+${h.added}"; out.removed = "−${h.removed}"; out.header = h.header.clone() }
     if r.hunks.get_view(id) is .Some(h) && h.header.is_some() { out.header = h.header.clone() }
     out.header = out.header.filter { h => !h.is_empty() }
-    if out.done { out.fold = .Some(if r.expanded.contains(path) { "Collapse" } else { "Expand" }) }
+    if out.done { out.fold = .Some(if r.expanded.contains(id) { "Collapse" } else { "Expand" }) }
     out
 }
 
-/// The button that marks a file, and its hover.
-pub fn file_button(done: bool) -> (str, str) {
-    if done { ("✓ Reviewed", "Mark this file unreviewed everywhere (V)") } else { ("Reviewed", "Mark this file reviewed everywhere (V)") }
+/// The button that marks a hunk, and its hover.
+pub fn hunk_button(done: bool) -> (str, str) {
+    if done { ("✓ Reviewed", "Mark this hunk unreviewed (V)") } else { ("Reviewed", "Mark this hunk reviewed (V)") }
 }
 
 /// Under the excerpt of a hunk whose text is not here.

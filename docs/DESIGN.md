@@ -1648,7 +1648,10 @@ mechanical { id, reason, kind: rename|generated|lockfile|snapshot|docs|format, h
 ```
 
 Review state (`review.json` beside it, written through `review.setState`, user connections
-only): per-hunk and per-group `reviewed`, comments, the verdict. `helm review <thread>` prints
+only): per-hunk and per-group `reviewed`, comments, the verdict. A hunk's "Reviewed" marks that
+hunk alone, a section's marks the section's own hunks (not those its files have in other sections);
+the app derives the rest: a file is reviewed once all its hunks are, a group once it is
+marked or all its own hunks are (the app then sends the group's mark too). `helm review <thread>` prints
 a guide as text.
 
 ### Soft gate

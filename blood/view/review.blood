@@ -230,7 +230,7 @@ fn review_group(s: helm.App, mut v: ui.View<helm.Msg>, r: helm.review.Review, x:
     review_comments(s, mut v, r, r.comments_on({ a => helm.review.on_group(a, x.id) }), w)
     if r.composer_on({ a => helm.review.on_group(a, x.id) }) { review_composer(s, mut v, r, w) }
     hunk_cards(s, mut v, r, w)
-    if helm.review.say.hidden_files(r) is .Some(t) { line(mut v, "hidden", t, w, SMALL, MUTED) }
+    if helm.review.say.hidden_hunks(r) is .Some(t) { line(mut v, "hidden", t, w, SMALL, MUTED) }
     next_section(mut v, r, x.id, w)
 }
 

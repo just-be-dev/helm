@@ -46,16 +46,19 @@ test "a long mechanical section is searched where it is drawn" {
     assert ids.len() == 41 && ids[40] == "h55"
 }
 
-test "files and sections are reviewed when all their hunks are" {
+test "a file is reviewed when all its hunks are, a section when all its own are" {
     let r = review()?
     let x = helm.review.index.Index.of(r)
     assert x.files.keys() == ["a", "b", "c"]
-    assert x.file_hunks("a") == ["a#1", "a#2"] && x.file_hunks("z").is_empty()
+    assert x.files.lookup("a") == .Some(["a#1", "a#2"])
     assert x.place("b#1") == .Some((1, 0)) && x.place("gone") is .None
     assert x.reviewed.items() == ["b"]
     // A section of hunks nobody knows is not done.
-    assert x.section_done("g2") && !x.section_done("g1") && !x.section_done("none")
+    assert x.section_done("g2") && !x.section_done("m") && !x.section_done("none")
+    // The file's other hunk is in no section of its own.
+    assert x.section_done("g1") && x.hunks_of("g1") == (2, 2) && x.hunks_of("m") == (1, 0)
+    assert x.marked("b#1") && !x.marked("a#2")
     r.state.reviewed_hunks.push("a#2")
     let y = helm.review.index.Index.of(r)
-    assert y.section_done("g1") && !y.section_done("m") && y.reviewed.len() == 2
+    assert !y.section_done("m") && y.reviewed.len() == 2
 }

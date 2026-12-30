@@ -1954,10 +1954,13 @@ panel and all, after any find bar, composer or image over it.
 
 **Reading it.** The left rail lists the groups in review order with a risk dot, hunk count and a
 check when reviewed. The overview comes first, then one group at a time: summary, why, and its
-hunks as a diff. `J` goes to the next group, `R` marks it reviewed and advances, `Shift-R`
-unmarks. Mechanical changes (lockfiles, generated files, renames, snapshots) are summarized with
-a sample; "Show all" opens them. A guide made for an older head is marked stale: ask the thread
-to update it.
+hunks as a diff. `J` goes to the next group, `R` marks its hunks reviewed (not those its files
+have in other groups) and advances, `Shift-R` unmarks. **Reviewed** on a hunk (or `V`, for the
+topmost one) marks and folds that hunk only, not the file's others; **Expand** opens it again. A
+file counts as reviewed once all its hunks are, a group once you mark it or all its hunks are.
+"Hide reviewed" hides reviewed hunks and groups. Mechanical changes (lockfiles, generated files,
+renames, snapshots) are summarized with a sample; "Show all" opens them. A guide made for an
+older head is marked stale: ask the thread to update it.
 
 **Commenting.** Comment on a group, a hunk or a line range. Drafts collect in the panel. A
 question gets an answer from the thread (`review_reply`).

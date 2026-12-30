@@ -1,0 +1,24 @@
+# "Reviewed" on a hunk is about that hunk, not its file's others. The scene opens with the first of three marked;
+# the third is of the same file.
+start scene=review-marks size=1180x760
+click button "✓ Reviewed" #1
+expect no "✓ Reviewed"
+expect "judgment · 3 hunks"
+click button "Reviewed" #1
+expect "judgment · 1/3 hunks"
+expect "0 of 3 files reviewed"
+click button "Expand"
+expect "Collapse"
+click button "Collapse"
+expect no "Collapse"
+click button "Hide reviewed"
+expect "1 reviewed hunk hidden."
+expect no "Expand"
+click button "Hide reviewed"
+key v
+expect no "Expand"
+key v
+expect "judgment · 1/3 hunks"
+click button "Reviewed" #2
+expect "judgment · 2/3 hunks"
+expect "1 of 3 files reviewed"
