@@ -675,3 +675,13 @@ test "a mermaid artifact's parts and the whole of it are commented on" {
         assert composing(r) == "diagram as a whole"
     }
 }
+
+test "a diagram Helm doesn't draw is commented on as a whole" {
+    provide { std.sys.Host } {
+        let r = helm.view.rig.open("sequence-hover")?
+        publish(mut r, { _t => "# Data\n\n```mermaid\nerDiagram\n  USER ||--o{ THREAD : starts\n```\n" })
+        r.press("comment-diagram")
+        assert composing(r) == "diagram as a whole"
+        assert panel(r).notes.composer is .Some(c) && c.anchor is .Some(x) && x.r#quote == "erDiagram"
+    }
+}
