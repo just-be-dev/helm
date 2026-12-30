@@ -94,6 +94,13 @@ export function parseGalleries(md: string): { galleries: Gallery[]; errors: stri
 	return { galleries, errors };
 }
 
+/** The caption of the picture `src` in the galleries of `md`; undefined when none shows it. */
+export function galleryCaption(md: string, src: string): string | undefined {
+	return parseGalleries(md)
+		.galleries.flatMap((g) => g.items)
+		.find((i) => i.src === src)?.caption;
+}
+
 export interface GalleryCheck {
 	errors: string[];
 	/** Each image src (not `none`) → its file in the worktree. */

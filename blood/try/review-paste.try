@@ -1,0 +1,15 @@
+# An image pasted into the comment on the whole review: it shows in the box, counts as a comment, and can be taken away.
+start scene=review-shots size=1600x1000
+expect "pasted image.png"
+click "Open image pasted image.png · 640×400"
+click "Copy image"
+key escape
+click "Comment on the whole review"
+key cmd+v
+expect "3 draft comments"
+expect "pasted image 2.png"
+type "See these"
+expect "See these"
+click "Remove pasted image.png"
+expect no "pasted image.png"
+expect "pasted image 2.png"

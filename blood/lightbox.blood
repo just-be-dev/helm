@@ -14,6 +14,8 @@ namespace helm.lightbox
     /// An image's name in `helm.images`, which is its file.
     pub file: str = ""
     pub zoom: helm.diagram.Zoom = helm.diagram.Zoom {}
+    /// A screenshot of the open review, which takes comments.
+    pub shot: Option<helm.review.shot.Shot> = .None
 }
 
 /// The hover of every image that opens here, and the line under its name.
@@ -25,6 +27,28 @@ pub const BAND_H: f32 = 44.0
 pub const EDGE: f32 = 24.0
 /// Under it: the zoom bar.
 pub const FOOT_H: f32 = 56.0
+
+/// How wide the comments beside a review's screenshot are, in a window `w` wide.
+pub fn notes_width(w: f32) -> f32 { std.f32.min(340.0, w * 0.4) }
+
+/// The part of the window the image has.
+pub fn Open.stage(o: Open, window: ui.Size) -> ui.Size { if o.shot.is_some() { ui.Size { w: window.w - notes_width(window.w), h: window.h } } else { window } }
+
+/// Where on an image drawn `w` by `h` in the middle of `stage`, seen through `z`, a place in the stage is: in fractions
+/// of it, past 0 and 1 beside it.
+pub fn within(z: helm.diagram.Zoom, stage: ui.Size, w: f32, h: f32, x: f32, y: f32) -> (f64, f64) {
+    (((x - stage.w / 2.0 - z.x) / (w * z.scale) + 0.5).to_f64(), ((y - stage.h / 2.0 - z.y) / (h * z.scale) + 0.5).to_f64())
+}
+
+/// The part of a pin's box that is on the stage, in fractions of the stage; none when it is off it.
+pub fn on_stage(z: helm.diagram.Zoom, stage: ui.Size, w: f32, h: f32, b: helm.picture.Box) -> Option<helm.picture.Box> {
+    let (kw, kh) = ((w * z.scale / stage.w).to_f64(), (h * z.scale / stage.h).to_f64())
+    let (x, y) = (0.5 + (z.x / stage.w).to_f64() + (b.x - 0.5) * kw, 0.5 + (z.y / stage.h).to_f64() + (b.y - 0.5) * kh)
+    let (x1, y1) = (x + b.w * kw, y + b.h * kh)
+    if x1 < 0.0 || y1 < 0.0 || x > 1.0 || y > 1.0 { return .None }
+    let (left, top) = (std.num.max(x, 0.0), std.num.max(y, 0.0))
+    .Some(helm.picture.Box { x: left, y: top, w: std.num.min(x1, 1.0) - left, h: std.num.min(y1, 1.0) - top })
+}
 
 /// How much of its size an image of `w` by `h` is fitted at in a window.
 pub fn fit(w: f32, h: f32, window: ui.Size) -> f32 {

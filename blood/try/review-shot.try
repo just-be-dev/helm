@@ -1,0 +1,23 @@
+# A comment on a place of a review's screenshot: a press enlarges the picture, a click marks a point, a drag a region.
+# The marks show on the small picture too, and Escape drops the comment being written before it closes the picture.
+start scene=review-gallery size=1600x1000
+click "Enlarge image After: a notice under Pay"
+expect "Comments on this picture"
+expect "Click a place on it"
+click 500,300
+expect "Add draft"
+type "Too close to the button"
+key cmd+return
+expect "Draft"
+expect "Too close to the button"
+drag right 160 700,500
+type "never kept"
+key escape
+expect no "never kept"
+expect "Comments on this picture"
+key escape
+expect no "Comments on this picture"
+expect "Comment 1"
+expect "2 draft comments"
+scroll down 420 700,600
+expect "Too close to the button"

@@ -9,7 +9,7 @@
  */
 
 import * as Schema from "effect/Schema";
-import { ImageAttachment, ImageRef } from "./attachments.ts";
+import { ImageAttachment, ImagePoint, ImageRef, ImageRegion } from "./attachments.ts";
 import { DeliveryOutcome } from "./model.ts";
 import { ReviewComment } from "./review.ts";
 import { MutableStruct } from "./schema.ts";
@@ -577,22 +577,6 @@ export const ArtifactCommentAnchor = MutableStruct({
 	text: Schema.optionalKey(Schema.String),
 }).annotate({ identifier: "ArtifactCommentAnchor" });
 export interface ArtifactCommentAnchor extends Schema.Schema.Type<typeof ArtifactCommentAnchor> {}
-
-/** A point on an image artifact, in the image's own pixels from the top-left. */
-export const ImagePoint = MutableStruct({
-	x: Schema.Finite,
-	y: Schema.Finite,
-}).annotate({ identifier: "ImagePoint" });
-export interface ImagePoint extends Schema.Schema.Type<typeof ImagePoint> {}
-
-/** A box on an image artifact, in the image's own pixels from the top-left. */
-export const ImageRegion = MutableStruct({
-	x: Schema.Finite,
-	y: Schema.Finite,
-	w: Schema.Finite,
-	h: Schema.Finite,
-}).annotate({ identifier: "ImageRegion" });
-export interface ImageRegion extends Schema.Schema.Type<typeof ImageRegion> {}
 
 /**
  * Where a comment on an image points: a point (a pin) or a region, in the version's own pixels,

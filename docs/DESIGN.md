@@ -1643,7 +1643,7 @@ no entry for it.
 5. The user steps through groups (`J` next, `R` reviewed), comments on groups, hunks or lines,
    and answers. A question can be answered by the thread with `review_reply` (`review.reply`).
 6. **Approve** answers the needs-you item. When the item offers a merge of the version on screen and
-   there are no comments or words with the approval, helmd merges it ("Merge on pick"; the footer says
+   there are no comments, words or images with the approval, helmd merges it ("Merge on pick"; the footer says
    so before the press). Otherwise the agent is woken and merges. **Request changes** sends the
    drafted comments to the thread as one numbered message and answers "Changes requested". The
    review stays open where the user was ("Changes requested · <thread> working…"); more comments
@@ -1683,6 +1683,16 @@ hunk alone, a section's marks the section's own hunks (not those its files have 
 the app derives the rest: a file is reviewed once all its hunks are, a group once it is
 marked or all its own hunks are (the app then sends the group's mark too). `helm review <thread>` prints
 a guide as text.
+
+A comment on a gallery picture carries `anchor.image`: `{ src, asset, caption, width, height, point?,
+region? }` in the picture's own pixels, as on an image artifact, and `crop`, the place cut out. It is
+in the section that shows the picture (`groupId`, or none for the overview). `asset` is the picture's
+content hash: a later version draws the mark only on the very same picture; otherwise the comment is
+listed under its own version, and the message to the thread says so. A draft's words can change, its
+place cannot. `summaryImages` are the pasted images of the general comment (`ImageRef`s of the
+attachments, "Images"). They count as a comment without words, so an approval with one goes to the
+agent instead of merging. The thread gets those images first, then the crops, as real images; the
+agent gets the comment's images with the verdict.
 
 ### Soft gate
 

@@ -183,12 +183,36 @@ pub fn clipboard(mut a: helm.App, host: u64) -> bool needs { ui.WindowHost, ui.d
     did
 }
 
+/// What a paste brings that is no text.
+pub enum Copied { Files(Vec<str>), Picture(Vec<u8>) }
+
 /// Image files copied in Finder, or a picture with no text beside it.
-fn attached(mut a: helm.App, host: u64) -> bool needs { ui.WindowHost, ui.desktop.Host } {
+fn copied(host: u64) -> Option<Copied> needs { ui.WindowHost, ui.desktop.Host } {
     let files = [f.clone() for f in ui.desktop.clipboard_read_files() ?? [] if helm.attach.is_image(f)]
-    if !files.is_empty() { helm.composer.on(mut a, .Drop(files)); return true }
-    if (ui.engine.host_clipboard_read(host) ?? "").trim().is_empty() && helm.mac.copied_picture() is .Some(png) { helm.composer.on(mut a, .PasteImage(png)); return true }
-    false
+    if !files.is_empty() { return .Some(.Files(files)) }
+    if !(ui.engine.host_clipboard_read(host) ?? "").trim().is_empty() { return .None }
+    .Some(.Picture(helm.mac.copied_picture()?))
+}
+
+fn attached(mut a: helm.App, host: u64) -> bool needs { ui.WindowHost, ui.desktop.Host } {
+    match copied(host) {
+        .None => return false
+        .Some(.Files(files)) => helm.composer.on(mut a, .Drop(files))
+        .Some(.Picture(png)) => helm.composer.on(mut a, .PasteImage(png))
+    }
+    true
+}
+
+/// ⌘V in a review's general comment, when the clipboard holds images: they go there, as they go to the composer.
+pub fn paste_in_review(mut a: helm.App, host: u64) -> bool needs { ui.WindowHost, ui.desktop.Host } {
+    if a.review.is_none() || !a.reader.pastes(.ReviewSummary) { return false }
+    match copied(host) {
+        .None => return false
+        .Some(.Files(files)) => for path in files { a.effect(.ReadDrop { path: path.clone(), review: true }) }
+        .Some(.Picture(png)) => helm.review.on(mut a, .PasteImage(png))
+    }
+    a.reader.pasted(.ReviewSummary)
+    true
 }
 
 // ---------------------------------------------------------------- the menus

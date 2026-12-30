@@ -240,6 +240,8 @@ pub fn comment_head(r: helm.review.Review, c: helm.protocol.ReviewComment) -> Co
         out.place.push(if folded { v } else if c.anchor.hunk_id is .Some(h) { "on $v · ${helm.review.path_of(h)}" } else { "on $v" })
     }
     if helm.review.lines.label(c.anchor) is .Some(l) { out.place.push(l) }
+    // Open, the place on a screenshot has a line of its own.
+    if folded && c.anchor.image is .Some(m) { out.place.push(helm.review.shot.label(m)) }
     if folded {
         let lines = [l.trim() for l in c.text.lines() if !l.trim().is_empty()]
         let n = c.replies.len()
@@ -278,6 +280,7 @@ pub fn foot(r: helm.review.Review, c: helm.protocol.ReviewComment) -> Foot {
 
 /// Where the comment being written points.
 pub fn composer_place(a: helm.protocol.ReviewAnchor) -> str {
+    if a.image is .Some(m) { return "On the ${helm.picture.place(helm.review.shot.place_of(m))}" }
     if a.hunk_id.is_none() { return "On this group" }
     if helm.review.lines.label(a) is .Some(l) { "On $l" } else { "On this hunk" }
 }

@@ -1,0 +1,122 @@
+/// Comments on a gallery picture of the guide (docs/DESIGN.md "Guided review"): the marks of an image artifact
+/// (`helm.picture`), on a before or after screenshot. A mark belongs to the picture's bytes: `asset`, the file helmd
+/// named by its content. When another version shows another picture under the same `src`, the mark is not drawn on it.
+///
+/// A press on the small picture enlarges it, and marks are made there (`view/lightbox.blood`). The comments are listed
+/// beside the enlarged picture and under the gallery.
+namespace helm.review.shot
+
+/// The picture the lightbox shows, when it takes comments.
+@derive(Eq, Show) pub struct Shot {
+    pub src: str
+    pub caption: str
+    /// The group whose words show it; none on the overview.
+    pub group: Option<str> = .None
+}
+
+pub const HINT: str = "Click for a comment on a point, drag a box for a region. ⌘ and the wheel zoom, the wheel alone moves."
+pub const EMPTY: str = "No comments on this picture yet. Click a place on it, or drag a box around one, to write the first."
+pub const EMPTY_OLDER: str = "No comments on this picture. An earlier version is read-only."
+pub const ENLARGE: str = "Click to enlarge and comment"
+
+/// The file name of the picture `src` in the version on screen, which is what marks know it by.
+pub fn asset(r: helm.review.Review, src: str) -> Option<str> { if r.got is .Some(g) { let parts = g.assets.lookup(src)?.split("/"); .Some(parts[parts.len() - 1].clone()) } else { .None } }
+
+/// Whether the picture a mark is on is the one its `src` shows now.
+pub fn same(r: helm.review.Review, m: helm.protocol.ReviewImageMark) -> bool { asset(r, m.src) is .Some(name) && name == m.asset }
+
+/// The comments with a mark on the picture `src` as it is now, of any version, in the order they were made: a comment's
+/// place here, from 1, is its pin's number.
+pub fn pinned(r: helm.review.Review, src: str) -> Vec<helm.protocol.ReviewComment> {
+    let .Some(g) = r.got else { return [] }
+    let out = g.state.comments.filter { c => c.anchor.image is .Some(m) && m.src == src && same(r, m) }
+    out.sort_by { a, b => std.text.cmp(a.created_at, b.created_at) }
+    out
+}
+
+/// A comment's pin number; none when its picture isn't shown any more.
+pub fn number(r: helm.review.Review, c: helm.protocol.ReviewComment) -> Option<u64> {
+    let m = c.anchor.image?
+    .Some(pinned(r, m.src).find_index({ x => x.id == c.id })? + 1)
+}
+
+/// The number the comment being written gets.
+pub fn next_number(r: helm.review.Review, src: str) -> u64 { pinned(r, src).len() + 1 }
+
+/// Where on the picture, as image artifacts have it.
+pub fn place_of(m: helm.protocol.ReviewImageMark) -> helm.protocol.ArtifactImageMark {
+    helm.protocol.ArtifactImageMark { width: m.width, height: m.height, point: m.point.clone(), r#region: m.r#region.clone() }
+}
+
+/// "After: the tree · point 412, 96"
+pub fn label(m: helm.protocol.ReviewImageMark) -> str { "${name(m)} · ${helm.picture.place(place_of(m))}" }
+fn name(m: helm.protocol.ReviewImageMark) -> str { if helm.text.said(m.caption) is .Some(c) { c } else { m.src.clone() } }
+
+/// What to draw on the picture `src`: the comments' marks, and that of the one being written.
+pub fn pins(r: helm.review.Review, src: str) -> Vec<helm.picture.Pin> {
+    let out: Vec<helm.picture.Pin> = []
+    let all = pinned(r, src)
+    let editing: Option<str> = if r.composer is .Some(c) { c.editing.clone() } else { .None }
+    for i in 0..all.len() {
+        let c = all[i].clone()
+        let current = r.pin == .Some(c.id.clone()) || editing == .Some(c.id.clone())
+        if c.anchor.image is .Some(m) && helm.picture.pin(place_of(m), .Some(c.id.clone()), i + 1, current) is .Some(p) {
+            out.push(helm.picture.Pin { question: c.asked, muted: c.sent_at.is_some() && !c.asked, ..p })
+        }
+    }
+    if r.composer is .Some(c) && c.editing is .None && c.anchor.image is .Some(m) && m.src == src && same(r, m) && helm.picture.pin(place_of(m), .None, all.len() + 1, true) is .Some(p) { out.push(p) }
+    out
+}
+
+/// A comment on the place marked; none on an earlier version, which is read-only.
+pub fn helm.review.Review.mark_shot(mut r: helm.review.Review, on: Shot, m: helm.protocol.ArtifactImageMark) {
+    let .Some(name) = asset(r, on.src) else { return }
+    let image = helm.protocol.ReviewImageMark { src: on.src.clone(), asset: name, caption: .Some(on.caption.clone()), width: m.width, height: m.height, point: m.point.clone(), r#region: m.r#region.clone() }
+    // Another place for the comment being written keeps its words.
+    let text = if r.composer is .Some(c) && c.editing is .None && !c.asking && c.anchor.image is .Some(was) && was.src == on.src { c.text.clone() } else { "" }
+    if r.composer is .Some(c) && c.asking { return }
+    r.pin = .None
+    r.compose(helm.protocol.ReviewAnchor { group_id: on.group.clone(), image: .Some(image) })
+    helm.change(mut r.composer) { mut c => c.text = text.clone() }
+}
+
+/// The picture a comment is on, to open over the window; none when it isn't shown any more.
+pub fn open_at(a: helm.App, r: helm.review.Review, id: str) -> Option<helm.lightbox.Open> {
+    let c = r.comment(id)?
+    let m = c.anchor.image?
+    if !same(r, m) { return .None }
+    let file: str = if r.got is .Some(g) { g.assets.lookup(m.src)? } else { return .None }
+    let size: Option<(u32, u32)> = if a.images.of(file) is .Some(p) { .Some((p.w, p.h)) } else { .None }
+    .Some(helm.lightbox.Open { title: helm.attach.describe(.Some(name(m)), size), file, shot: .Some(Shot { src: m.src.clone(), caption: name(m), group: c.anchor.group_id.clone() }) })
+}
+
+/// The picture whose pixels the comment being written still needs, or may need: the one open over the window, or that of
+/// a mark not cut out yet.
+pub fn needed(a: helm.App) -> Option<str> {
+    let .Some(r) = a.review else { return .None }
+    if a.images.open is .Some(o) && o.shot.is_some() { return .Some(o.file.clone()) }
+    let .Some(c) = r.composer else { return .None }
+    let m = c.anchor.image?
+    if c.editing.is_none() && c.crop.is_none() && same(r, m) && r.got is .Some(g) { g.assets.lookup(m.src) } else { .None }
+}
+
+/// Cuts out what the comment being written points at, once the pixels are here.
+pub fn cut(mut a: helm.App) {
+    let found: Option<Vec<u8>> = .None
+    if a.review is .Some(r) && r.composer is .Some(c) && c.crop.is_none() && c.editing.is_none() && c.anchor.image is .Some(m) && same(r, m) && r.got is .Some(g) && g.assets.lookup(m.src) is .Some(file) {
+        found = a.images.crop(file, place_of(m))
+    }
+    if found is .Some(png) { helm.change(mut a.review) { mut r => helm.change(mut r.composer) { mut c => c.crop = .Some(png.clone()) } } }
+}
+
+/// The mark on the wire.
+@derive(std.Json) pub struct Out {
+    src: str
+    asset: str
+    @std.Json(omit_empty: true) caption: Option<str> = .None
+    width: u32
+    height: u32
+    @std.Json(omit_empty: true) point: Option<helm.protocol.ImagePoint> = .None
+    @std.Json(omit_empty: true) r#region: Option<helm.protocol.ImageRegion> = .None
+}
+pub fn wire(m: helm.protocol.ReviewImageMark) -> Out { Out { src: m.src.clone(), asset: m.asset.clone(), caption: m.caption.clone(), width: m.width, height: m.height, point: m.point.clone(), r#region: m.r#region.clone() } }

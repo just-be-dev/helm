@@ -6,7 +6,10 @@
  */
 
 import { randomUUID } from "node:crypto";
+import { existsSync } from "node:fs";
+import { join } from "node:path";
 import type { ArtifactCommentTarget } from "../../protocol/artifacts.ts";
+import type { ImageRef } from "../../protocol/attachments.ts";
 import { forbidden, invalidParams, notFound } from "../../protocol/errors.ts";
 import type { Agent, DeliveryOutcome, Thread, WorktreeInfo } from "../../protocol/model.ts";
 import {
@@ -28,7 +31,8 @@ import type { DiffHunk } from "./diff.ts";
 import { runGit } from "./git.ts";
 import { buildFlatGuide } from "./guide.ts";
 import { type BranchReview, buildBranchReview } from "./skeleton.ts";
-import { listGuides, readState, withReviewLock, writeState } from "./store.ts";
+import { imagePlace } from "../supervisor/messages.ts";
+import { assetsDir, listGuides, readState, withReviewLock, writeState } from "./store.ts";
 
 /** A thread whose branch can be reviewed, with its agent and the agent's Drive. */
 export interface ReviewTarget {
@@ -312,15 +316,56 @@ function changedLines(hunk: DiffHunk, max: number): string[] {
 		.map((l) => `${l.kind}${l.text}`);
 }
 
+/** Where a commented picture's file is, and, when the newest guide has not got that picture, the version it is on. */
+export interface PicturePlace {
+	file?: string;
+	changed?: string;
+}
+
+/** The pictures the comments point at, by comment id. */
+function picturesOf(
+	t: ReviewTarget,
+	comments: readonly ReviewComment[],
+	guide: ReviewGuide,
+	guides: readonly ReviewGuide[],
+): Map<string, PicturePlace> {
+	const out = new Map<string, PicturePlace>();
+	for (const c of comments) {
+		const image = c.anchor.image;
+		if (!image) continue;
+		const place: PicturePlace = {};
+		const file = join(assetsDir(t.drive, t.thread.id, c.guideHead ?? guide.head), image.asset);
+		if (existsSync(file)) place.file = file;
+		if (guide.assets?.[image.src] !== image.asset) {
+			const revision = guides.find((g) => g.head === c.guideHead)?.revision;
+			place.changed = c.guideHead === guide.head || revision === undefined ? "an earlier guide" : `v${revision}`;
+		}
+		out.set(c.id, place);
+	}
+	return out;
+}
+
 function commentPlace(
 	c: ReviewComment,
 	guide: ReviewGuide | undefined,
 	hunks: Map<string, DiffHunk>,
 	changedSince?: ReadonlyMap<string, string>,
+	picture?: PicturePlace,
 ): string[] {
 	const { anchor } = c;
 	const group = anchor.groupId ? guide?.groups.find((g) => g.id === anchor.groupId) : undefined;
 	const groupLabel = anchor.groupId ? `group "${group?.title ?? anchor.groupId}"` : undefined;
+	if (anchor.image) {
+		const { caption, src } = anchor.image;
+		const crop = c.crop ? " (crop attached)" : "";
+		const lines = [
+			`On the picture "${caption ?? src}" (\`${src}\`, ${groupLabel ?? "overview"}), ${imagePlace(anchor.image)}${crop}:`,
+		];
+		if (picture?.changed)
+			lines.push(`   (written on ${picture.changed}; the review now shows another picture or none there)`);
+		if (picture?.file) lines.push(`   The picture: ${picture.file}`);
+		return lines;
+	}
 	if (!anchor.hunkId) return [groupLabel ? `On ${groupLabel}:` : "On the whole branch:"];
 	const hunk = hunks.get(anchor.hunkId);
 	const path = hunk?.path ?? anchor.hunkId.replace(/#[^#]*$/, "");
@@ -359,13 +404,20 @@ export function reviewCommentsMessage(input: {
 	fallback?: boolean;
 	/** The user's general comment on the whole review, shown above the line comments. */
 	summary?: string;
+	/** How many images go with that general comment. */
+	images?: number;
+	/** The pictures the comments point at, by comment id. */
+	pictures?: ReadonlyMap<string, PicturePlace>;
 }): string {
 	const n = input.comments.length;
 	const summary = input.summary?.trim() ?? "";
+	const images = input.images ?? 0;
+	const general = summary !== "" || images > 0;
+	const crops = input.comments.filter((c) => c.crop).length;
 	const what =
 		n === 0
 			? "a comment on the review of"
-			: `${n} review comment${n === 1 ? "" : "s"}${summary ? " and a general comment" : ""} on`;
+			: `${n} review comment${n === 1 ? "" : "s"}${general ? " and a general comment" : ""} on`;
 	const lines = [
 		`[helm] The user left ${what} the branch \`${input.branch}\` (${reviewLink(input.thread.id)}, head ${input.head.slice(0, 7)}).`,
 	];
@@ -381,12 +433,23 @@ export function reviewCommentsMessage(input: {
 		);
 	if (summary)
 		lines.push("", "The user's comment on the whole review:", "", ...summary.split("\n").map((l) => `   ${l}`));
+	if (images > 0)
+		lines.push(
+			"",
+			`${images === 1 ? "An image is" : `${images} images are`} attached to ${summary ? "it" : "the user's comment on the whole review, which has no words"}${crops > 0 ? ", before the crops" : ""}.`,
+		);
+	if (crops > 0)
+		lines.push(
+			"",
+			"Coordinates on a picture are its own pixels, from its top-left corner. The attached crops are the places the comments point at, in order (a point is ringed on its crop).",
+		);
 	input.comments.forEach((c, i) => {
 		const [first, ...rest] = commentPlace(
 			c,
 			input.guides?.find((g) => g.head === c.guideHead) ?? input.guide,
 			input.hunks,
 			input.changedSince,
+			input.pictures?.get(c.id),
 		);
 		lines.push("", `${i + 1}. [${c.id}] ${first}`, ...rest, ...c.text.split("\n").map((l) => `   ${l}`));
 	});
@@ -410,7 +473,7 @@ export function sendReviewComments(
 		agentId: string;
 		threadId: string;
 		commentIds?: readonly string[];
-		sendAsUser: (thread: Thread, text: string, messageId: string) => Promise<DeliveryOutcome>;
+		sendAsUser: (thread: Thread, text: string, messageId: string, images?: ImageRef[]) => Promise<DeliveryOutcome>;
 	},
 ): Promise<SendReviewCommentsResult> {
 	const target = resolveTarget(ctx.store, { role: "cli" }, input.agentId, input.threadId);
@@ -428,7 +491,8 @@ export function sendReviewComments(
 		const drafts = state.comments.filter((c) => !c.sentAt && (!wanted || wanted.has(c.id)));
 		// The general comment goes with a "Send all" only.
 		const summary = wanted ? "" : (state.summary?.trim() ?? "");
-		if (drafts.length === 0 && !summary) throw invalidParams("no draft review comments to send");
+		const images = wanted ? [] : (state.summaryImages ?? []);
+		if (drafts.length === 0 && !summary && images.length === 0) throw invalidParams("no draft review comments to send");
 		const { thread, agent } = target;
 		const live = thread.state !== "archived";
 		const to: ArtifactCommentTarget = { threadId: thread.id, agentId: agent.id };
@@ -454,9 +518,12 @@ export function sendReviewComments(
 			changedSince,
 			fallback: !live,
 			summary,
+			images: images.length,
+			pictures: picturesOf(target, drafts, guide, guides),
 		});
 		const messageId = `review-comments-${thread.id}-${randomUUID()}`;
-		const delivery = await input.sendAsUser(recipient, text, messageId);
+		const attached = [...images, ...drafts.flatMap((c) => (c.crop ? [c.crop] : []))];
+		const delivery = await input.sendAsUser(recipient, text, messageId, attached);
 		const sentAt = new Date().toISOString();
 		const ids = new Set(drafts.map((c) => c.id));
 		const sent: ReviewComment[] = [];
@@ -471,6 +538,7 @@ export function sendReviewComments(
 			updatedAt: sentAt,
 		};
 		if (summary) delete next.summary;
+		if (images.length > 0) delete next.summaryImages;
 		writeState(target.drive, next);
 		ctx.publish({ type: "review.changed", agentId: agent.id, threadId: thread.id, head, change: "state" });
 		return { reviewSent: sent, to, delivery, messageId };
@@ -547,6 +615,7 @@ export function reviewFollowUpMessage(input: {
 	guide?: ReviewGuide;
 	guides?: readonly ReviewGuide[];
 	hunks: Map<string, DiffHunk>;
+	picture?: PicturePlace;
 }): string {
 	const c = input.comment;
 	const ofComment = input.guides?.find((g) => g.head === c.guideHead);
@@ -557,7 +626,7 @@ export function reviewFollowUpMessage(input: {
 	const lines = [
 		`[helm] The user followed up on their review comment [${c.id}] on the branch \`${input.branch}\` (${reviewLink(input.thread.id)}, head ${input.head.slice(0, 7)}).`,
 		"",
-		...commentPlace(c, ofComment ?? input.guide, input.hunks),
+		...commentPlace({ ...c, crop: undefined }, ofComment ?? input.guide, input.hunks, undefined, input.picture),
 		...(ofComment?.revision !== undefined && c.guideHead !== input.guide?.head
 			? ["", `(The comment was made on version ${ofComment.revision} of the review.)`]
 			: []),
@@ -601,7 +670,7 @@ export function sendReviewFollowUp(
 		text: string;
 		guideHead?: string;
 		conn: ConnectionInfo;
-		sendAsUser: (thread: Thread, text: string, messageId: string) => Promise<DeliveryOutcome>;
+		sendAsUser: (thread: Thread, text: string, messageId: string, images?: ImageRef[]) => Promise<DeliveryOutcome>;
 	},
 ): Promise<ReviewFollowUpResult> {
 	const text = input.text.trim();
@@ -630,6 +699,7 @@ export function sendReviewFollowUp(
 		});
 		const guides = listGuides(target.drive, thread.id);
 		const { guide } = servedGuide(target, review, () => new Date(), { guides });
+		const picture = picturesOf(target, [draft], guide, guides).get(draft.id);
 		const message = reviewFollowUpMessage({
 			guides,
 			thread,
@@ -638,6 +708,7 @@ export function sendReviewFollowUp(
 			comment: draft,
 			guide,
 			hunks: diffHunks(review),
+			...(picture ? { picture } : {}),
 		});
 		const messageId = `review-follow-up-${thread.id}-${randomUUID()}`;
 		const delivery = await input.sendAsUser(live, message, messageId);
@@ -663,12 +734,13 @@ export function reviewAskMessage(input: {
 	comment: ReviewComment;
 	guide?: ReviewGuide;
 	hunks: Map<string, DiffHunk>;
+	picture?: PicturePlace;
 }): string {
 	const c = input.comment;
 	return [
 		`[helm] The user asked a question on the review of the branch \`${input.branch}\` (${reviewLink(input.thread.id)}, head ${input.head.slice(0, 7)}).`,
 		"",
-		...commentPlace(c, input.guide, input.hunks),
+		...commentPlace(c, input.guide, input.hunks, undefined, input.picture),
 		"",
 		"The question:",
 		"",
@@ -693,7 +765,7 @@ export function sendReviewQuestion(
 		head?: string;
 		conn: ConnectionInfo;
 		apply: (state: ReviewState, guide: ReviewGuide, hunkIds: ReadonlySet<string>, at: Date) => ReviewState;
-		sendAsUser: (thread: Thread, text: string, messageId: string) => Promise<DeliveryOutcome>;
+		sendAsUser: (thread: Thread, text: string, messageId: string, images?: ImageRef[]) => Promise<DeliveryOutcome>;
 	},
 ): Promise<ReviewAskResult> {
 	const target = resolveTarget(ctx.store, input.conn, input.agentId, input.threadId);
@@ -721,9 +793,18 @@ export function sendReviewQuestion(
 		if (!draft) throw invalidParams(`review comment ${input.comment.id} was not stored`);
 		const sentAt = now.toISOString();
 		const comment: ReviewComment = { ...draft, sentAt, asked: true };
-		const message = reviewAskMessage({ thread, branch: target.worktree.branch, head, comment, guide, hunks });
+		const picture = picturesOf(target, [comment], guide, guides).get(comment.id);
+		const message = reviewAskMessage({
+			thread,
+			branch: target.worktree.branch,
+			head,
+			comment,
+			guide,
+			hunks,
+			...(picture ? { picture } : {}),
+		});
 		const messageId = `review-ask-${thread.id}-${randomUUID()}`;
-		const delivery = await input.sendAsUser(live, message, messageId);
+		const delivery = await input.sendAsUser(live, message, messageId, comment.crop ? [comment.crop] : []);
 		const next: ReviewState = {
 			...applied,
 			comments: applied.comments.map((c) => (c.id === comment.id ? comment : c)),

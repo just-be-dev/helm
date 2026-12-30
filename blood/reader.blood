@@ -158,6 +158,10 @@ fn Reader.keep(mut r: Reader, field: Field, move a: helm.view.Area) {
     r.areas.push((field, a))
 }
 
+/// Whether a key asked `field` to paste, and that it is done.
+pub fn Reader.pastes(r: Reader, field: Field) -> bool { r.areas.any { x => x.0 == field && x.1.clip == .Paste } }
+pub fn Reader.pasted(mut r: Reader, field: Field) { for i in 0..r.areas.len() { if r.areas[i].0 == field { r.areas[i].1.clip = .None } } }
+
 /// The copy or paste a field asked for, on the window `host`. The fields whose text it changed.
 pub fn Reader.clipboard(mut r: Reader, host: u64) -> Vec<(Field, str)> needs { ui.WindowHost } {
     let out: Vec<(Field, str)> = []

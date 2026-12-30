@@ -1965,6 +1965,16 @@ older head is marked stale: ask the thread to update it.
 **Commenting.** Comment on a group, a hunk or a line range. Drafts collect in the panel. A
 question gets an answer from the thread (`review_reply`).
 
+A screenshot in a guide takes comments too, as an image artifact does. A click enlarges it, with
+its comments beside it; there a click marks a point and a drag a region. The numbered marks also
+show on the small picture, with their comments under it. The thread gets the place in words and
+the part of the picture cut out. A later version shows the mark only while its picture is the same.
+
+The field for the whole review takes images: paste with **⌘V** (dropping files there is not
+supported). They wait under the field as thumbnails, are kept as a draft, and go with **Send**,
+**Request changes** or **Approve**, with or without words. An approval with an image goes to the
+agent, so nothing merges before it has looked.
+
 **Verdict.** **Approve** answers the merge question; your agent then merges, as with any approved
 merge (Helm has no Merge button). **Request changes** sends your drafts to the thread as one
 message; the review stays open where you were ("Changes requested · board-3 working…"), and you

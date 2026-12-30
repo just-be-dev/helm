@@ -553,7 +553,10 @@ export function registerArtifactHandlers(
 			comment: params.comment,
 			...(params.head !== undefined ? { head: params.head } : {}),
 			conn: h.conn,
-			apply: (state, guide, hunkIds, at) => applyChanges(state, { comment: params.comment }, guide, hunkIds, at),
+			apply: (state, guide, hunkIds, at) =>
+				applyChanges(state, { comment: params.comment }, guide, hunkIds, at, (raw) =>
+					storeImages(ctx.paths.attachments, raw, ctx.config().attachments),
+				),
 			sendAsUser: send.sendAsUser,
 		}),
 	);

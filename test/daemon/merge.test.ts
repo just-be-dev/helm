@@ -13,6 +13,7 @@ import { reviewPlugin } from "../../src/daemon/review/index.ts";
 import { FakePiWorld } from "../../src/pi-child/fake.ts";
 import type { MergeOffer } from "../../src/protocol/merge.ts";
 import type { DigestItem } from "../../src/protocol/model.ts";
+import { png } from "../fixtures/images.ts";
 import { git as gitIn, makeRepo, tempHome, waitFor } from "../helpers.ts";
 import { boot, type Harness, startThread } from "../supervisor/harness.ts";
 
@@ -569,8 +570,9 @@ describe("merge on pick", () => {
 			assert.equal(git("log", "-1", "--format=%P", "main").split(" ")[1], head);
 		});
 
-		it("with a comment, or without the commit, goes to the agent", async () => {
-			for (const more of [{ summary: "Squash it" }, { mergeCommit: undefined }]) {
+		it("with a comment, also only an image, or without the commit, goes to the agent", async () => {
+			const shot = { mimeType: "image/png", data: png(4, 4).toString("base64") };
+			for (const more of [{ summary: "Squash it" }, { summaryImages: [shot] }, { mergeCommit: undefined }]) {
 				const { head, thread, id } = await reviewed();
 				const before = snapshot();
 				await approve(thread.id, head, { override: true, ...more });
@@ -579,6 +581,8 @@ describe("merge on pick", () => {
 				assert.deepEqual(snapshot(), before);
 			}
 			assert.equal(h.eventsOf("merge.changed").length, 0);
+			const got = h.world.children.flatMap((c) => c.received).filter((r) => r.images?.length === 1);
+			assert.deepEqual(got[0]?.images, [{ type: "image", ...shot }]);
 		});
 
 		it("with a comment not sent yet goes to the agent", async () => {

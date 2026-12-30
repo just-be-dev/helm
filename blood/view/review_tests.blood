@@ -300,3 +300,27 @@ test "the guide's screenshots open over the window, and have a menu" {
         assert r.app.a.images.open is .Some(o) && o.title.ends_with(" · 1280×800")
     }
 }
+
+test "a drag on an enlarged screenshot of a review is a comment on that region, and Escape drops only the comment" {
+    provide { std.sys.Host } {
+        let r = helm.view.rig.open("review-shots")?
+        r.load("sample/shot.svg", 1280, 800)
+        let at = r.at("shot")
+        r.click(at.x + 20.0, at.y + 20.0)
+        assert r.app.a.images.open is .Some(o) && o.shot.is_some()
+        r.send(.Down { x: 300.0, y: 400.0 })
+        r.send(.Move { x: 420.0, y: 480.0 })
+        r.send(.Up { x: 420.0, y: 480.0 })
+        assert r.review().composer is .Some(c) && c.anchor.image is .Some(m) && m.src == "before/checkout-dark.png" && m.r#region.is_some()
+        r.send(.Commit { text: "Tighter" })
+        r.key(.Escape, ui.Mods {})
+        assert r.review().composer.is_none() && r.app.a.images.open.is_some()
+        r.click(500.0, 420.0)
+        assert r.review().composer is .Some(c) && c.anchor.image is .Some(m) && m.point.is_some()
+        r.send(.Commit { text: "Why here?" })
+        r.key(.Enter, ui.Mods { cmd: true })
+        assert r.review().composer.is_none() && asked(r, "review.setState").contains("Why here?")
+        r.key(.Escape, ui.Mods {})
+        assert r.app.a.images.open.is_none() && r.app.a.review.is_some()
+    }
+}

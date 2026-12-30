@@ -294,6 +294,7 @@ fn review_foot(s: helm.App, mut v: ui.View<helm.Msg>, r: helm.review.Review, w: 
             let open = r.summary_focused || !r.summary.is_empty()
             let look = AreaLook { label: "Comment on the whole review", hint: helm.review.say.SUMMARY_PLACEHOLDER, w: inner, min: if open { 3 } else { 1 }, max: if open { 8 } else { 1 }, send: .CmdReturn }
             text_area(mut v, field_key(.ReviewSummary), s.reader.area(.ReviewSummary, r.summary), look, |move m| .Reader(.Typed(.ReviewSummary, m)))
+            review_images(s, mut v, r, inner)
         }
         if k.send is .Some((count, label)) {
             v.row("drafts", ui.Box { w: .Fixed(inner), align: .Center, gap: 8.0 }) { mut v =>

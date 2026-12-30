@@ -68,6 +68,8 @@ pub fn parse_link(link: str) -> Option<str> {
     pub asking: bool = false
     /// Why the last Ask failed (shown in the composer; the text stays).
     pub error: Option<str> = .None
+    /// What a new mark on a screenshot points at, as a PNG (`helm.review.shot.cut`).
+    pub crop: Option<Vec<u8>> = .None
 }
 
 /// The user's follow-up on a sent comment the thread answered, written in its card.
@@ -99,14 +101,15 @@ pub fn parse_link(link: str) -> Option<str> {
     State
     SetState
     /// The general comment, before the drafts are sent (`then_send`) or by itself.
-    Summary { then_send: bool }
+    /// `images`: the keys of the pasted images it carries.
+    Summary { then_send: bool, images: Vec<u64> }
     /// The question of the comment with this id.
     Ask(str)
     /// The follow-up on this comment, as it was before.
     FollowUp(helm.protocol.ReviewComment)
     /// The drafts, with the general comment or without one.
     Send { general: bool }
-    Verdict(str)
+    Verdict { kind: str, images: Vec<u64> }
     AskGuide
 }
 
@@ -140,7 +143,11 @@ pub struct Review {
     pub summary_dirty: bool = false
     /// The caret is in the general comment.
     pub summary_focused: bool = false
+    /// Images pasted into the general comment that helmd has not kept yet. The kept ones are `ReviewState.summary_images`.
+    pub pasted: helm.attach.Attachments = helm.attach.Attachments {}
     pub follow_up: Option<FollowUp> = .None
+    /// The comment on a screenshot whose pin was pressed.
+    pub pin: Option<str> = .None
     /// The thread is archived or gone (from the agent's thread list, or helmd refused a follow-up): the
     /// cards say so instead of offering "Follow up".
     pub thread_closed: Option<str> = .None
@@ -349,6 +356,7 @@ fn Review.place_for(r: Review, old: helm.review.find.Step, hunks: Vec<str>) -> h
     @std.Json(omit_empty: true) reviewed: Option<Marks> = .None
     @std.Json(omit_empty: true) unreviewed: Option<Marks> = .None
     @std.Json(omit_empty: true) summary: Option<str> = .None
+    @std.Json(omit_empty: true) summary_images: Option<Vec<ImageOut>> = .None
     @std.Json(omit_empty: true) comment: Option<CommentOut> = .None
     @std.Json(omit_empty: true) comment_id: str = ""
     @std.Json(omit_empty: true) text: str = ""
@@ -360,8 +368,16 @@ fn Review.place_for(r: Review, old: helm.review.find.Step, hunks: Vec<str>) -> h
     @std.Json(omit_empty: true) item_id: Option<str> = .None
     @std.Json(omit_empty: true) merge_commit: Option<str> = .None
 }
+/// An image of the general comment: a new one with its bytes (`data`), or one helmd has, by its `id`.
+@derive(std.Json) struct ImageOut {
+    @std.Json(rename_all: "camelCase") mime_type: str
+    @std.Json(omit_empty: true) data: Option<str> = .None
+    @std.Json(omit_empty: true) id: Option<str> = .None
+    @std.Json(omit_empty: true) bytes: Option<u64> = .None
+    @std.Json(omit_empty: true) name: Option<str> = .None
+}
 @derive(std.Json) struct Marks { groups: Vec<str>, hunks: Vec<str> }
-@derive(std.Json) struct CommentOut { id: str, anchor: AnchorOut, text: str }
+@derive(std.Json) struct CommentOut { id: str, anchor: AnchorOut, text: str, @std.Json(omit_empty: true) crop: Option<helm.attach.Upload> = .None }
 @derive(std.Json) struct Collapse { @std.Json(rename: "commentId") id: str, collapsed: bool }
 @derive(std.Json) struct AnchorOut {
     @std.Json(rename_all: "camelCase", omit_empty: true) group_id: Option<str> = .None
@@ -369,12 +385,16 @@ fn Review.place_for(r: Review, old: helm.review.find.Step, hunks: Vec<str>) -> h
     @std.Json(omit_empty: true) start_line: Option<u32> = .None
     @std.Json(omit_empty: true) end_line: Option<u32> = .None
     @std.Json(omit_empty: true) side: Option<str> = .None
+    @std.Json(omit_empty: true) image: Option<helm.review.shot.Out> = .None
 }
 
-fn comment_out(id: str, a: helm.protocol.ReviewAnchor, text: str) -> CommentOut {
+fn comment_out(id: str, a: helm.protocol.ReviewAnchor, text: str, crop: Option<Vec<u8>>) -> CommentOut {
+    let image: Option<helm.review.shot.Out> = if a.image is .Some(m) { .Some(helm.review.shot.wire(m)) } else { .None }
+    let cut: Option<helm.attach.Upload> = if a.image is .Some(m) && crop is .Some(png) { .Some(helm.picture.upload(png, if m.r#region.is_some() { "region.png" } else { "point.png" })) } else { .None }
     CommentOut {
+        crop: cut
         id: id.clone(), text: text.clone()
-        anchor: AnchorOut { group_id: a.group_id.clone(), hunk_id: a.hunk_id.clone(), start_line: a.start_line, end_line: a.end_line, side: a.side.clone() }
+        anchor: AnchorOut { group_id: a.group_id.clone(), hunk_id: a.hunk_id.clone(), start_line: a.start_line, end_line: a.end_line, side: a.side.clone(), image }
     }
 }
 
@@ -400,9 +420,10 @@ pub fn Review.answered(mut r: Review, why: For, reply: Result<str, helm.request.
         }
         .State => { if (try std.json.decode<helm.protocol.ReviewStateResult>(json)) is .Ok(x) { r.set_state(x.state) } }
         .SetState => { let _ = r.state_set(json) }
-        .Summary { then_send } => {
-            r.busy = false
-            r.state_set(json)
+        .Summary { then_send, images } => {
+            if then_send { r.busy = false }
+            r.kept(images)
+            let _ = r.state_set(json)
             if then_send { r.send_drafts() }
         }
         .Ask(id) => r.asked(id, json)
@@ -412,8 +433,9 @@ pub fn Review.answered(mut r: Review, why: For, reply: Result<str, helm.request.
             if r.follow_up is .Some(f) && f.id == before.id { r.follow_up = .None }
         }
         .Send { general } => r.sent(json, general)
-        .Verdict(kind) => {
+        .Verdict { kind, images } => {
             r.busy = false
+            r.kept(images)
             let res = r.state_set(json)
             r.summary_focused = false
             r.sync_summary()
@@ -434,7 +456,7 @@ fn Review.failed(mut r: Review, why: For, message: str) {
         .Show(_) => { if r.got.is_none() { r.error = .Some(message.clone()); return } }
         .Newer | .State => return
         .Hunks(want) => { for h in want { r.loading.remove(h) } }
-        .Summary { .. } | .Verdict(_) => {
+        .Summary { .. } | .Verdict { .. } => {
             // Its text was not saved.
             r.busy = false
             r.summary_dirty = r.got is .Some(g) && r.summary_text() != (g.state.summary ?? "").trim()
@@ -790,7 +812,9 @@ pub fn Review.comments_on(r: Review, at: helm.protocol.ReviewAnchor -> bool) -> 
 pub fn Review.earlier_comments(r: Review) -> Vec<helm.protocol.ReviewComment> { if r.got is .Some(g) { g.state.comments.filter { c => r.earlier(c) } } else { [] } }
 
 /// Whether an anchor is a group itself, or a hunk as a whole.
-pub fn on_group(a: helm.protocol.ReviewAnchor, id: str) -> bool { a.group_id is .Some(g) && g == id && a.hunk_id.is_none() }
+pub fn on_group(a: helm.protocol.ReviewAnchor, id: str) -> bool { a.group_id is .Some(g) && g == id && a.hunk_id.is_none() && a.image.is_none() }
+/// Whether it is on one of the pictures `srcs` in the words of the group `section` (none: the overview).
+pub fn on_shots(a: helm.protocol.ReviewAnchor, srcs: Vec<str>, section: Option<str>) -> bool { a.image is .Some(m) && a.group_id == section && srcs.contains(m.src) }
 pub fn on_hunk(a: helm.protocol.ReviewAnchor, id: str) -> bool { in_hunk(a, id) && a.start_line.is_none() }
 fn in_hunk(a: helm.protocol.ReviewAnchor, id: str) -> bool { a.hunk_id is .Some(h) && h == id }
 
@@ -822,11 +846,11 @@ pub fn Review.edit_comment(mut r: Review, id: str) {
 }
 
 /// The composer's comment, when it says something and is not on its way: its id, where and what.
-fn Review.composed(mut r: Review, now: i64) -> Option<(str, helm.protocol.ReviewAnchor, str)> {
+fn Review.composed(mut r: Review, now: i64) -> Option<(str, helm.protocol.ReviewAnchor, str, Option<Vec<u8>>)> {
     let .Some(c) = r.composer.clone() else { return .None }
     if c.text.trim().is_empty() || c.asking { return .None }
     r.made += 1
-    .Some((c.editing ?? helm.request.new_id(now, r.made), c.anchor.clone(), c.text.trim()))
+    .Some((c.editing ?? helm.request.new_id(now, r.made), c.anchor.clone(), c.text.trim(), c.crop.clone()))
 }
 
 /// The version comments made now belong to.
@@ -834,14 +858,14 @@ fn Review.guide_head(r: Review) -> Option<str> { if r.got is .Some(g) && g.guide
 
 /// Save the composer as a draft (new, or the edited one's new text).
 pub fn Review.compose_submit(mut r: Review, now: i64) {
-    let .Some((id, anchor, text)) = r.composed(now) else { return }
+    let .Some((id, anchor, text, crop)) = r.composed(now) else { return }
     r.composer = .None
     r.selection = .None
     let old = r.comment(id)
     r.put_comment(if old is .Some(c) { helm.protocol.ReviewComment { text: text.clone(), ..c } } else {
         helm.protocol.ReviewComment { id: id.clone(), anchor: anchor.clone(), text: text.clone(), created_at: helm.time.format_iso_ms(now), guide_head: r.guide_head() }
     }, true)
-    r.call("review.setState", Params { comment: .Some(comment_out(id, anchor, text)), ..r.params() }, .SetState)
+    r.call("review.setState", Params { comment: .Some(comment_out(id, anchor, text, crop)), ..r.params() }, .SetState)
 }
 
 /// "Ask": send the composer's comment (new, or the draft being edited) to the thread now as a question
@@ -850,10 +874,10 @@ pub fn Review.compose_submit(mut r: Review, now: i64) {
 /// the text, with the reason. `thread_state`: the thread's, when its agent's list is loaded.
 pub fn Review.compose_ask(mut r: Review, thread_state: Option<str>, now: i64) {
     let closed = r.closed(thread_state)
-    let .Some((id, anchor, text)) = r.composed(now) else { return }
+    let .Some((id, anchor, text, crop)) = r.composed(now) else { return }
     let .Some(c) = r.composer.take() else { return }
     r.composer = .Some(Composer { asking: closed.is_none(), error: closed.clone(), ..c })
-    if closed.is_none() { r.call("review.ask", Params { comment: .Some(comment_out(id, anchor, text)), ..r.params() }, .Ask(id)) }
+    if closed.is_none() { r.call("review.ask", Params { comment: .Some(comment_out(id, anchor, text, crop)), ..r.params() }, .Ask(id)) }
 }
 
 @derive(std.Json) struct AskResult { comment: helm.protocol.ReviewComment = helm.protocol.ReviewComment {} }
@@ -931,14 +955,62 @@ fn Review.sync_summary(mut r: Review) { if !r.summary_dirty && !r.summary_focuse
 pub fn Review.save_summary(mut r: Review) { let _ = r.save_summary_for(false) }
 
 fn Review.save_summary_for(mut r: Review, then_send: bool) -> bool {
-    if !r.summary_dirty || r.older().is_some() { return false }
-    r.summary_dirty = false
-    r.call("review.setState", Params { summary: .Some(r.summary_text()), ..r.params() }, .Summary { then_send })
+    if (!r.summary_dirty && r.pasted.items.is_empty()) || r.older().is_some() { return false }
+    r.put_summary(then_send)
     true
 }
 
+/// Saves the general comment, its words and all its images.
+fn Review.put_summary(mut r: Review, then_send: bool) {
+    r.summary_dirty = false
+    let params = Params { summary: .Some(r.summary_text()), summary_images: .Some(r.images_out()), ..r.params() }
+    r.call("review.setState", params, .Summary { then_send, images: r.pasted_keys() })
+}
+
+/// The general comment's images that helmd keeps.
+pub fn Review.kept_images(r: Review) -> Vec<helm.protocol.ImageRef> { if r.got is .Some(g) { g.state.summary_images.clone() } else { [] } }
+
+fn Review.pasted_keys(r: Review) -> Vec<u64> { [i.key for i in r.pasted.items] }
+
+/// All its images, as `review.setState` takes them: those helmd has by id, the new ones whole.
+fn Review.images_out(r: Review) -> Vec<ImageOut> {
+    let out = [ImageOut { mime_type: i.mime_type.clone(), id: .Some(i.id.clone()), bytes: .Some(i.bytes), name: i.name.clone() } for i in r.kept_images()]
+    for i in helm.attach.uploads(r.pasted.items) { out.push(ImageOut { mime_type: i.mime_type.clone(), data: .Some(i.data.clone()), name: .Some(i.name.clone()) }) }
+    out
+}
+
+/// helmd has these pasted images now: its state shows them.
+fn Review.kept(mut r: Review, keys: Vec<u64>) { r.pasted.items.retain { i => !keys.contains(i.key) } }
+
+/// An image pasted into the general comment: kept as a draft at once, as the words are when the caret leaves.
+pub fn Review.paste_image(mut r: Review, name: str, move bytes: Vec<u8>) {
+    if r.got.is_none() || r.busy || r.older().is_some() { return }
+    let kept = r.kept_images()
+    r.pasted.beside = kept.len()
+    r.pasted.beside_bytes = kept.fold(0u64, { n, i => n + i.bytes })
+    if r.pasted.add(name, bytes) { r.put_summary(false) }
+}
+
+/// Takes the general comment's image at `at` away, the kept ones first and then the pasted ones.
+pub fn Review.remove_image(mut r: Review, at: u64) {
+    if r.busy || r.older().is_some() { return }
+    let .Some(g) = std.mem.take(mut r.got) else { return }
+    let n = g.state.summary_images.len()
+    if at < n { let _ = g.state.summary_images.remove(at) ?? helm.protocol.ImageRef {} }
+    r.got = .Some(g)
+    if at >= n {
+        if at - n >= r.pasted.items.len() { return }
+        r.pasted.remove(r.pasted.items[at - n].key)
+    }
+    r.pasted.error = .None
+    r.put_summary(false)
+}
+
+/// Whether the general comment says anything: words, or an image without any.
+pub fn Review.has_summary(r: Review) -> bool { !r.summary_text().is_empty() || !r.pasted.items.is_empty() || !r.kept_images().is_empty() }
+
 /// What "Send" sends: the line drafts, plus one for a general comment.
-pub fn Review.send_count(r: Review) -> u64 { r.drafts().len() + (if r.summary_text().is_empty() { 0 } else { 1 }) }
+pub fn Review.send_count(r: Review) -> u64 { r.drafts().len() + (if r.has_summary() { 1 } else { 0 }) }
 
 /// "Send n comments": the drafts and the general comment to the crew thread, as one message.
 pub fn Review.send_comments(mut r: Review) {
@@ -951,7 +1023,7 @@ pub fn Review.send_comments(mut r: Review) {
 
 fn Review.send_drafts(mut r: Review) {
     let .Some(g) = r.got else { return }
-    let general = helm.text.said(g.state.summary).is_some()
+    let general = helm.text.said(g.state.summary).is_some() || !g.state.summary_images.is_empty()
     if r.drafts().is_empty() && !general { return }
     let request = helm.call.of("artifact.sendComments", SendParams { agent_id: g.agent_id.clone(), id: r.thread_id.clone(), review: true })
     r.busy = true
@@ -967,6 +1039,7 @@ fn Review.sent(mut r: Review, json: str, general: bool) {
     if general {
         let .Some(g) = std.mem.take(mut r.got) else { return }
         g.state.summary = .None
+        g.state.summary_images = []
         r.got = .Some(g)
         if !r.summary_dirty { r.summary = "" }
     }
@@ -996,7 +1069,7 @@ pub fn Review.verdict_item(r: Review, agents: Vec<helm.protocol.AgentDigest>) ->
 pub fn Review.merges(r: Review, agents: Vec<helm.protocol.AgentDigest>) -> Option<helm.protocol.DigestMerge> {
     let m = r.verdict_item(agents)?.1.merge?
     let shown = r.got is .Some(g) && g.head == m.commit && g.stale is .None
-    if shown && m.state is .None && r.drafts().is_empty() && r.summary_text().trim().is_empty() { .Some(m) } else { .None }
+    if shown && m.state is .None && r.drafts().is_empty() && !r.has_summary() { .Some(m) } else { .None }
 }
 
 /// Approve: held back once while high-risk groups are unreviewed ("Approve anyway" then).
@@ -1016,6 +1089,7 @@ fn Review.give(mut r: Review, kind: str, overrides: bool, agents: Vec<helm.proto
     let params = Params { verdict: kind.clone(), overrides: if overrides { .Some(true) } else { .None }, ..r.params() }
     // The general comment goes with the verdict as its summary body.
     if r.summary_dirty { params.summary = .Some(r.summary_text()); r.summary_dirty = false }
+    if !r.pasted.items.is_empty() { params.summary_images = .Some(r.images_out()) }
     // Only the open item the footer shows is answered; a closed one is left out, and helmd sends the
     // verdict to the thread instead.
     if r.verdict_item(agents) is .Some(found) && r.item_id == .Some(found.1.id.clone()) { params.item_id = r.item_id.clone() }
@@ -1024,7 +1098,7 @@ fn Review.give(mut r: Review, kind: str, overrides: bool, agents: Vec<helm.proto
         params.merge_commit = .Some(m.commit.clone())
         r.merging = .Some("Merging ${m.branch} into ${m.into}…")
     }
-    r.call("review.setState", params, .Verdict(kind.clone()))
+    r.call("review.setState", params, .Verdict { kind: kind.clone(), images: r.pasted_keys() })
 }
 
 // ---------------------------------------------------------------- a hunk's card
@@ -1120,6 +1194,9 @@ pub fn Review.card_height(r: Review, id: str) -> f32 {
     CommentLines
     /// "Comment" on a group or a hunk.
     Comment(helm.protocol.ReviewAnchor)
+    /// A place marked on a screenshot; its pin or its comment's place pressed.
+    MarkShot { on: helm.review.shot.Shot, at: helm.protocol.ArtifactImageMark }
+    Pin(str)
     Edit(str)
     Delete(str)
     /// Folds or unfolds a sent comment.
@@ -1148,12 +1225,17 @@ pub fn Review.card_height(r: Review, id: str) -> f32 {
     DismissOutcome
     /// The caret came into the general comment, or left it.
     Summary { focused: bool }
+    /// A picture or an image file pasted into the general comment, and × on its image at this place.
+    PasteImage(Vec<u8>)
+    Pasted(helm.attach.Drop)
+    RemoveImage(u64)
 }
 
 /// A call of the review of `thread`.
 @derive(Eq, Show) pub struct Tag { pub thread: str, pub why: For }
 
 pub fn on(mut a: helm.App, move msg: Msg) {
+    if msg is .Save | .Ask { helm.review.shot.cut(mut a) }
     let .Some(r) = a.review.take() else { return }
     let state = thread_state(a, r)
     let writes = false
@@ -1176,6 +1258,12 @@ pub fn on(mut a: helm.App, move msg: Msg) {
         .ClearLines => r.selection = .None
         .CommentLines => { r.compose_lines(); writes = true }
         .Comment(anchor) => { r.compose(anchor); writes = true }
+        .MarkShot { on, at } => { a.reader.drag = .None; r.mark_shot(on, at); writes = true }
+        .Pin(id) => {
+            r.pin = .Some(id.clone())
+            // From under the small picture, or a small pin: it opens.
+            if a.images.open is .None && helm.review.shot.open_at(a, r, id) is .Some(o) { a.peek.close(); a.images.open = .Some(o) }
+        }
         .Edit(id) => { r.edit_comment(id); writes = true }
         .Delete(id) => r.delete_comment(id)
         .Collapse { id, on } => r.collapse(id, on)
@@ -1198,6 +1286,16 @@ pub fn on(mut a: helm.App, move msg: Msg) {
         .Match(spot) => r.go_to_match(spot)
         .DismissOutcome => r.outcome = .None
         .Summary { focused } => { r.summary_focused = focused; if !focused { r.save_summary() } }
+        .PasteImage(bytes) => {
+            let n = r.kept_images().len() + r.pasted.items.len() + 1
+            r.paste_image(if n == 1 { "pasted image.png" } else { "pasted image $n.png" }, bytes)
+        }
+        .Pasted(d) => match move d {
+            .Image { name, bytes } => r.paste_image(name, bytes)
+            .Refused(why) => r.pasted.error = .Some(why)
+            .File(path) => r.pasted.error = .Some("$path is not an image")
+        }
+        .RemoveImage(at) => r.remove_image(at)
     }
     if writes && r.composer.is_some() { a.reader.focus = .Some(.ReviewComment) }
     a.review = .Some(r)

@@ -183,7 +183,7 @@ priv fn Desk.perform(mut d: Desk, mut a: helm.App, e: helm.Effect, work: helm.wo
         .Preview(path) => start(std.sys.Command { args: ["-a", "Preview", path.clone()], ..std.sys.command("/usr/bin/open") })
         .Play { sound, volume } => if a.sounds.allowed { start(helm.sound.player(sound, volume)) }
         .List(dir) => work.ask(.List(dir.clone()))
-        .ReadDrop(path) => work.ask(.ReadDrop(path.clone()))
+        .ReadDrop { path, review } => work.ask(.ReadDrop { path: path.clone(), review })
         .ReadOutput(path) => work.ask(.ReadOutput(path.clone()))
         .Snapshot { path, at, mark } => work.ask(.Snapshot { path: path.clone(), at, mark: mark.clone() })
         .Download { got, images } => d.heard.push(.Artifacts(.Saved(helm.download.save(got, images, "$home/Downloads"))))

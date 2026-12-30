@@ -351,8 +351,8 @@ pub fn Reply.failure(r: Reply) -> Option<helm.request.Failure> { helm.client.fai
     KeepPlace(Pane)
     /// Lists a directory for the path popup: `composer.Msg.Listed`.
     List(str)
-    /// Reads a dropped file: `composer.Msg.Dropped`.
-    ReadDrop(str)
+    /// Reads a dropped or pasted file: `composer.Msg.Dropped`, or `review.Msg.Pasted` for the review on screen.
+    ReadDrop { path: str, review: bool }
     /// Reads an output file for the panel: `artifacts.Msg.Read`.
     ReadOutput(str)
     /// Saves the version in the panel to ~/Downloads, with its images or as it is: `artifacts.Msg.Saved`.

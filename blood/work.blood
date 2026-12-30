@@ -5,8 +5,8 @@ namespace helm.work
 pub enum Job {
     /// `composer.Msg.Listed`
     List(str)
-    /// `composer.Msg.Dropped`
-    ReadDrop(str)
+    /// `composer.Msg.Dropped`, or `review.Msg.Pasted`
+    ReadDrop { path: str, review: bool }
     /// `artifacts.Msg.Read`
     ReadOutput(str)
     /// `video.Msg.Snapped`
@@ -87,7 +87,10 @@ pub fn Wire.run(w: Wire, at: Setting) needs { std.sys.Fs, std.sys.Process, std.s
 fn perform(job: Job, at: Setting) -> helm.Msg needs { std.sys.Fs, std.sys.Process, std.sys.Clock, helm.mac.Frames } {
     match job {
         .List(dir) => .Composer(.Listed { dir: dir.clone(), entries: helm.paths.read(dir) })
-        .ReadDrop(path) => .Composer(.Dropped(helm.attach.read_drop(path, at.temp)))
+        .ReadDrop { path, review } => {
+            let d = helm.attach.read_drop(path, at.temp)
+            if review { .Review(.Pasted(d)) } else { .Composer(.Dropped(d)) }
+        }
         .ReadOutput(path) => .Artifacts(.Read { path: path.clone(), text: helm.artifacts.read_text(path) })
         .Snapshot { path, at, mark } => .Video(.Snapped { mark: mark.clone(), png: helm.video.snapshot(path, at, mark) })
         .Open { start, terminal } => {

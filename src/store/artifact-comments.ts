@@ -207,15 +207,26 @@ function checkImageMark(
 ): ArtifactImageMark {
 	const v = artifact.versions.find((x) => x.version === version);
 	if (v?.kind !== "image") throw invalidParams("comment.image goes only on an image version");
-	if (typeof value !== "object" || value === null) throw invalidParams("comment.image must be an object");
+	const out: ArtifactImageMark = checkImagePlace(value, "comment.image");
+	const { crop } = value as { crop?: unknown };
+	if (crop !== undefined && crop !== null) {
+		if (!storeCrop) throw invalidParams("comment.image.crop cannot be stored here");
+		out.crop = storeCrop(crop);
+	}
+	return out;
+}
+
+/** Check a place on an image: a point or a region in pixels inside the stated size. */
+export function checkImagePlace(value: unknown, what: string): Omit<ArtifactImageMark, "crop"> {
+	if (typeof value !== "object" || value === null) throw invalidParams(`${what} must be an object`);
 	const m = value as Record<string, unknown>;
 	if (!pixel(m.width) || !pixel(m.height) || m.width < 1 || m.height < 1)
-		throw invalidParams("comment.image.width and height must be the image's size in pixels");
-	const out: ArtifactImageMark = { width: m.width, height: m.height };
+		throw invalidParams(`${what}.width and height must be the image's size in pixels`);
+	const out: Omit<ArtifactImageMark, "crop"> = { width: m.width, height: m.height };
 	if (m.point !== undefined && m.point !== null) {
 		const r = m.point as Record<string, unknown>;
 		if (!pixel(r.x) || !pixel(r.y) || r.x > m.width || r.y > m.height)
-			throw invalidParams("comment.image.point must be x, y in pixels inside the image");
+			throw invalidParams(`${what}.point must be x, y in pixels inside the image`);
 		out.point = { x: r.x, y: r.y };
 	}
 	if (m.region !== undefined && m.region !== null) {
@@ -228,12 +239,8 @@ function checkImageMark(
 			r.x + r.w > m.width + 0.5 ||
 			r.y + r.h > m.height + 0.5
 		)
-			throw invalidParams("comment.image.region must be x, y, w, h in pixels inside the image");
+			throw invalidParams(`${what}.region must be x, y, w, h in pixels inside the image`);
 		out.region = { x: r.x, y: r.y, w: r.w, h: r.h };
-	}
-	if (m.crop !== undefined && m.crop !== null) {
-		if (!storeCrop) throw invalidParams("comment.image.crop cannot be stored here");
-		out.crop = storeCrop(m.crop);
 	}
 	return out;
 }
