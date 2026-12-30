@@ -14,6 +14,7 @@
 
 import * as Schema from "effect/Schema";
 import { MutableStruct } from "./schema.ts";
+import { formatHhmm, formatLocalTime } from "./time.ts";
 
 /** Time ranges `usage.summary` accepts. Days are helmd's local days; `today` starts at local midnight. */
 export const USAGE_RANGES = ["today", "7d", "30d", "all"] as const;
@@ -390,15 +391,6 @@ export function formatExtraUsage(x: ExtraUsage): string {
 	return `${used} of ${money(x.limitUsd)} this month${x.limitReached ? ", limit reached" : ""}`;
 }
 
-/** "Dec 22 18:44", local time. */
-export function formatLocalTime(iso: string): string {
-	const d = new Date(iso);
-	if (Number.isNaN(d.getTime())) return iso;
-	const two = (n: number): string => String(n).padStart(2, "0");
-	const month = d.toLocaleString("en-US", { month: "short" });
-	return `${month} ${d.getDate()} ${two(d.getHours())}:${two(d.getMinutes())}`;
-}
-
 /** A summary's extra-usage section, apart from the API-equivalent dollars. Empty without a recorded login. */
 function extraUsageLines(s: UsageSummaryResult): string[] {
 	const logins = s.extraUsage ?? [];
@@ -470,9 +462,11 @@ export function formatUsageSummary(s: UsageSummaryResult, options: UsageTextOpti
 		const points = s.trend.length > 31 ? s.trend.slice(-31) : s.trend;
 		if (points.length < s.trend.length) lines.push(`  (last ${points.length} of ${s.trend.length} days)`);
 		for (const p of points) {
-			const label = s.trendUnit === "hour" ? `${p.start.slice(11)}:00` : p.start.slice(5);
+			const label = s.trendUnit === "hour" ? formatHhmm(`${p.start.slice(11)}:00`) : p.start.slice(5);
 			const bar = max > 0 ? "█".repeat(Math.round((p.costUsd / max) * 30)) : "";
-			lines.push(`  ${padEnd(label, 6)} ${padStart(p.costUsd > 0 ? formatUsd(p.costUsd) : "·", 9)}  ${bar}`);
+			lines.push(
+				`  ${s.trendUnit === "hour" ? padStart(label, 8) : padEnd(label, 6)} ${padStart(p.costUsd > 0 ? formatUsd(p.costUsd) : "·", 9)}  ${bar}`,
+			);
 		}
 	}
 	const agents = s.byAgent.slice(0, options.agents ?? 5);

@@ -25,10 +25,10 @@ import {
 	COMPUTER_DENY,
 	COMPUTER_LEASE_MINUTES,
 	COMPUTER_SERVER,
-	CUA_DRIVER_INSTALL_COMMAND,
-	CUA_DRIVER_VERSION,
 	type ComputerAcquireResult,
 	type ComputerChange,
+	CUA_DRIVER_INSTALL_COMMAND,
+	CUA_DRIVER_VERSION,
 	type CuaDriverStatus,
 	computerMcpServer,
 	cuaDriverGrantCommand,
@@ -38,6 +38,7 @@ import {
 import { forbidden, invalidParams, invalidState, notFound } from "../../protocol/errors.ts";
 import type { NeedsYouAnswerResult } from "../../protocol/methods.ts";
 import type { CommandProposal, DigestItem, NeedsYouAnswer, Thread } from "../../protocol/model.ts";
+import { formatClock } from "../../protocol/time.ts";
 import { newDigestItemId } from "../../store/digest.ts";
 import type { ClockTimer } from "../clock.ts";
 import type { DaemonContext, DaemonPlugin } from "../context.ts";
@@ -122,7 +123,7 @@ export function computerPlugin(options: ComputerPluginOptions = {}): DaemonPlugi
 			return thread;
 		};
 
-		const until = (at: string) => new Date(at).toTimeString().slice(0, 5);
+		const until = formatClock;
 
 		/** A setup command card for the thread's agent (one at a time per agent). */
 		const proposeSetup = (thread: Thread, status: CuaDriverStatus): string => {

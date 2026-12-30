@@ -7,6 +7,7 @@
 
 import { splitBrowserContext } from "../../src/browser/context-block.ts";
 import type { BrowserMethods, BrowserPush, ConversationItem } from "../../src/browser/messages.ts";
+import { formatClock } from "../../src/protocol/time.ts";
 import { addressComment, isSlashCommand, leadingAddress } from "./compose-text.ts";
 import { Composer } from "./composer.ts";
 import { type ConsoleError, composeMessage, type PageContext, type PickedElement } from "./context.ts";
@@ -355,31 +356,26 @@ function routeLabel(to: readonly string[]): HTMLElement {
 	return span;
 }
 
-function time(ts: string): string {
-	const d = new Date(ts);
-	return Number.isNaN(d.getTime()) ? "" : d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-}
-
 function renderConversation(): void {
 	const box = els.conversation;
 	const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 40;
 	box.replaceChildren();
 	for (const item of state.conversation) {
 		const who = item.role === "user" ? "You" : item.role === "dispatch" ? "Dispatch" : (item.from ?? "Agent");
-		const node = messageNode(item.role, item.text, `${who} · ${time(item.timestamp)}`);
+		const node = messageNode(item.role, item.text, `${who} · ${formatClock(item.timestamp)}`);
 		if (item.role === "user" && item.to?.length) node.querySelector(".meta")?.append(" ", routeLabel(item.to));
 		box.append(node);
 	}
 	for (const item of state.live) {
 		if (item.role === "agent") {
-			box.append(messageNode("agent", item.text, `${item.from ?? "Agent"} · ${time(item.timestamp)}`));
+			box.append(messageNode("agent", item.text, `${item.from ?? "Agent"} · ${formatClock(item.timestamp)}`));
 			continue;
 		}
 		const meta = item.failed
 			? `Not sent: ${item.failed}`
 			: item.status === "sending"
 				? "You · sending…"
-				: `You · ${time(item.timestamp)}`;
+				: `You · ${formatClock(item.timestamp)}`;
 		box.append(messageNode("user", item.text, meta, item.status === "sending" || item.failed ? "pending" : ""));
 	}
 	if (awaitingReply() && Date.now() < state.waitUntil) {

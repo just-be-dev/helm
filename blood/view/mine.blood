@@ -45,9 +45,9 @@ fn written_row(s: helm.App, mut v: ui.View<helm.Msg>, m: helm.mine.Written, w: f
             let time = helm.time.clock(m.time, s.offset)
             if m.at is .Some(row) {
                 tip(mut v, "time", "Show in feed", .BelowEnd, .Some(.Feed(.ShowIn(row.clone())))) { mut v =>
-                    v.row("in", ui.Box { w: .Hug, pad: ui.Insets.xy(3.0, 2.0), style: v.style(ui.Style { radius: 3.0, hover_bg: .Some(ink(v, RAISED_HOVER)) }) }) { mut v => let _ = tag(mut v, "t", time, 60.0, SMALL, MUTED) }
+                    v.row("in", ui.Box { w: .Hug, pad: ui.Insets.xy(3.0, 2.0), style: v.style(ui.Style { radius: 3.0, hover_bg: .Some(ink(v, RAISED_HOVER)) }) }) { mut v => let _ = tag(mut v, "t", time, 72.0, SMALL, MUTED) }
                 }
-            } else { v.row("time", ui.Box { w: .Hug, pad: ui.Insets.xy(3.0, 2.0) }) { mut v => let _ = tag(mut v, "t", time, 60.0, SMALL, MUTED) } }
+            } else { v.row("time", ui.Box { w: .Hug, pad: ui.Insets.xy(3.0, 2.0) }) { mut v => let _ = tag(mut v, "t", time, 72.0, SMALL, MUTED) } }
         }
         text(s, mut v, "text", m.key(), w, helm.layout.Look {})
         if m.head().is_some() {

@@ -113,7 +113,7 @@ fn one_line(mut v: ui.View<helm.Msg>, key: str, move click: Option<helm.Msg>, l:
         v.space()
         for id in threads { thread_chip(mut v, id) }
         if !more.is_empty() { let _ = tag(mut v, "more", more, 20.0, SMALL, MUTED) }
-        if !l.time.is_empty() { let _ = tag(mut v, "time", l.time, 60.0, SMALL, MUTED) }
+        if !l.time.is_empty() { let _ = tag(mut v, "time", l.time, 72.0, SMALL, MUTED) }
     }
 }
 
@@ -130,10 +130,10 @@ fn ran_row(mut v: ui.View<helm.Msg>, r: helm.feed.Ran, move fold: helm.Msg, offs
                 let _ = tag(mut v, "mark", "$$", 12.0, CODE_SMALL_MEDIUM, MUTED)
                 line(mut v, "t", l.what, w - 28.0 - 12.0 - 24.0 - end - 20.0, SMALL, TEXT)
             }
-            let _ = tag(mut v, "state", l.mark, 200.0, CODE_SMALL_MEDIUM, tone(l.tone))
+            let _ = tag(mut v, "state", l.mark, std.num.min(w - 28.0 - 12.0 - 24.0 - end, 200.0), CODE_SMALL_MEDIUM, tone(l.tone))
         }
         let _ = agent_link(mut v, "who", l.who_id, l.who, 140.0, SMALL_MEDIUM, BODY)
-        let _ = tag(mut v, "time", l.time, 60.0, SMALL, MUTED)
+        let _ = tag(mut v, "time", l.time, 72.0, SMALL, MUTED)
     }
 }
 
@@ -176,9 +176,10 @@ fn talk_row(s: helm.App, mut v: ui.View<helm.Msg>, t: helm.feed.Talk, w: f32) {
         v.col("lines", ui.Box { w: .Fixed(room), gap: 3.0 }) { mut v =>
             v.row("you", ui.Box { gap: 5.0, align: .Center }) { mut v =>
                 let y = tag(mut v, "y", "You:", 40.0, SMALL_MEDIUM, MUTED)
-                let icon: f32 = if t.images.is_empty() { 0.0 } else { 30.0 }
-                line(mut v, "m", helm.text.one_line(t.message ?? "", 240), room - y - 5.0 - icon, SMALL_MEDIUM, TEXT)
-                if !t.images.is_empty() { image_icon(s, mut v, "images", "${t.key}-images", t.images, BODY) }
+                // A narrow feed has no room for the picture's icon; the opened card has it.
+                let pictured = !t.images.is_empty() && room - y > 60.0
+                line(mut v, "m", helm.text.one_line(t.message ?? "", 240), room - y - 5.0 - (if pictured { 30.0 } else { 0.0 }), SMALL_MEDIUM, TEXT)
+                if pictured { image_icon(s, mut v, "images", "${t.key}-images", t.images, BODY) }
             }
             let (threads, more) = helm.feed.shown(l.threads)
             let links = [helm.feed.chip(s, x.0, x.1) for x in t.artifacts()]
@@ -194,7 +195,7 @@ fn talk_row(s: helm.App, mut v: ui.View<helm.Msg>, t: helm.feed.Talk, w: f32) {
             }
         }
         let _ = agent_link(mut v, "who", l.who_id, l.who, 140.0, SMALL_MEDIUM, BODY)
-        let _ = tag(mut v, "time", l.time, 60.0, SMALL, MUTED)
+        let _ = tag(mut v, "time", l.time, 72.0, SMALL, MUTED)
     }
 }
 
@@ -229,7 +230,8 @@ fn talk_card(s: helm.App, mut v: ui.View<helm.Msg>, t: helm.feed.Talk, w: f32) {
             if c.people.is_empty() { agent_avatar(s, mut v, "face", helm.avatar.Spec.find(s.digests, t.title()), 18.0) }
             for i in 0..std.num.min(c.people.len(), 3) { agent_avatar(s, mut v, "face$i", helm.avatar.Spec.find(s.digests, c.people[i].1), 18.0) }
             let _ = agent_link(mut v, "who", if c.people.len() == 1 { c.people[0].0 } else { "" }, t.title(), 260.0, SMALL_MEDIUM, TEXT)
-            let _ = tag(mut v, "kind", "· ${c.state}", 140.0, SMALL, if c.tone == .Faint { MUTED } else { tone(c.tone) })
+            // On a narrow card the state would run under the buttons and the time.
+            if w >= 240.0 { let _ = tag(mut v, "kind", "· ${c.state}", 140.0, SMALL, if c.tone == .Faint { MUTED } else { tone(c.tone) }) }
             v.space()
             icons(mut v, "icons", here) { mut v =>
                 if failed { icon_button(mut v, "ack", .Check, "Got it", Button { help: "Acknowledge: it stops needing a look and folds to one line", help_side: .BelowEnd, ..QUIET }, .Feed(.Acknowledge(t.key.clone()))) }
@@ -241,7 +243,7 @@ fn talk_card(s: helm.App, mut v: ui.View<helm.Msg>, t: helm.feed.Talk, w: f32) {
                 if c.thread is .Some(id) { icon_button(mut v, "open", .Open, "Open thread", Button { help: "Open thread $id", help_side: .BelowEnd, ..QUIET }, .OpenThread(id.clone())) }
                 icon_button(mut v, "fold", .Fold, "Fold", Button { help: "Fold back to one line", help_side: .BelowEnd, ..QUIET }, .Feed(.Open(t.key.clone())))
             }
-            let _ = tag(mut v, "time", c.time, 60.0, SMALL, MUTED)
+            let _ = tag(mut v, "time", c.time, 72.0, SMALL, MUTED)
         }
         v.col("body", ui.Box { gap: 8.0, pad: ui.Insets { left: 26.0, right: 0.0, top: 0.0, bottom: 0.0 } }) { mut v => talk_body(s, mut v, t, c, inner - 26.0) }
     }

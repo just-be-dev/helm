@@ -10,6 +10,8 @@
  * reply to that card. Pure functions, no I/O.
  */
 
+import { formatClock } from "./time.ts";
+
 /** What the router needs about the replied-to exchange. */
 export interface ReplyMarker {
 	/** The card's agent: the message goes there. */
@@ -80,20 +82,12 @@ export interface ReplyExchange {
 	messageId?: string;
 }
 
-/** `16:53` in local time, or "" for a bad timestamp. */
-function clock(iso: string | undefined): string {
-	if (!iso) return "";
-	const d = new Date(iso);
-	if (Number.isNaN(d.getTime())) return "";
-	return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
-}
-
 /**
  * The block the agent reads before the user's text, e.g.
- * `[Replying to your answer at 16:53 to "we need a better name…": "Here are a few name ideas: …" (thread helm, message m-1)]`.
+ * `[Replying to your answer at 4:53 PM to "we need a better name…": "Here are a few name ideas: …" (thread helm, message m-1)]`.
  */
 export function replyContext(x: ReplyExchange): string {
-	const at = clock(x.at);
+	const at = formatClock(x.at);
 	const when = at ? ` at ${at}` : "";
 	const question = x.question ? `"${clip(x.question, REPLY_QUESTION_CHARS)}"` : undefined;
 	const refs = [x.threadId ? `thread ${x.threadId}` : "", x.messageId ? `message ${x.messageId}` : ""].filter(Boolean);

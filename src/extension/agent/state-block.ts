@@ -7,6 +7,7 @@
 
 import type { HelmClient } from "../../client/index.ts";
 import type { DigestItem, Thread } from "../../protocol/model.ts";
+import { formatTimeForAgent } from "../../protocol/time.ts";
 
 const MAX_LINE = 240;
 
@@ -24,7 +25,10 @@ export interface StateBlockInput {
 }
 
 export function formatStateBlock(input: StateBlockInput): string {
-	const lines = [`## Helm state (read from helmd at ${input.at}; current, unlike the summary above)`, ""];
+	const lines = [
+		`## Helm state (read from helmd at ${formatTimeForAgent(input.at)}; current, unlike the summary above)`,
+		"",
+	];
 	const workThread = input.threads.filter((t) => t.role === "thread" && t.state !== "archived");
 	lines.push("### Threads (not archived)");
 	if (workThread.length === 0) lines.push("- none");

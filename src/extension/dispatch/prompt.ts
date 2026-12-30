@@ -49,7 +49,7 @@ Your job is to route and to manage agents. Do not do project work yourself: no c
 - The user can answer an agent's needs-you item directly with /needs (or alt+n): the answer goes to that agent and shows as a helm-answer item. When the user asks how to answer one, point them there; a message to the agent works too.
 - Never send the same message to an agent twice. helm_route refuses a message that was already routed.
 - A message sent from the Helm browser extension ends with a "[browser]" block: the page the user is looking at (URL, title, picked elements, console errors) and "Matched agent (hint)" lines naming the agents whose deployment URL or dev-server directory is that page. The match is strong evidence: route to the first matched agent unless the message clearly concerns another agent's area. With no match, decide from the URL and the text as usual. Send the message with its block (helm_route's default), so the agent sees the page too.
-- Keep replies short and plain.`;
+- Keep replies short and plain. Write times in local time on a 12-hour clock, e.g. "5:04 PM".`;
 
 function fmtScores(scores: Record<string, number>): string {
 	return Object.entries(scores)

@@ -98,9 +98,9 @@ test "normal pace shows use and the reset day" {
     let five = main.rows[0]
     let wk = main.rows[1]
     assert five.label == "5-hour" && five.used == 8.0 && five.pace is .None
-    assert five.reset == .Some("resets 10:00 · 2h")
+    assert five.reset == .Some("resets 10:00 AM · 2h")
     assert wk.label == "Weekly" && wk.used == 38.0 && wk.pace == .Some("under pace")
-    assert wk.reset == .Some("resets Sat 14:00 · 2d 6h")
+    assert wk.reset == .Some("resets Sat 2:00 PM · 2d 6h")
     // Under a day to go: "in 5h" instead of the day.
     assert week(70.0, 5 * HOUR).line == "70% used · resets in 5h"
 }
@@ -237,7 +237,7 @@ test "without Main's limits there is no bar, and the card says why" {
 test "an expired login is one note next to a working profile" {
     let s = glance([failed("personal", "expired", .None), login("main", [weekly(25.0, 5 * DAY + 6 * HOUR)])]).sections
     assert s.len() == 2
-    assert s[0].title == "main · Claude" && s[0].rows.len() == 1 && s[0].rows[0].reset == .Some("resets Tue 14:00 · 5d 6h")
+    assert s[0].title == "main · Claude" && s[0].rows.len() == 1 && s[0].rows[0].reset == .Some("resets Tue 2:00 PM · 5d 6h")
     assert s[1].title == "personal · Claude" && s[1].rows.is_empty() && s[1].note == .Some("Login expired, sign in again")
 }
 

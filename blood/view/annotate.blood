@@ -160,10 +160,10 @@ fn note_card(s: helm.App, mut v: ui.View<helm.Msg>, p: helm.artifacts.Panel, on:
             }
         }
         v.row("foot", row_box(4.0)) { mut v =>
-            let buttons: f32 = if k.buttons.is_empty() { if k.sent.is_empty() { 0.0 } else { 118.0 } } else { 112.0 }
+            let buttons: f32 = if k.buttons.is_empty() { if k.sent.is_empty() { 0.0 } else { 138.0 } } else { 112.0 }
             line(mut v, "place", k.place, std.f32.max(inner - buttons, 20.0), SMALL, MUTED)
             v.space()
-            if !k.sent.is_empty() { let _ = tag(mut v, "sent", k.sent, 120.0, SMALL, MUTED) }
+            if !k.sent.is_empty() { let _ = tag(mut v, "sent", k.sent, 140.0, SMALL, MUTED) }
             for b in k.buttons {
                 let kind: ButtonKind = match b.action { .Ask => .Submit, .Edit => .Outline, _ => .GhostMuted }
                 let msg: helm.annotate.Msg = match b.action { .Ask => .Ask(c.id.clone()), .Edit => .Edit(c.id.clone()), .Delete => .Delete(c.id.clone()), .FollowUp => .FollowUp(c.id.clone()) }
@@ -205,9 +205,9 @@ fn answer_preview(s: helm.App, mut v: ui.View<helm.Msg>, p: helm.artifacts.Panel
 /// Who said it, and when.
 fn turn_head<M>(mut v: ui.View<M>, t: helm.annotate.say.Turn, w: f32) {
     v.row("head", row_box(6.0)) { mut v =>
-        let _ = tag(mut v, "who", t.who, w - 90.0, SMALL_MEDIUM, BODY)
+        let _ = tag(mut v, "who", t.who, w - 110.0, SMALL_MEDIUM, BODY)
         v.space()
-        let _ = tag(mut v, "when", t.when, 90.0, SMALL, MUTED)
+        let _ = tag(mut v, "when", t.when, 104.0, SMALL, MUTED)
     }
 }
 

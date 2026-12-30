@@ -7,6 +7,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { formatRead, formatSearch } from "../client/history-format.ts";
 import type { HelmClient } from "../client/index.ts";
+import { findBuildDirs, formatBytes, pruneBuildOutput, pruneRefusal } from "../daemon/build-output.ts";
 import { socketAlive } from "../daemon/lock.ts";
 import { hasFormerAlias } from "../protocol/agent-names.ts";
 import { type AgentSettingsInput, agentSettingsPatch, describeAgentSettings } from "../protocol/agent-settings.ts";
@@ -32,6 +33,7 @@ import {
 import { formatEffectiveMcp } from "../protocol/pi-mcp.ts";
 import { findProfile } from "../protocol/profiles.ts";
 import { formatTaskDetail, formatTaskList, type TaskInfo } from "../protocol/tasks.ts";
+import { formatLocalTime } from "../protocol/time.ts";
 import {
 	formatCostSplit,
 	formatSubscriptionLimits,
@@ -44,7 +46,6 @@ import { formatWorkSummary } from "../protocol/work.ts";
 import { loadConfig } from "../store/config.ts";
 import { formatDeployment } from "../store/digest.ts";
 import { listPiModels } from "./doctor.ts";
-import { findBuildDirs, formatBytes, pruneBuildOutput, pruneRefusal } from "../daemon/build-output.ts";
 import { CliError, type CliIO, cliPaths, connectCli, printJson } from "./io.ts";
 import { resolveProfile } from "./profiles.ts";
 
@@ -290,7 +291,8 @@ export async function historyCommand(io: CliIO, args: string[], opts: HistoryCli
 					`${result.path}: ${result.rows} rows from ${result.sources} session files, ${mb} MB`,
 					result.pending > 0 ? `catching up: ${result.pending} file(s) pending` : "up to date",
 				];
-				if (result.lastScanAt) lines.push(`last pass ${result.lastScanAt} (${result.lastScanMs ?? "?"} ms)`);
+				if (result.lastScanAt)
+					lines.push(`last pass ${formatLocalTime(result.lastScanAt)} (${result.lastScanMs ?? "?"} ms)`);
 				for (const c of result.byAgent) lines.push(`  ${c.agentId}: ${c.rows}`);
 				io.stdout(`${lines.join("\n")}\n`);
 			}

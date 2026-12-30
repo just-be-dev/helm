@@ -5,10 +5,7 @@
 
 import type { HistoryReadResult, HistorySearchResult } from "../protocol/history.ts";
 import type { TranscriptItem } from "../protocol/model.ts";
-
-function shortTime(iso: string): string {
-	return iso ? iso.slice(0, 16).replace("T", " ") : "?";
-}
+import { formatLocalDateTime } from "../protocol/time.ts";
 
 export function formatSearch(result: HistorySearchResult, options: { showAgent?: boolean } = {}): string {
 	const lines: string[] = [];
@@ -20,7 +17,9 @@ export function formatSearch(result: HistorySearchResult, options: { showAgent?:
 		const who = options.showAgent ? `${hit.agentId}/` : "";
 		const name = hit.threadName ? ` "${hit.threadName}"` : "";
 		const kind = hit.tool ? `${hit.kind}(${hit.tool}${hit.isError ? ", error" : ""})` : hit.kind;
-		lines.push(`${hit.ref}  ${shortTime(hit.time)}  ${who}${hit.threadId}${name}  ${kind}\n    ${hit.snippet}`);
+		lines.push(
+			`${hit.ref}  ${formatLocalDateTime(hit.time)}  ${who}${hit.threadId}${name}  ${kind}\n    ${hit.snippet}`,
+		);
 	}
 	const more = result.total - result.hits.length;
 	if (result.hits.length > 0) {
@@ -63,7 +62,7 @@ export function formatRead(result: HistoryReadResult): string {
 				: item.role === "custom"
 					? (item.customType ?? "custom")
 					: item.role;
-		lines.push(`--- [${result.threadId}:${item.entryId}] ${shortTime(item.timestamp)} ${label}`);
+		lines.push(`--- [${result.threadId}:${item.entryId}] ${formatLocalDateTime(item.timestamp)} ${label}`);
 		lines.push(itemText(item));
 	}
 	if (result.moreAfter && result.lastRef) lines.push(`(later entries: history_read ${result.lastRef} with after)`);

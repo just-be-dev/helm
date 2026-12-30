@@ -13,6 +13,7 @@
 
 import { existsSync } from "node:fs";
 import { resolve } from "node:path";
+import { formatLocalTime } from "../protocol/time.ts";
 import { formatBytes, type TransferEntry, type TransferOffer } from "../protocol/transfer.ts";
 import { type CliIO, printJson } from "./io.ts";
 import { withClient } from "./machines.ts";
@@ -92,7 +93,7 @@ export function formatEntry(t: TransferEntry): string {
 	const o = t.offer;
 	const peer = t.direction === "in" ? `from ${o.fromName ?? o.from}` : `to ${o.to}`;
 	const lines = [`${o.id}  ${o.status.padEnd(8)}  ${describe(o)} ${peer}`];
-	if (o.landedAt) lines.push(`  in ${o.landedAt}`);
+	if (o.landedAt) lines.push(`  in ${formatLocalTime(o.landedAt)}`);
 	if (o.error) lines.push(`  error: ${o.error}`);
 	if (t.direction === "in" && o.status === "offered") lines.push(`  helm accept ${o.id}`);
 	return lines.join("\n");

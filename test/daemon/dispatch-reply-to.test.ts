@@ -30,7 +30,7 @@ describe("dispatch.send replyTo", () => {
 		assert.equal(m.messageId, "m-1");
 		assert.ok(
 			m.context.startsWith(
-				'[Replying to your answer at 16:53 to "we need a better name for the app. Ideas?": "Here are a few name ideas: Tally, xxx',
+				'[Replying to your answer at 4:53 PM to "we need a better name for the app. Ideas?": "Here are a few name ideas: Tally, xxx',
 			),
 			m.context,
 		);
@@ -45,7 +45,7 @@ describe("dispatch.send replyTo", () => {
 		const q = resolveReplyTo(items.slice(0, 1), { agentId: "podcast", messageId: "m-1" });
 		assert.equal(
 			q.context,
-			'[Replying to the user\'s earlier message at 16:50: "we need a better name for the app. Ideas?" (message m-1)]',
+			'[Replying to the user\'s earlier message at 4:50 PM: "we need a better name for the app. Ideas?" (message m-1)]',
 		);
 		assert.equal(replyContext({}), "[Replying to an earlier exchange with you]");
 	});

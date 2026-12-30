@@ -97,7 +97,7 @@ fn shown(n: u64) -> Vec<u64> { [i for i in 0..n if helm.costs.labelled(i, n)] }
 
 test "bars are labelled by day or hour, about six times" {
     assert helm.costs.point_label("2026-11-24") == "Nov 24"
-    assert helm.costs.point_label("2026-11-24T09") == "09:00"
+    assert helm.costs.point_label("2026-11-24T09") == "9:00 AM"
     assert shown(7) == [0, 2, 4, 6]
     let month = shown(30)
     assert month.contains(0) && month.contains(29) && month.len() <= 7
@@ -216,7 +216,7 @@ test "extra usage says no limit and off, and labels the estimate" {
     ] {
         assert helm.costs.extra_words(std.json.decode<helm.protocol.ExtraUsage>(json)?) == words
     }
-    assert helm.costs.local_time("2026-11-24T23:30:00.000Z", 3600) == "Nov 25 00:30"
+    assert helm.time.day_clock("2026-11-24T23:30:00.000Z", 3600) == "Nov 25 12:30 AM"
 }
 
 test "extra usage per day, the oldest summed" {
@@ -227,14 +227,14 @@ test "extra usage per day, the oldest summed" {
         "byAgent": [{ "agentId": "b", "name": "Board", "estimatedUsd": 2.5 }], "unattributedUsd": 1.0
     }"#)?
     let quiet = helm.costs.extra_card([h.clone()], 0)[0].clone()
-    assert quiet.who == "Main · me@x.dev" && quiet.help == "Read Nov 24 14:05, recorded since Nov 1 09:00"
-    assert quiet.notes == ["nothing added in this range (recorded since Nov 1 09:00)"] && quiet.estimate is .None
+    assert quiet.who == "Main · me@x.dev" && quiet.help == "Read Nov 24 2:05 PM, recorded since Nov 1 9:00 AM"
+    assert quiet.notes == ["nothing added in this range (recorded since Nov 1 9:00 AM)"] && quiet.estimate is .None
     h.added_usd = 13.0
     for i in 1u64..=11 { h.days.push(helm.protocol.ExtraUsageDay { day: "2026-11-${helm.text.pad(i, 2)}", added_usd: if i == 11 { 4.0 } else { 1.0 } }) }
     let card = helm.costs.extra_card([h], 0)[0].clone()
-    assert card.notes == ["$$13.00 added in this range (recorded since Nov 1 09:00)", "$$1.00 on 1 earlier day"]
+    assert card.notes == ["$$13.00 added in this range (recorded since Nov 1 9:00 AM)", "$$1.00 on 1 earlier day"]
     assert card.days.len() == 10 && card.days[0] == helm.costs.ExtraDay { label: "Nov 2", share: 0.25, added: "+$$1.00" }
-    assert card.gaps == ["+$$3.00 between Nov 2 01:00 and Nov 3 02:00: not read in between, so the day is unknown"]
+    assert card.gaps == ["+$$3.00 between Nov 2 1:00 AM and Nov 3 2:00 AM: not read in between, so the day is unknown"]
     assert card.estimate == .Some("Estimate by agent: Board ~$$2.50 · unattributed ~$$1.00")
 }
 

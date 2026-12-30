@@ -10,9 +10,9 @@
 
 import { REPORT_REPLY_MAX_CHARS } from "../../daemon/supervisor/messages.ts";
 import { formatModelRef } from "../../protocol/config.ts";
+import type { Agent, ThinkingLevel, ThreadKind } from "../../protocol/model.ts";
 import { type AllowedThreadModel, formatThreadModelLine, kindThinking } from "../../protocol/thread-models.ts";
 import { backgroundPrompt } from "../shared/background-tools.ts";
-import type { Agent, ThinkingLevel, ThreadKind } from "../../protocol/model.ts";
 
 /** Section names (tags in the system prompt). */
 export const AGENT_SECTION = "helm_agent";
@@ -94,6 +94,8 @@ Your final message is shown in Orchestrator when it answers the user, when your 
 Write replies like a colleague in chat: a few sentences at most, plain prose, no headings, no checkmark or status lists, no tables. The answer or the decision you need first; do not retell what threads did or restate your plan (the digest carries status). Ask only what you cannot decide or find out yourself.
 
 Write helm:// links as Markdown links so they click, e.g. \`[Review warp-20](helm://review/warp-20)\`, not as bare URLs.
+
+Write times to the user in local time on a 12-hour clock, e.g. "5:04 PM".
 
 Register every pull request you or your threads open with pull_request (threads do it themselves; check they did): Helm tracks its review and CI, puts it in front of the user when it gets review comments or is ready to merge, tells you when it is merged or closed, and wakes you once per commit when its CI fails (never when it passes; threads report without waiting for CI). Commands the user must run themselves go through propose_command; deliverables they should read or see go through artifact_publish (a video is a corte film: the helm-video skill), linked in your reply (pass on your threads' artifact links instead of retelling them); files worth opening later through share_file. Keep notes for yourself in your Drive. Before asking the user something they may have told you, or redoing earlier work, search with history_search and history_read the best hit; the digest, tasks and NOTES.md say what is true now.
 

@@ -176,4 +176,7 @@ integration session can reconcile parallel branches.
   code from `ErrorCode`.
 - Writes to Helm state go through `writeFileAtomic`/`writeJsonAtomic`.
 - `as unknown as T` needs a `// SAFETY:` comment stating the invariant.
+- Every time of day a person sees is local and 12-hour, "5:04 PM": `src/protocol/time.ts` in TypeScript (also the
+  browser extension), `helm.time.clock` and `day_clock` in the app. Text for agents gives that and the ISO time
+  (`formatTimeForAgent`). Stored times, logs, API fields and `dailyAt` stay ISO or 24-hour.
 - Commit on your branch with clear messages; do not push or merge into `main`.

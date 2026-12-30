@@ -356,7 +356,7 @@ pub struct Section {
     pub note: Option<str> = .None
 }
 
-/// One limit window: "Weekly", 25% used, "resets Sat 22:59 · 5d 6h", "on pace".
+/// One limit window: "Weekly", 25% used, "resets Sat 10:59 PM · 5d 6h", "on pace".
 pub struct Row {
     pub label: str
     pub used: f64
@@ -384,7 +384,7 @@ fn resets(p: Pace, now: i64, offset: i64) -> str {
     " · resets ${if at - now >= DAY_MS { weekday(at, offset) } else { "in ${helm.time.until(at, now)}" }}"
 }
 
-/// "resets Sat 22:59 · 5d 6h" (a day or more off) or "resets 19:29 · 3h 14m", in local time.
+/// "resets Sat 10:59 PM · 5d 6h" (a day or more off) or "resets 7:29 PM · 3h 14m", in local time.
 fn reset_card(at: i64, now: i64, offset: i64) -> str {
     let day = if at - now >= DAY_MS { "${weekday(at, offset)} " } else { "" }
     "resets $day${helm.time.clock(helm.time.format_iso_ms(at), offset)} · ${helm.time.until(at, now)}"

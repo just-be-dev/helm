@@ -42,7 +42,7 @@ describe("helm computer status", () => {
 		});
 		assert.match(out, /Accessibility: granted, Screen Recording: missing/);
 		assert.match(out, /\/u\/\.local\/bin\/cua-driver permissions grant/);
-		assert.match(out, /Screen: Attach video \(board-3\) until \d\d:\d\d/);
+		assert.match(out, /Screen: Attach video \(board-3\) until \d{1,2}:\d\d [AP]M/);
 		assert.match(out, /Enabled for: board/);
 	});
 });

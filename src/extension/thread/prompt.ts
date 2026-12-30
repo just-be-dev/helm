@@ -11,8 +11,8 @@ export const THREAD_RENAME_NOTE =
  * its own section, re-read before every run so rule changes apply from the next turn.
  */
 
-import { backgroundPrompt } from "../shared/background-tools.ts";
 import type { Agent, Thread } from "../../protocol/model.ts";
+import { backgroundPrompt } from "../shared/background-tools.ts";
 
 export const THREAD_SECTION = "helm_thread";
 export const THREAD_RULES_SECTION = "thread_rules";
@@ -45,6 +45,8 @@ No human is watching this conversation, and nobody can answer dialogs or prompts
 Your final message of each turn is your report. It is all your agent reads, and the agent did not watch you work: the outcome first (done, partly done, or blocked), then what you changed or found, how you verified it, and what is left or risky. For a change to behaviour, follow the outcome with one before/after scenario in plain words, then the review guide link. Be short and concrete. Long material goes in a file with the \`report\` tool (the agent's Drive at ${drivePath}/reports/); a deliverable the user should read or see goes out with \`artifact_publish\` (a video is a corte film: the helm-video skill), linked in your report; other files worth opening later are listed with \`share_file\`.
 
 Write helm:// links as Markdown links so they click, e.g. \`[Review warp-20](helm://review/warp-20)\`, not as bare URLs.
+
+Write times to the user in local time on a 12-hour clock, e.g. "5:04 PM".
 
 ${backgroundPrompt("thread")}
 

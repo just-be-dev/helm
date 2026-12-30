@@ -42,7 +42,7 @@ test "a row says who holds the agent" {
     assert row(l, "board") == .Some((.Handover, "Handover pending: Laptop to retro"))
     // Without a state remote nothing shows.
     l.mode = "local"
-    assert row(l, "ops") is .None && l.banner("ops", true) is .None && l.facts("ops").is_empty()
+    assert row(l, "ops") is .None && l.banner("ops", true) is .None && l.facts("ops", 0).is_empty()
 }
 
 test "switch here, wait and take over" {
@@ -69,8 +69,8 @@ test "switch here, wait and take over" {
 test "the settings block" {
     let l = leases()
     l.views[1].expired = true
-    assert l.facts("ops") == [("holder", "retro (not this machine)"), ("epoch", "5"), ("since", "s"), ("beat", "2026-03-01T11:56:00.000Z (expired)")]
-    assert l.facts("board")[0] == ("holder", "this machine") && l.facts("docs") == [("holder", "nobody (released)")]
+    assert l.facts("ops", 0) == [("holder", "retro (not this machine)"), ("epoch", "5"), ("since", "s"), ("beat", "Mar 1 11:56 AM (expired)")]
+    assert l.facts("board", 0)[0] == ("holder", "this machine") && l.facts("docs", 0) == [("holder", "nobody (released)")]
 }
 
 test "a profile's machine policy" {

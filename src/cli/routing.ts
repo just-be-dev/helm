@@ -14,6 +14,7 @@
  * the Orchestrator model).
  */
 
+import { formatLocalTime } from "../protocol/time.ts";
 import { readText } from "../store/fs.ts";
 import { CliError, type CliIO, cliPaths, printJson } from "./io.ts";
 
@@ -230,7 +231,7 @@ const oneLine = (s: string, max: number): string => {
 };
 
 export function formatRoutingReport(r: RoutingReport): string {
-	const lines = [`Router since ${r.since.slice(0, 16).replace("T", " ")}: ${r.suggestions} calls`];
+	const lines = [`Router since ${formatLocalTime(r.since)}: ${r.suggestions} calls`];
 	if (r.suggestions === 0) {
 		lines.push(
 			'No router calls yet. "router": { "mode": "hybrid" } (the default) or "shadow" in Helm\'s config.json asks it.',
@@ -259,15 +260,13 @@ export function formatRoutingReport(r: RoutingReport): string {
 	if (h.wrong.length > 0) {
 		lines.push("", "Hybrid's wrong direct routes (newest first):");
 		for (const m of h.wrong)
-			lines.push(
-				`  ${m.time.slice(5, 16).replace("T", " ")}  router ${m.router}, actual ${m.actual}: ${oneLine(m.text, 70)}`,
-			);
+			lines.push(`  ${formatLocalTime(m.time)}  router ${m.router}, actual ${m.actual}: ${oneLine(m.text, 70)}`);
 	}
 	if (r.misses.length > 0) {
 		lines.push("", "Disagreements (newest first):");
 		for (const m of r.misses)
 			lines.push(
-				`  ${m.time.slice(5, 16).replace("T", " ")}  router ${m.router}${m.guessed ? " (guessed)" : ""}, actual ${m.actual}: ${oneLine(m.text, 70)}`,
+				`  ${formatLocalTime(m.time)}  router ${m.router}${m.guessed ? " (guessed)" : ""}, actual ${m.actual}: ${oneLine(m.text, 70)}`,
 			);
 	}
 	return `${lines.join("\n")}\n`;

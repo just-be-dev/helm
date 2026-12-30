@@ -58,7 +58,7 @@ pub fn Computer.stopped(mut c: Computer, reply: Result<str, helm.request.Failure
     if !r.revoked { c.error = .Some("cua-driver did not confirm the stop: ${r.error ?? ""}") }
 }
 
-/// The strip, while a thread drives the computer. `clock` writes an ISO time as the wall clock does ("14:05").
+/// The strip, while a thread drives the computer. `clock` writes an ISO time as the wall clock does ("2:05 PM").
 pub fn Computer.strip(c: Computer, clock: str -> str) -> Option<Strip> {
     let lease = c.lease?
     let name = lease.thread_name ?? ""

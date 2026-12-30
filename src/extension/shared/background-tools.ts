@@ -6,6 +6,7 @@
 
 import { Type } from "typebox";
 import { BACKGROUND_DEADLINE_MINUTES, BACKGROUND_MAX_DEADLINE_MINUTES } from "../../protocol/model.ts";
+import { formatTimeForAgent } from "../../protocol/time.ts";
 import { type ClientSource, callHelm, defineHelmTool, textResult } from "../agent/tool-kit.ts";
 
 export const BACKGROUND_TOOL_NAMES = ["background", "background_read", "background_stop"] as const;
@@ -49,7 +50,7 @@ function background(ctx: { client: ClientSource }) {
 			const result = await callHelm(ctx.client, "background.start", params);
 			const b = result.background;
 			return textResult(
-				`Started ${b.id}, waiting on ${b.waitingOn} (until ${b.deadlineAt} at the latest). Go on with other work, or end your turn to wait; the result comes as a [helm] message.`,
+				`Started ${b.id}, waiting on ${b.waitingOn} (until ${formatTimeForAgent(b.deadlineAt)} at the latest). Go on with other work, or end your turn to wait; the result comes as a [helm] message.`,
 				result,
 			);
 		},
@@ -65,9 +66,9 @@ function backgroundRead(ctx: { client: ClientSource }) {
 		parameters: Type.Object({ id: Type.String({ description: "The id `background` returned." }) }),
 		async execute(_id, params) {
 			const r = await callHelm(ctx.client, "background.read", { id: params.id });
-			const until = r.deadlineAt ? `, until ${r.deadlineAt} at the latest` : "";
+			const until = r.deadlineAt ? `, until ${formatTimeForAgent(r.deadlineAt)} at the latest` : "";
 			return textResult(
-				`${r.id} (${r.waitingOn}): ${r.status}, started ${r.startedAt}${until}.\n\n${r.output || "(No output.)"}\n\nWhole output: ${r.outputPath}`,
+				`${r.id} (${r.waitingOn}): ${r.status}, started ${formatTimeForAgent(r.startedAt)}${until}.\n\n${r.output || "(No output.)"}\n\nWhole output: ${r.outputPath}`,
 				r,
 			);
 		},

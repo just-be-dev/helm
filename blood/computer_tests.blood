@@ -6,8 +6,8 @@ test "who drives the computer, and Stop" {
     assert c.load() is .Some(call) && call.method == "computer.status"
     assert c.load() is .None
     c.loaded(.Ok(r#"{"lease":{"threadId":"board-3","agentId":"board","threadName":"Fix login","expiresAt":"2026-03-01T14:05:00.000Z"}}"#))
-    let .Some(strip) = c.strip({ iso => iso[11..16].clone() }) else { assert false; return }
-    assert strip.title == "Fix login is using your computer until 14:05" && strip.button == "Stop"
+    let .Some(strip) = c.strip({ iso => helm.time.clock(iso, 0) }) else { assert false; return }
+    assert strip.title == "Fix login is using your computer until 2:05 PM" && strip.button == "Stop"
     c.lease = .Some(helm.protocol.ScreenLease { thread_id: "board-3" })
     assert c.strip({ _ => "" }) is .Some(s) && s.title == "board-3 is using your computer"
 

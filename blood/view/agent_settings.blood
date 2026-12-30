@@ -20,7 +20,7 @@ fn agent_settings(s: helm.App, mut v: ui.View<helm.Msg>, id: str, w: f32) {
             if p.purpose_changed() { ending(mut v, "end") { mut v => button(mut v, "save", "Save purpose", Button { kind: .Outline, help: "⌘↩", help_side: .BelowEnd }, .AgentPage(.SavePurpose)) } }
         }
         part(mut v, "profile", "Profile", w, 6.0) { mut v => agent_profile(s, mut v, a, w) }
-        let lease = s.leases.facts(id)
+        let lease = s.leases.facts(id, s.offset)
         if !lease.is_empty() { part(mut v, "lease", "Lease", w, 4.0) { mut v => for (name, value) in lease { fact(mut v, name, value, w) } } }
         v.col("model", ui.Box { gap: 16.0 }) { mut v =>
             part(mut v, "captain", "Agent model", w, 6.0) { mut v => model_picker(s, mut v, "model", .Model, "Agent model", "Choose a model", w) }

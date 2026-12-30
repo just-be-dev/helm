@@ -8,6 +8,7 @@ import { processAlive, readPid, socketAlive } from "../daemon/lock.ts";
 import { ENV } from "../protocol/env.ts";
 import { ErrorCode, HelmError } from "../protocol/errors.ts";
 import type { PendingRestart, ResultOf } from "../protocol/methods.ts";
+import { formatLocalTime } from "../protocol/time.ts";
 import { loadConfig } from "../store/config.ts";
 import { readText } from "../store/fs.ts";
 import { CliError, type CliIO, cliHome, cliPaths, connectCli, printJson } from "./io.ts";
@@ -94,8 +95,8 @@ async function waitForSuccessor(
 }
 
 /**
- * When `--at` means: `+10m`, `+90s`, `+1h30m` (from now), `14:30` (the next time the clock shows
- * it), or an ISO 8601 time. Returns epoch ms; throws CliError on anything else.
+ * When `--at` means: `+10m`, `+90s`, `+1h30m` (from now), `2:30 PM` or `14:30` (the next time the
+ * clock shows it), or an ISO 8601 time. Returns epoch ms; throws CliError on anything else.
  */
 export function parseRestartAt(value: string, now: Date = new Date()): number {
 	const text = value.trim();
@@ -107,11 +108,14 @@ export function parseRestartAt(value: string, now: Date = new Date()): number {
 			ms += Number(part[1]) * (units[(part[2] ?? "s").toLowerCase()] ?? 0);
 		return now.getTime() + ms;
 	}
-	const clock = /^(\d{1,2}):(\d{2})$/.exec(text);
+	const clock = /^(\d{1,2}):(\d{2})(?:\s*([ap])m)?$/i.exec(text);
 	if (clock) {
-		const hours = Number(clock[1]);
+		const half = clock[3]?.toLowerCase();
+		const shown = Number(clock[1]);
+		const hours = half ? (shown % 12) + (half === "p" ? 12 : 0) : shown;
 		const minutes = Number(clock[2]);
-		if (hours > 23 || minutes > 59) throw new CliError(`--at: no such time of day: ${value}`);
+		if (hours > 23 || minutes > 59 || (half && (shown < 1 || shown > 12)))
+			throw new CliError(`--at: no such time of day: ${value}`);
 		const at = new Date(now);
 		at.setHours(hours, minutes, 0, 0);
 		if (at.getTime() <= now.getTime()) at.setDate(at.getDate() + 1);
@@ -119,7 +123,7 @@ export function parseRestartAt(value: string, now: Date = new Date()): number {
 	}
 	const absolute = /^\d{4}-\d{2}-\d{2}/.test(text) ? Date.parse(text) : Number.NaN;
 	if (Number.isFinite(absolute)) return absolute;
-	throw new CliError(`--at takes +10m, +1h, 14:30 or an ISO 8601 time (got "${value}")`);
+	throw new CliError(`--at takes +10m, +1h, 2:30 PM, 14:30 or an ISO 8601 time (got "${value}")`);
 }
 
 /** "in 3m" / "in 1h 5m" / "now" until `iso`. */
@@ -138,12 +142,12 @@ export function describePendingRestart(p: PendingRestart, now = Date.now()): str
 	const waiting = p.waitingFor;
 	switch (p.phase) {
 		case "scheduled":
-			return `restart scheduled for ${p.at ?? "?"} (${untilText(p.at, now)}): ${p.reason}`;
+			return `restart scheduled for ${p.at ? formatLocalTime(p.at) : "?"} (${untilText(p.at, now)}): ${p.reason}`;
 		case "pausing":
 			return `restart pausing ${waiting.length > 0 ? `${waiting.length} running (${waiting.join(", ")})` : "nothing"} at the next step boundary: ${p.reason}`;
 		default:
 			// A helmd from before first-class pauses (`waiting`, `draining`).
-			return `restart pending since ${p.since}: ${p.reason}${waiting.length > 0 ? `; waiting for ${waiting.join(", ")}` : ""}`;
+			return `restart pending since ${formatLocalTime(p.since)}: ${p.reason}${waiting.length > 0 ? `; waiting for ${waiting.join(", ")}` : ""}`;
 	}
 }
 

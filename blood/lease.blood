@@ -181,7 +181,7 @@ pub fn Leases.banner(l: Leases, agent: str, connected: bool) -> Option<Banner> {
 }
 
 /// The Lease block of an agent's settings: names and values.
-pub fn Leases.facts(l: Leases, agent: str) -> Vec<(str, str)> {
+pub fn Leases.facts(l: Leases, agent: str, offset: i64) -> Vec<(str, str)> {
     let .Some(v) = l.of(agent) else { return [] }
     let who = match v.role {
         "holder" => "this machine"
@@ -191,8 +191,9 @@ pub fn Leases.facts(l: Leases, agent: str) -> Vec<(str, str)> {
     let out: Vec<(str, str)> = [("holder", who)]
     if v.lease is .Some(lease) {
         out.push(("epoch", epoch(lease)))
-        out.push(("since", lease.since.clone()))
-        out.push(("beat", if v.expired { "${lease.heartbeat} (expired)" } else { lease.heartbeat.clone() }))
+        out.push(("since", helm.time.day_clock(lease.since, offset)))
+        let beat = helm.time.day_clock(lease.heartbeat, offset)
+        out.push(("beat", if v.expired { "$beat (expired)" } else { beat }))
     }
     out
 }
