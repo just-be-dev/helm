@@ -50,7 +50,7 @@ test "a file is reviewed when all its hunks are, a section when all its own are"
     let r = review()?
     let x = helm.review.index.Index.of(r)
     assert x.files.keys() == ["a", "b", "c"]
-    assert x.file_hunks("a") == ["a#1", "a#2"] && x.file_hunks("z").is_empty()
+    assert x.files.lookup("a") == .Some(["a#1", "a#2"])
     assert x.place("b#1") == .Some((1, 0)) && x.place("gone") is .None
     assert x.reviewed.items() == ["b"]
     // A section of hunks nobody knows is not done.

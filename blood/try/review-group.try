@@ -1,0 +1,11 @@
+# "Mark reviewed" on a group marks its own hunks, not its files' hunks in other groups: the high-risk "Retry"
+# shares checkout.ts with "Wait", so Approve still asks about it.
+start scene=review size=1180x760
+click button "Go to Wait for the payment iframe"
+click button "Mark reviewed" #1
+expect "2 of 3 groups"
+click button "Go to Retry the submit once"
+expect no "✓ Reviewed"
+click button "Approve"
+expect "1 high-risk group not reviewed"
+expect "Approve anyway"

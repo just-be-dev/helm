@@ -8,8 +8,8 @@
 ///
 /// - **Rail**: the overview first, then the groups (risk dot, hunk count, a check when reviewed), then
 ///   the mechanical sections. "Hide mechanical" and "Hide reviewed" thin it.
-/// - **Stepping**: `J` (or Next) goes to the next section, `K` back, `R` marks the group reviewed (and
-///   all its files) and goes on, `Shift-R` unmarks it. Marks persist in helmd (`review.setState`).
+/// - **Stepping**: `J` (or Next) goes to the next section, `K` back, `R` marks the group's own
+///   hunks reviewed and goes on, `Shift-R` unmarks it. Marks persist in helmd (`review.setState`).
 /// - **Hunks**: a card's "Reviewed" (or `V`, the topmost card) marks that hunk only and collapses its card;
 ///   other hunks of the file stay as they are. A file is reviewed once all its hunks are, and a group once it
 ///   is marked or all its own hunks are. Hunk marks are content-addressed, so a hunk a new version changed
@@ -210,13 +210,6 @@ pub fn Review.reviewed(r: Review, section: str) -> bool {
 pub fn Review.section_hunks(r: Review, id: str) -> Vec<str> {
     if r.group(id) is .Some(x) { return [h.id.clone() for h in x.hunks] }
     if r.mechanical(id) is .Some(m) { m.hunks.clone() } else { [] }
-}
-
-/// The file paths a group or mechanical section touches, in order, once each.
-pub fn Review.section_files(r: Review, id: str) -> Vec<str> {
-    let paths: Set<str> = []
-    for h in r.section_hunks(id) { if r.hunk_path(h) is .Some(p) { paths.insert(p.clone()) } }
-    paths.items()
 }
 
 /// A hunk's stats and excerpt from the skeleton.
@@ -688,19 +681,14 @@ pub fn Review.key(mut r: Review, key: str, shift: bool, plain: bool) -> bool {
 
 // ---------------------------------------------------------------- marks
 
-/// Mark a group or mechanical section reviewed (or not), with all its files; kept by helmd.
+/// Mark a group or mechanical section reviewed (or not), with its own hunks only: those its files have in
+/// other sections were not on screen here. Kept by helmd.
 pub fn Review.mark(mut r: Review, section: str, on: bool) {
-    let hunks: Vec<str> = []
-    for p in r.section_files(section) { hunks.append_move(move r.index.file_hunks(p)) }
-    r.mark_hunks(hunks, .Some(section.clone()), on, false)
+    r.mark_hunks(r.section_hunks(section), .Some(section.clone()), on)
 }
 
-/// The rail menu's mark: only the section's own hunks, so a file split with another section counts as
-/// reviewed once both are.
-pub fn Review.mark_section_only(mut r: Review, section: str, on: bool) { r.mark_hunks(r.section_hunks(section), .Some(section.clone()), on, true) }
-
 /// Mark one hunk reviewed (or not); the file's other hunks stay as they are.
-pub fn Review.mark_hunk(mut r: Review, id: str, on: bool) { r.mark_hunks([id.clone()], .None, on, false) }
+pub fn Review.mark_hunk(mut r: Review, id: str, on: bool) { r.mark_hunks([id.clone()], .None, on) }
 
 /// `V`: toggle the topmost card on screen, as its button does.
 pub fn Review.toggle_top_hunk(mut r: Review) {
@@ -710,9 +698,8 @@ pub fn Review.toggle_top_hunk(mut r: Review) {
 }
 
 /// Mark hunks and maybe a section; the groups whose derived state changes go along, so helmd's high-risk
-/// gate sees what the rail shows. Unmarking with `section_only` leaves the marks of other sections that
-/// share a file.
-fn Review.mark_hunks(mut r: Review, hunks: Vec<str>, section: Option<str>, on: bool, section_only: bool) {
+/// gate sees what the rail shows. A hunk listed in two sections is one mark, so unmarking it unmarks both.
+fn Review.mark_hunks(mut r: Review, hunks: Vec<str>, section: Option<str>, on: bool) {
     let .Some(g) = std.mem.take(mut r.got) else { return }
     let named: Set<str> = []
     for h in hunks { named.insert(h.clone()) }
@@ -736,7 +723,7 @@ fn Review.mark_hunks(mut r: Review, hunks: Vec<str>, section: Option<str>, on: b
         r.got = .Some(g)
         r.reindex()
         for id in r.marked_groups() {
-            if section == .Some(id.clone()) || !section_only && r.section_hunks(id).any({ h => named.contains(h) }) { marks.groups.push(id.clone()) }
+            if section == .Some(id.clone()) || r.section_hunks(id).any({ h => named.contains(h) }) { marks.groups.push(id.clone()) }
         }
     }
     let .Some(g) = std.mem.take(mut r.got) else { return }
@@ -1100,7 +1087,7 @@ pub fn Review.card_height(r: Review, id: str) -> f32 {
     Step { forward: bool }
     /// A letter: J, K, R, V.
     Key { key: str, shift: bool }
-    /// "Mark reviewed" on a section, and the rail menu's, which leaves files it shares alone.
+    /// "Mark reviewed" on a section, which goes on to the next, and the rail menu's, which stays.
     Mark { section: str, on: bool }
     MarkOnly { section: str, on: bool }
     MarkHunk { id: str, on: bool }
@@ -1158,7 +1145,7 @@ pub fn on(mut a: helm.App, move msg: Msg) {
         .Step { forward } => r.step_by(forward)
         .Key { key, shift } => { let _ = r.key(key, shift, true) }
         .Mark { section, on } => { r.mark(section, on); if on { r.step_by(true) } }
-        .MarkOnly { section, on } => r.mark_section_only(section, on)
+        .MarkOnly { section, on } => r.mark(section, on)
         .MarkHunk { id, on } => r.mark_hunk(id, on)
         .Fold(id) => r.toggle_expanded(id)
         .ShowAll(id) => r.show_all_of(id)
