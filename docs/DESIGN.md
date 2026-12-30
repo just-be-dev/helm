@@ -2369,6 +2369,13 @@ terminal* beside it keeps the external path above. Design and decisions:
   the app writes the command's pid right after the spawn, and helmd ends a run as `lost` when that
   process is gone for `PID_GONE_MS` (5 s) with no `exit` (the app crashed). A missing `pid` (an
   external run, an older app) changes nothing.
+- **No mise task in the environment.** `mise run app:install`, which live reload runs too, opens the app, so
+  the app used to keep the task's variables and hand them to all it started: `MISE_PROJECT_ROOT` then pointed
+  into Helm's checkout in every other project. The installer now opens it without them
+  (`scripts/without-mise-task.ts`), and the app (`helm.mise_env.leave`) and helmd (`leaveMiseTask` in
+  `src/store/mise-env.ts`) drop them from their own environment as the first thing they do, so terminals, Pi,
+  background commands and git inherit none. The user's own `MISE_*` settings stay, and the task's tool
+  directories go behind the rest of `PATH`. Both sides are tested on `test/fixtures/mise-env.json`.
 - **Process (`blood/host.blood`).** Each run has a small host program of its own, `helm-pty-host`, so
   the command survives the app quitting or relaunching. It starts the interpreter on the script file
   in a PTY, in the cwd, with the user's login-shell environment (`blood/login_env.blood`) and

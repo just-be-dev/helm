@@ -19,7 +19,8 @@ case " $have " in *[!0-9.]"$want"[!0-9.]*) ;; *) stop "the app needs Blood $want
 
 bash "$root/scripts/gate.sh" sh "$root/scripts/blood-bundle.sh" || stop "the app did not build"
 
-bash "$root/scripts/app-install.sh" "$HOME/Applications/Helm.app" helm-app \
+# The installer opens the app, which would keep this task's environment and pass it on to all it starts.
+node "$root/scripts/without-mise-task.ts" bash "$root/scripts/app-install.sh" "$HOME/Applications/Helm.app" helm-app \
 	python3 "$root/scripts/mac-app/mac_app_install.py" --name Helm --id dev.just-be.helm --exe helm-app \
 	--bundle "$root/blood/out/.helm-app-bundle"
 echo "installed ~/Applications/Helm.app (open it with: helm app)"

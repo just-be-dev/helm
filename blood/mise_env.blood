@@ -1,0 +1,125 @@
+/// Leaving a mise task's environment. `mise run app:install` opens this app, and so its variables stay in the app and in
+/// all it starts: a terminal, `helm daemon start`, `open`. In another project `MISE_PROJECT_ROOT` then points into Helm's
+/// checkout. `src/store/mise-env.ts` has the rules and the reasons; `test/fixtures/mise-env.json` holds both to them.
+namespace helm.mise_env
+
+/// The C library's, which `std.sys` reads and child processes inherit.
+pub extern service Environ {
+    fn setenv(@ptr name: [u8], @ptr value: [u8], overwrite: i32) -> i32 = "setenv"
+    fn unsetenv(@ptr name: [u8]) -> i32 = "unsetenv"
+}
+
+/// Any of these says that a task run made the environment; an activated shell has none.
+const MARKS: [str; 4] = ["MISE_TASK_NAME", "MISE_PROJECT_ROOT", "MISE_CONFIG_ROOT", "MISE_ORIGINAL_CWD"]
+
+/// By name: the user's own settings are `MISE_*` too.
+const TASK_VARS: [str; 13] = [
+    "MISE_MONOREPO_ROOT", "MISE_AFFECTED", "MISE_AFFECTED_BASE", "MISE_AFFECTED_HEAD", "MISE_TASK_FILE", "MISE_TASK_DIR"
+    "MISE_TASK_COLOR", "MISE_TASK_MATRIX", "MISE_TASK_LOCKS", "MISE_TASK_PGID_MANAGED", "MISE_TASK_TIMINGS", "TRACEPARENT"
+    "TRACESTATE"
+]
+
+/// More than a diff ever unpacks to.
+const MOST: u64 = 16_000_000
+
+priv struct Diff {
+    old: Vec<(str, str)> = []
+    added: Vec<str> = []
+    path: Vec<str> = []
+}
+
+/// Takes the task's variables out of this process, before it starts anything or a second thread.
+pub fn leave() needs { Environ, std.sys.Env } {
+    let vars = std.sys.Env.vars()
+    let clean = without_task(vars)
+    for (name, _) in vars { if value(clean, name) is .None { let _ = Environ.unsetenv(std.bytes.of_str("$name\0").view_of()) } }
+    for (name, v) in clean { if value(vars, name) != .Some(v.clone()) { let _ = Environ.setenv(std.bytes.of_str("$name\0").view_of(), std.bytes.of_str("$v\0").view_of(), 1) } }
+}
+
+/// `vars` as they were before the mise task they come from; unchanged when they come from none.
+pub fn without_task(vars: Vec<(str, str)>) -> Vec<(str, str)> {
+    if !MARKS.to_vec().any({ m => !(value(vars, m) ?? "").is_empty() }) { return vars.clone() }
+    let diff = read(value(vars, "__MISE_DIFF") ?? "") ?? Diff {}
+    let out: Vec<(str, str)> = []
+    for (name, v) in vars {
+        if name == "PATH" { out.push((name.clone(), path_without(vars, diff.path))); continue }
+        if !name.starts_with("HELM_") && (diff.added.contains(name) || value(diff.old, name) is .Some(_)) { continue }
+        if MARKS.to_vec().contains(name) || TASK_VARS.to_vec().contains(name) || name.starts_with("__MISE_") || name.starts_with("usage_") { continue }
+        out.push((name.clone(), v.clone()))
+    }
+    for (name, v) in diff.old { if name != "PATH" && !name.starts_with("HELM_") && !name.starts_with("__MISE_") { out.push((name.clone(), v.clone())) } }
+    out
+}
+
+fn value(vars: Vec<(str, str)>, name: str) -> Option<str> {
+    for (n, v) in vars { if n == name { return .Some(v.clone()) } }
+    .None
+}
+
+/// The task's entries behind the others, those inside the project gone.
+fn path_without(vars: Vec<(str, str)>, added: Vec<str>) -> str {
+    let roots: Vec<str> = []
+    for name in ["MISE_PROJECT_ROOT", "MISE_CONFIG_ROOT"] { if value(vars, name) is .Some(r) && !r.is_empty() && r != "/" { roots.push(r.clone()) } }
+    let before = std.text.split(value(vars, "__MISE_ORIG_PATH") ?? "", ":")
+    let kept: Vec<str> = []
+    let behind: Vec<str> = []
+    for dir in std.text.split(value(vars, "PATH") ?? "", ":") {
+        if before.contains(dir) || !added.contains(dir) { kept.push(dir.clone()) }
+        else if !roots.any({ r => dir == r || dir.starts_with("$r/") }) { behind.push(dir.clone()) }
+    }
+    kept.append_move(behind)
+    std.text.join(kept, ":")
+}
+
+// ---------------------------------------------------------------- __MISE_DIFF
+
+/// base64 of zlib of MessagePack; `.None` for another mise's format.
+fn read(text: str) -> Option<Diff> {
+    if text.is_empty() { return .None }
+    let packed: Option<Vec<u8>> = try std.enc.base64_decode_vec_with(std.bytes.of_str(text).view_of(), .StandardNoPad, .Lenient)
+    let zlib = packed?
+    if zlib.len() < 6 { return .None }
+    let raw: Option<Vec<u8>> = try std.compress.deflate.inflate(zlib[2..zlib.len()], std.compress.deflate.Options { max_out: MOST, max_blocks: MOST, size_hint: 4096 })
+    let r = Reader { bytes: raw? }
+    let diff = Diff {}
+    for _ in 0..r.count(0x80, 0xde)? {
+        match r.text()? {
+            "v" => { let _ = r.number(1)? }
+            "old" => for _ in 0..r.count(0x80, 0xde)? { let name = r.text()?; diff.old.push((name, r.text()?)) }
+            "new" => for _ in 0..r.count(0x80, 0xde)? { diff.added.push(r.text()?); let _ = r.text()? }
+            "path" => for _ in 0..r.count(0x90, 0xdc)? { diff.path.push(r.text()?) }
+            _ => return .None
+        }
+    }
+    .Some(diff)
+}
+
+/// The MessagePack that a diff holds: maps, arrays and strings.
+priv struct Reader {
+    bytes: Vec<u8>
+    at: u64 = 0
+}
+
+priv fn Reader.number(mut r: Reader, size: u64) -> Option<u64> {
+    if size > r.bytes.len() - r.at { return .None }
+    let n: u64 = 0
+    for _ in 0..size { n = n * 256 + r.bytes[r.at].to_u64(); r.at += 1 }
+    .Some(n)
+}
+
+/// A map's or an array's length: in the tag (`short`), or in the 2 (`long`) or 4 bytes after it.
+priv fn Reader.count(mut r: Reader, short: u64, long: u64) -> Option<u64> {
+    let tag = r.number(1)?
+    if tag >= short && tag < short + 16 { return .Some(tag - short) }
+    if tag == long { r.number(2) } else if tag == long + 1 { r.number(4) } else { .None }
+}
+
+priv fn Reader.text(mut r: Reader) -> Option<str> {
+    let tag = r.number(1)?
+    let size = if tag >= 0xa0 && tag < 0xc0 { tag - 0xa0 } else if tag == 0xd9 { r.number(1)? } else if tag == 0xda { r.number(2)? } else if tag == 0xdb { r.number(4)? } else { return .None }
+    if size > r.bytes.len() - r.at { return .None }
+    let from = r.at
+    r.at += size
+    let text: Option<str> = try r.bytes[from..r.at].to_str()
+    text
+}
