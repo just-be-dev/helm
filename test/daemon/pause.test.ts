@@ -471,6 +471,10 @@ describe("parseRestartAt", () => {
 		assert.equal(parseRestartAt("+45s", now), now.getTime() + 45_000);
 		assert.equal(parseRestartAt("14:30", now), new Date("2026-03-02T14:30:00").getTime());
 		assert.equal(parseRestartAt("09:00", now), new Date("2026-03-03T09:00:00").getTime(), "tomorrow");
+		assert.equal(parseRestartAt("2:30 PM", now), new Date("2026-03-02T14:30:00").getTime());
+		assert.equal(parseRestartAt("12:00am", now), new Date("2026-03-03T00:00:00").getTime());
+		assert.equal(parseRestartAt("12:15 pm", now), new Date("2026-03-02T12:15:00").getTime());
+		assert.throws(() => parseRestartAt("14:30 PM", now), /no such time/);
 		assert.equal(parseRestartAt("2026-03-02T12:00:00Z", now), Date.parse("2026-03-02T12:00:00Z"));
 		assert.throws(() => parseRestartAt("soon", now), /--at takes/);
 		assert.throws(() => parseRestartAt("25:00", now), /no such time/);

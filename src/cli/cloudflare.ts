@@ -30,6 +30,7 @@ import {
 	storeCloudflareOAuth,
 } from "../daemon/settings/cloudflare-oauth.ts";
 import { piAuthPath, readPiAuth, readValues } from "../daemon/settings/pi-auth.ts";
+import { formatLocalTime } from "../protocol/time.ts";
 import { loadConfig } from "../store/config.ts";
 import { CliError, type CliIO, cliPaths, printJson } from "./io.ts";
 
@@ -248,7 +249,7 @@ export function cloudflareAuthSummary(
 	if (oauth && state === "ready") {
 		const expiry = oauth.refresh
 			? "refreshes automatically"
-			: `expires ${new Date(oauth.expires).toISOString()}, no refresh token`;
+			: `expires ${formatLocalTime(new Date(oauth.expires).toISOString())}, no refresh token`;
 		return {
 			mode: "oauth",
 			ok: true,
@@ -281,7 +282,7 @@ async function status(io: CliIO, options: CloudflareCommandOptions): Promise<num
 	if (credential) {
 		io.stdout(`  client ${credential.clientId}, scopes ${credential.scopes.join(" ") || "?"}\n`);
 		io.stdout(
-			`  access token expires ${new Date(credential.expires).toISOString()}${credential.refresh ? " (refreshable)" : ""}\n`,
+			`  access token expires ${formatLocalTime(new Date(credential.expires).toISOString())}${credential.refresh ? " (refreshable)" : ""}\n`,
 		);
 		if ((credential.accounts ?? []).length > 1) io.stdout(`  accounts: ${accountList(credential.accounts ?? [])}\n`);
 	}

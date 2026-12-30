@@ -138,7 +138,7 @@ test "comments on a selection, a note, an edit, a delete and a send" {
     assert !n.sending && n.drafts().is_empty() && n.sent_note is .Some(note) && note.text == "Sent 1 comment to Fix the flake. It is busy; they wait in its queue."
     // Sent, they wait folded, grey, with the time, and can no longer change.
     let shown = card(n, n.comments[0])
-    assert n.places(on()).earlier == [c.id.clone()] && shown.muted && shown.sent == "sent Nov 24 18:02" && shown.buttons.is_empty() && shown.place == "on v3 · Summary · line 3"
+    assert n.places(on()).earlier == [c.id.clone()] && shown.muted && shown.sent == "sent Nov 24 6:02 PM" && shown.buttons.is_empty() && shown.place == "on v3 · Summary · line 3"
     n.edit(c.id)
     n.delete(on(), c.id)
     assert n.composer is .None && n.take_calls().is_empty() && helm.annotate.say.earlier(n, 1) == "▸ Earlier · 1 sent"
@@ -226,7 +226,7 @@ test "drafts and questions sit by their passage, sent comments on their own vers
 test "a question shows its answers and a follow up waits for the next" {
     let n = questions()
     let turns = helm.annotate.say.turns(n, n.comments[1], 3600, { a, t => name(a, t) })
-    assert [(t.who.clone(), t.when.clone()) for t in turns] == [("Fix the flake", "Nov 24 19:30"), ("You", "Nov 24 19:30"), ("Fix the flake", "Nov 24 19:30")]
+    assert [(t.who.clone(), t.when.clone()) for t in turns] == [("Fix the flake", "Nov 24 7:30 PM"), ("You", "Nov 24 7:30 PM"), ("Fix the flake", "Nov 24 7:30 PM")]
     assert !helm.annotate.waiting(n.comments[1]) && !helm.annotate.waiting(n.comments[0])
     n.follow_up_start("q1")
     n.follow_up_send(on(), NOW)

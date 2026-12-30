@@ -5,19 +5,20 @@
  */
 
 import * as Schema from "effect/Schema";
-import { PROFILE_ID_PATTERN } from "./profiles.ts";
 import { formatModelRef, parseModelRef } from "./config.ts";
-import { type ThreadModelChoice, parseAllowSpec } from "./thread-models.ts";
 import type { AgentUpdateParams } from "./methods.ts";
 import {
 	type Agent,
+	THINKING_LEVELS,
 	THREAD_KINDS,
+	type ThinkingLevel,
 	type ThreadKind,
 	type ThreadThinkingPatch,
-	THINKING_LEVELS,
-	type ThinkingLevel,
 } from "./model.ts";
+import { PROFILE_ID_PATTERN } from "./profiles.ts";
 import { MutableStruct } from "./schema.ts";
+import { parseAllowSpec, type ThreadModelChoice } from "./thread-models.ts";
+import { formatLocalTime } from "./time.ts";
 
 /** The thinking level an agent without its own runs at (helmd's default). */
 export const DEFAULT_AGENT_THINKING: ThinkingLevel = "medium";
@@ -155,7 +156,7 @@ export function describeAgentSettings(agent: Agent, defaultMaxThreads?: number):
 			.filter((e) => e.allowedBy)
 			.map(
 				(e) =>
-					`          ${formatModelRef(e.model)} added by ${e.allowedBy?.name} at ${e.allowedBy?.at}${e.allowedBy?.request ? ` ("${e.allowedBy.request}")` : ""}`,
+					`          ${formatModelRef(e.model)} added by ${e.allowedBy?.name} at ${formatLocalTime(e.allowedBy?.at ?? "")}${e.allowedBy?.request ? ` ("${e.allowedBy.request}")` : ""}`,
 			),
 		`max threads: ${maxText}`,
 		...(agent.profile !== undefined

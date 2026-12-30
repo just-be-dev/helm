@@ -1,6 +1,7 @@
 /** `helm artifact list <agent>` and `helm artifact show <agent> <id>`: published artifacts, videos included. */
 
 import type { Artifact, ArtifactGetResult, ArtifactVersion } from "../protocol/artifacts.ts";
+import { formatLocalTime } from "../protocol/time.ts";
 import { resolveAgent } from "./commands.ts";
 import { CliError, type CliIO, connectCli, printJson } from "./io.ts";
 
@@ -34,7 +35,7 @@ export function formatArtifactList(artifacts: readonly Artifact[]): string {
 		.map((a) => {
 			const latest = a.versions[a.versions.length - 1];
 			const facts = latest ? [mib(latest.bytes), videoFacts(latest)].filter(Boolean).join(" · ") : "";
-			return `${a.id}  ${a.kind}  v${a.version}  ${a.title}${facts ? `  (${facts})` : ""}  ${a.updatedAt}`;
+			return `${a.id}  ${a.kind}  v${a.version}  ${a.title}${facts ? `  (${facts})` : ""}  ${formatLocalTime(a.updatedAt)}`;
 		})
 		.join("\n");
 }
@@ -43,7 +44,7 @@ export function formatArtifact(r: ArtifactGetResult, dir: string): string {
 	const v = r.version;
 	const lines = [
 		`${r.artifact.title}`,
-		`${r.artifact.id} · ${v.kind} · v${v.version} of ${r.artifact.version} · ${mib(v.bytes)} · ${v.mimeType} · by ${v.threadId} · ${v.createdAt}`,
+		`${r.artifact.id} · ${v.kind} · v${v.version} of ${r.artifact.version} · ${mib(v.bytes)} · ${v.mimeType} · by ${v.threadId} · ${formatLocalTime(v.createdAt)}`,
 		`file: ${r.path}`,
 	];
 	if (v.note) lines.push(`note: ${v.note}`);

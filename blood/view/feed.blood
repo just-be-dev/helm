@@ -113,7 +113,7 @@ fn one_line(mut v: ui.View<helm.Msg>, key: str, move click: Option<helm.Msg>, l:
         v.space()
         for id in threads { thread_chip(mut v, id) }
         if !more.is_empty() { let _ = tag(mut v, "more", more, 20.0, SMALL, MUTED) }
-        if !l.time.is_empty() { let _ = tag(mut v, "time", l.time, 60.0, SMALL, MUTED) }
+        if !l.time.is_empty() { let _ = tag(mut v, "time", l.time, 72.0, SMALL, MUTED) }
     }
 }
 
@@ -133,7 +133,7 @@ fn ran_row(mut v: ui.View<helm.Msg>, r: helm.feed.Ran, move fold: helm.Msg, offs
             let _ = tag(mut v, "state", l.mark, 200.0, CODE_SMALL_MEDIUM, tone(l.tone))
         }
         let _ = agent_link(mut v, "who", l.who_id, l.who, 140.0, SMALL_MEDIUM, BODY)
-        let _ = tag(mut v, "time", l.time, 60.0, SMALL, MUTED)
+        let _ = tag(mut v, "time", l.time, 72.0, SMALL, MUTED)
     }
 }
 
@@ -194,7 +194,7 @@ fn talk_row(s: helm.App, mut v: ui.View<helm.Msg>, t: helm.feed.Talk, w: f32) {
             }
         }
         let _ = agent_link(mut v, "who", l.who_id, l.who, 140.0, SMALL_MEDIUM, BODY)
-        let _ = tag(mut v, "time", l.time, 60.0, SMALL, MUTED)
+        let _ = tag(mut v, "time", l.time, 72.0, SMALL, MUTED)
     }
 }
 
@@ -241,7 +241,7 @@ fn talk_card(s: helm.App, mut v: ui.View<helm.Msg>, t: helm.feed.Talk, w: f32) {
                 if c.thread is .Some(id) { icon_button(mut v, "open", .Open, "Open thread", Button { help: "Open thread $id", help_side: .BelowEnd, ..QUIET }, .OpenThread(id.clone())) }
                 icon_button(mut v, "fold", .Fold, "Fold", Button { help: "Fold back to one line", help_side: .BelowEnd, ..QUIET }, .Feed(.Open(t.key.clone())))
             }
-            let _ = tag(mut v, "time", c.time, 60.0, SMALL, MUTED)
+            let _ = tag(mut v, "time", c.time, 72.0, SMALL, MUTED)
         }
         v.col("body", ui.Box { gap: 8.0, pad: ui.Insets { left: 26.0, right: 0.0, top: 0.0, bottom: 0.0 } }) { mut v => talk_body(s, mut v, t, c, inner - 26.0) }
     }

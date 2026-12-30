@@ -1453,7 +1453,7 @@ Usage:
        [--remove]               remove the finished ones (never forced; branches only if merged)
   helm open <thread>            take over a thread's session in an interactive pi
   helm daemon start|stop|status|logs [-n <lines>] [-f] [--force]
-  helm daemon restart [--at <+10m|14:30|ISO>] [--cancel]
+  helm daemon restart [--at <+10m|"2:30 PM"|14:30|ISO>] [--cancel]
                                 restart helmd on the code on disk: running threads pause after
                                 their current step, helmd restarts, and they resume. --at: later
   helm thread pause|resume <thread> | --all
@@ -2774,7 +2774,7 @@ resumes. The thread still resumes after the restart. If something is still busy 
 Pi process that does not answer, the hosted Orchestrator in a long turn), `helmd` restarts anyway, and
 whatever was cut short then comes back `interrupted`, as with `helm daemon stop` and start.
 
-`--at <time>` schedules a restart instead: `+10m`, `+1h30m`, `14:30` (the next time the clock
+`--at <time>` schedules a restart instead: `+10m`, `+1h30m`, `2:30 PM` or `14:30` (the next time the clock
 shows it) or an ISO time. Nothing pauses until then. A scheduled restart is kept in
 `run/restart.json`, so it still happens when `helmd` crashed or was stopped and started again
 before then. `--cancel` drops a pending or scheduled restart; the threads it already paused resume

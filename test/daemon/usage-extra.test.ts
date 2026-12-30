@@ -308,10 +308,10 @@ describe("extra usage: estimate by agent", () => {
 		];
 		const text = formatUsageSummary(s);
 		assert.match(text, /^Costs, last 7 days.*: \$3\.00 /u, "credits are not in the total");
-		assert.match(text, /Main: \$117\.22 this month, no monthly limit, as of Nov 18 12:00/);
+		assert.match(text, /Main: \$117\.22 this month, no monthly limit, as of Nov 18 12:00 PM/);
 		assert.match(text, /added in this range: \$6\.00/);
 		assert.match(text, /11-18 +\$4\.00/);
-		assert.match(text, /\$2\.00 between Nov 16 12:00 and Nov 17 12:00 \(not read in between/);
+		assert.match(text, /\$2\.00 between Nov 16 12:00 PM and Nov 17 12:00 PM \(not read in between/);
 		assert.match(text, /estimate by agent[^\n]*\n +Board +~\$4\.00\n +unattributed +~\$2\.00/);
 		assert.doesNotMatch(text, /covered by|not billed/);
 	});
@@ -335,7 +335,7 @@ describe("extra usage: notices", () => {
 		assert.equal(n?.notice, "extra_usage_rising");
 		assert.match(
 			n!.text,
-			/^Claude on Main: extra usage is rising, \+\$2\.00 since Nov 18 12:00 \(now \$12\.00 this month/,
+			/^Claude on Main: extra usage is rising, \+\$2\.00 since Nov 18 12:00 PM \(now \$12\.00 this month/,
 		);
 		assert.deepEqual(s.record(read(NOON + 20 * MIN, ON(13))), []);
 		const again = new ExtraUsageStore(path);
@@ -351,7 +351,7 @@ describe("extra usage: notices", () => {
 		assert.deepEqual(s.record(read(NOON, off, { windows: weekly(99, reset) })), []);
 		const [n] = s.record(read(NOON + 10 * MIN, off, { windows: weekly(100, reset) }));
 		assert.equal(n?.notice, "allowance_out");
-		assert.match(n!.text, /^Claude on Main: weekly allowance used up, .* Resets Nov 21 12:00\.$/);
+		assert.match(n!.text, /^Claude on Main: weekly allowance used up, .* Resets Nov 21 12:00 PM\.$/);
 		assert.match(n!.text, /extra usage off \(out of credits\): calls that need it will likely be refused, not charged/);
 		const again = new ExtraUsageStore(path);
 		assert.deepEqual(again.record(read(NOON + 20 * MIN, off, { windows: weekly(100, reset + 900) })), []);

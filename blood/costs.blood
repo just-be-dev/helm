@@ -196,10 +196,10 @@ pub fn cache_share(t: helm.protocol.UsageTotals) -> f64 {
     if prompt == 0 { 0.0 } else { t.cache_read_tokens.to_f64() / prompt.to_f64() }
 }
 
-/// "Nov 24" from "2026-11-24"; "14:00" from "2026-11-24T14".
+/// "Nov 24" from "2026-11-24"; "2:00 PM" from "2026-11-24T14".
 pub fn point_label(start: str) -> str {
     let parts = start.split("T")
-    if parts.len() > 1 { "${parts[1]}:00" } else { helm.time.month_day(start) ?? start.clone() }
+    if parts.len() > 1 { helm.time.twelve("${parts[1]}:00") } else { helm.time.month_day(start) ?? start.clone() }
 }
 
 // ---------------------------------------------------------------- names
@@ -522,12 +522,6 @@ pub fn extra_estimate(h: helm.protocol.ExtraUsageHistory) -> str {
     std.text.join(parts, " · ")
 }
 
-/// "Nov 24 14:05", local time.
-pub fn local_time(iso: str, offset: i64) -> str {
-    let .Some(t) = helm.time.local(iso, offset) else { return iso.clone() }
-    "${point_label(t[..10].clone())} ${t[11..16].clone()}"
-}
-
 /// Days listed per login; earlier ones are summed in one line.
 const EXTRA_DAYS: u64 = 10
 
@@ -560,10 +554,10 @@ pub fn extra_card(logins: Vec<helm.protocol.ExtraUsageHistory>, offset: i64) -> 
 fn extra(h: helm.protocol.ExtraUsageHistory, offset: i64) -> Extra {
     let name = h.profile_name.clone() ?? h.profile_id.clone()
     let currency = h.current.currency
-    let since = local_time(h.since, offset)
+    let since = helm.time.day_clock(h.since, offset)
     let out = Extra {
         who: if h.account is .Some(a) { "$name · $a" } else { name }
-        help: "Read ${local_time(h.as_of, offset)}, recorded since $since", total: extra_words(h.current)
+        help: "Read ${helm.time.day_clock(h.as_of, offset)}, recorded since $since", total: extra_words(h.current)
     }
     if h.added_usd <= 0.0 {
         if h.current.enabled != .Some(false) { out.notes.push("nothing added in this range (recorded since $since)") }
@@ -580,7 +574,7 @@ fn extra(h: helm.protocol.ExtraUsageHistory, offset: i64) -> Extra {
     for d in h.days[first..] {
         out.days.push(ExtraDay { label: point_label(d.day), share: if max > 0.0 { d.added_usd / max } else { 0.0 }, added: "+${credits(d.added_usd, currency)}" })
     }
-    out.gaps = ["+${credits(g.added_usd, currency)} between ${local_time(g.r#from, offset)} and ${local_time(g.to, offset)}: not read in between, so the day is unknown" for g in h.gaps]
+    out.gaps = ["+${credits(g.added_usd, currency)} between ${helm.time.day_clock(g.r#from, offset)} and ${helm.time.day_clock(g.to, offset)}: not read in between, so the day is unknown" for g in h.gaps]
     out.estimate = .Some("Estimate by agent: ${extra_estimate(h)}")
     out
 }

@@ -6,14 +6,11 @@
  */
 
 import type { ComputerStatusResult } from "../protocol/computer.ts";
+import { formatClock } from "../protocol/time.ts";
 import { resolveAgent } from "./commands.ts";
-import { type CliIO, CliError, connectCli, printJson } from "./io.ts";
+import { CliError, type CliIO, connectCli, printJson } from "./io.ts";
 
 export const COMPUTER_USAGE = "helm computer status | enable <agent> | disable <agent> | stop [--json]";
-
-function hhmm(iso: string): string {
-	return new Date(iso).toTimeString().slice(0, 5);
-}
 
 export function formatComputerStatus(s: ComputerStatusResult): string {
 	const lines: string[] = [];
@@ -35,7 +32,7 @@ export function formatComputerStatus(s: ComputerStatusResult): string {
 	}
 	lines.push(
 		s.lease
-			? `Screen: ${s.lease.threadName ?? s.lease.threadId} (${s.lease.threadId}) until ${hhmm(s.lease.expiresAt)}`
+			? `Screen: ${s.lease.threadName ?? s.lease.threadId} (${s.lease.threadId}) until ${formatClock(s.lease.expiresAt)}`
 			: "Screen: free",
 	);
 	for (const p of s.pending) lines.push(`  waiting for your approval: ${p.threadId} (item ${p.itemId})`);

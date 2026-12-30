@@ -21,8 +21,8 @@ import { HELM_MESSAGE, UI_KEYS } from "../../src/extension/shared/messages.ts";
 import { routerLink } from "../../src/extension/shared/router-link.ts";
 import { FakePiWorld } from "../../src/pi-child/fake.ts";
 import { ErrorCode, HelmError } from "../../src/protocol/errors.ts";
-import type { RoutingDecisionRecord } from "../../src/protocol/model.ts";
 import { joinMessageIdMarker } from "../../src/protocol/message-id.ts";
+import type { RoutingDecisionRecord } from "../../src/protocol/model.ts";
 import { joinReplyMarker } from "../../src/protocol/reply-to.ts";
 import { sleep, tempHome, testEnv, useClassifierRouter, waitFor } from "../helpers.ts";
 import { FakeAgents, FakePi, testHelm } from "./helpers.ts";
@@ -174,7 +174,7 @@ describe("Dispatch module", () => {
 			messageId: "m-1",
 			replyId: "e9",
 			quote: "Here are a few name ideas",
-			context: '[Replying to your answer at 16:53 to "Ideas?": "Here are a few name ideas"]',
+			context: '[Replying to your answer at 4:53 PM to "Ideas?": "Here are a few name ideas"]',
 		};
 		classifier.answer = () => scores({ board: 0.99, docs: 0.01 });
 		const result = await pi.input(joinReplyMarker(marker, "read this and fix any patterns you find"));

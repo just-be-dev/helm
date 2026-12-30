@@ -5,10 +5,10 @@ import { afterEach, beforeEach, describe, it } from "node:test";
 import type { HelmClient } from "../../src/client/index.ts";
 import { formatDigestCounts } from "../../src/extension/agent/format.ts";
 import { piHasContextFile, register } from "../../src/extension/agent/index.ts";
-import { buildAgentPrompt, AGENT_RULES_SECTION, AGENT_SECTION } from "../../src/extension/agent/prompt.ts";
+import { AGENT_RULES_SECTION, AGENT_SECTION, buildAgentPrompt } from "../../src/extension/agent/prompt.ts";
 import { loadSelfFromFiles } from "../../src/extension/agent/self.ts";
-import { AGENT_TOOL_NAMES, keepItemIds, scheduleSpecFrom } from "../../src/extension/agent/tools.ts";
 import { explainHelmError } from "../../src/extension/agent/tool-kit.ts";
+import { AGENT_TOOL_NAMES, keepItemIds, scheduleSpecFrom } from "../../src/extension/agent/tools.ts";
 import { ErrorCode, HelmError, notImplemented } from "../../src/protocol/errors.ts";
 import type { HelmMethod, ThreadStartParams } from "../../src/protocol/methods.ts";
 import { NEEDS_YOU_CONTEXT_MAX } from "../../src/protocol/model.ts";
@@ -572,7 +572,7 @@ describe("agent module", () => {
 			task: "Check the nightly e2e run.",
 			spec: { kind: "daily", time: "09:00", days: ["mon", "tue"] },
 		});
-		assert.match(set.text, /daily at 09:00 on mon, tue/);
+		assert.match(set.text, /daily at 9:00 AM local on mon, tue/);
 		const list = await runTool(api.tools, "schedule", { action: "list" });
 		assert.match(list.text, /1 schedule/);
 		const cancel = await runTool(api.tools, "schedule", { action: "cancel", scheduleId: "s1" });

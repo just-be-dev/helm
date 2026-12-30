@@ -56,8 +56,6 @@ import type { DeploymentInput } from "../protocol/model.ts";
 import { helmVersion } from "../protocol/version.ts";
 import { appCommand } from "./app.ts";
 import { artifactCommand } from "./artifact.ts";
-import { VIDEO_VOICE_USAGE, videoCommand } from "./video.ts";
-import { COMPUTER_USAGE, computerCommand } from "./computer.ts";
 import { BROWSER_USAGE, browserCommand } from "./browser.ts";
 import { cloudflareCommand } from "./cloudflare.ts";
 import {
@@ -77,6 +75,7 @@ import {
 	historyCommand,
 	needsCommand,
 	networkCommand,
+	pruneBuildCommand,
 	sendCommand,
 	statusCommand,
 	taskCommand,
@@ -84,8 +83,8 @@ import {
 	threadPauseCommand,
 	threadsCommand,
 	worktreesCommand,
-	pruneBuildCommand,
 } from "./commands.ts";
+import { COMPUTER_USAGE, computerCommand } from "./computer.ts";
 import { configCommand } from "./config-providers.ts";
 import { daemonLogs, daemonRestart, daemonStart, daemonStatus, daemonStop, parseRestartAt } from "./daemon.ts";
 import { openDispatch } from "./dispatch.ts";
@@ -93,8 +92,6 @@ import { doctorCommand } from "./doctor.ts";
 import { ACQUIRE_USAGE, acquireCommand, HANDOVER_USAGE, handoverCommand, leaseCommand } from "./handover.ts";
 import { CliError, type CliIO, processIO } from "./io.ts";
 import { machinesCommand } from "./machines.ts";
-import { acceptCommand, dismissCommand, inboxCommand, isTransferSend, sendFileCommand } from "./transfer.ts";
-import { UPDATE_USAGE, updateCommand } from "./update.ts";
 import { openCommand } from "./open.ts";
 import { profileCommand } from "./profiles.ts";
 import { reviewCommand } from "./review.ts";
@@ -102,6 +99,9 @@ import { routingCommand } from "./routing.ts";
 import { secretsCommand } from "./secrets.ts";
 import { stateCommand } from "./state.ts";
 import { installService } from "./systemd.ts";
+import { acceptCommand, dismissCommand, inboxCommand, isTransferSend, sendFileCommand } from "./transfer.ts";
+import { UPDATE_USAGE, updateCommand } from "./update.ts";
+import { VIDEO_VOICE_USAGE, videoCommand } from "./video.ts";
 
 export const USAGE = `helm: one thread for many agents, built on Pi.
 
@@ -179,7 +179,7 @@ Usage:
   helm computer stop            end the screen lease and run cua-driver revoke --all
   helm daemon start|stop|status|logs [-n <lines>] [-f] [--force]
   helm daemon install-service [--now]   systemd user unit for helmd (Linux)
-  helm daemon restart [--at <+10m|14:30|ISO>] [--cancel]
+  helm daemon restart [--at <+10m|"2:30 PM"|14:30|ISO>] [--cancel]
                                 restart helmd on the code on disk: running threads pause at their
                                 next step, helmd restarts, they resume. --at: later.
   helm cloudflare login         log the Orchestrator classifier in to Cloudflare (OAuth, instead of an API key)

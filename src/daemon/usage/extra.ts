@@ -17,13 +17,13 @@
  */
 
 import { renameSync } from "node:fs";
+import { formatLocalTime } from "../../protocol/time.ts";
 import {
 	type ExtraUsage,
 	type ExtraUsageHistory,
 	type ExtraUsageShare,
 	formatCredits,
 	formatExtraUsage,
-	formatLocalTime,
 	type SubscriptionLimits,
 	type UsageRange,
 } from "../../protocol/usage.ts";

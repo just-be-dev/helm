@@ -12,11 +12,12 @@ import { getMarkdownTheme, type Theme } from "@earendil-works/pi-coding-agent";
 import { type Component, Container, Markdown, Text, visibleWidth } from "@earendil-works/pi-tui";
 import { describeImages } from "../../protocol/attachments.ts";
 import type { Thread, TranscriptItem } from "../../protocol/model.ts";
+import { formatClock } from "../../protocol/time.ts";
 import {
 	HELM_MESSAGE,
 	type HelmAnswerDetails,
-	type HelmNeedsYouDetails,
 	type HelmHandoffDetails,
+	type HelmNeedsYouDetails,
 	type HelmNoticeDetails,
 	type HelmReplyDetails,
 	type HelmRoutedDetails,
@@ -95,13 +96,6 @@ function markdown(text: string, pad: number, theme: Theme, paddingY = 0): Markdo
 
 function fallbackText(text: string, pad: number, s: Style, label: string): Component {
 	return new Text(`${s.fg("dim", `[${label}]`)} ${text || s.fg("dim", "(empty)")}`, pad, 0);
-}
-
-function stamp(iso: string | undefined): string {
-	if (!iso) return "";
-	const d = new Date(iso);
-	if (Number.isNaN(d.getTime())) return "";
-	return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 }
 
 // ------------------------------------------------------------------ shared message types
@@ -404,7 +398,7 @@ export const renderDigestView: Renderer<DigestViewData> = (d, opts, theme, fallb
 	const s = themeStyle(theme);
 	const md = str(d?.markdown) || fallback;
 	const container = new Container();
-	const when = stamp(d?.fetchedAt);
+	const when = formatClock(d?.fetchedAt);
 	container.addChild(
 		new Text(s.fg("dim", `/digest${d?.agentId ? ` ${d.agentId}` : ""}${when ? ` · ${when}` : ""}`), opts.pad, 0),
 	);
@@ -417,7 +411,7 @@ export const renderThreadView: Renderer<ThreadViewData> = (d, opts, theme, fallb
 	if (!d?.thread || !isRecord(d.thread) || typeof d.thread.id !== "string")
 		return fallbackText(fallback, opts.pad, s, "thread");
 	const detail = buildThreadDetail(d.thread, Array.isArray(d.items) ? d.items : [], Date.now());
-	const when = stamp(d.fetchedAt);
+	const when = formatClock(d.fetchedAt);
 	const lines = [
 		`${s.bold(s.fg("accent", detail.title))}${when ? s.fg("dim", `  · ${when}`) : ""}`,
 		s.fg("muted", detail.meta),

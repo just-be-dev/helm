@@ -3,7 +3,6 @@
  */
 
 import { formatModelRef } from "../../protocol/config.ts";
-import { formatRunLine } from "../../protocol/thread-models.ts";
 import type { AgentInfo, ThreadReadResult } from "../../protocol/methods.ts";
 import type {
 	DeliveryOutcome,
@@ -15,9 +14,11 @@ import type {
 	ScheduleSpec,
 	Thread,
 } from "../../protocol/model.ts";
+import { attentionLabel, formatPullRequest } from "../../protocol/pull-requests.ts";
+import { formatRunLine } from "../../protocol/thread-models.ts";
+import { formatHhmm, formatTimeForAgent } from "../../protocol/time.ts";
 import { formatCostSplit } from "../../protocol/usage.ts";
 import { formatDeployment } from "../../store/digest.ts";
-import { attentionLabel, formatPullRequest } from "../../protocol/pull-requests.ts";
 import { clip, firstLine, indent } from "./tool-kit.ts";
 
 /** Longest tool output text (characters); Pi's own tools stop at 50 KB. */
@@ -78,7 +79,7 @@ export function formatThreadDetail(thread: Thread): string {
 		`where: ${placeText(thread)}`,
 		`turns: ${thread.usage.turns}, cost ${formatCostSplit(thread.usage.costUsd, thread.usage.subscriptionUsd)}`,
 	];
-	if (thread.lastTurnAt) lines.push(`last turn: ${thread.lastTurnAt}`);
+	if (thread.lastTurnAt) lines.push(`last turn: ${formatTimeForAgent(thread.lastTurnAt)}`);
 	return lines.join("\n");
 }
 
@@ -203,16 +204,16 @@ export function formatAgentInfo(info: AgentInfo, selfId: string | undefined): st
 function describeSpec(spec: ScheduleSpec): string {
 	switch (spec.kind) {
 		case "interval":
-			return `every ${spec.everyMinutes} min${spec.startAt ? ` from ${spec.startAt}` : ""}`;
+			return `every ${spec.everyMinutes} min${spec.startAt ? ` from ${formatTimeForAgent(spec.startAt)}` : ""}`;
 		case "daily":
-			return `daily at ${spec.time}${spec.days?.length ? ` on ${spec.days.join(", ")}` : ""}`;
+			return `daily at ${formatHhmm(spec.time)} local${spec.days?.length ? ` on ${spec.days.join(", ")}` : ""}`;
 		case "once":
-			return `once at ${spec.at}`;
+			return `once at ${formatTimeForAgent(spec.at)}`;
 	}
 }
 
 export function formatSchedule(schedule: Schedule): string {
-	const next = schedule.nextRunAt ? `, next ${schedule.nextRunAt}` : "";
+	const next = schedule.nextRunAt ? `, next ${formatTimeForAgent(schedule.nextRunAt)}` : "";
 	const state = schedule.enabled ? "" : " [disabled]";
 	return `- ${schedule.id}${state}: ${describeSpec(schedule.spec)}${next}\n    task: ${firstLine(schedule.task, 300)}`;
 }

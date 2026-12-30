@@ -5,6 +5,9 @@ test "params keep their order and types" {
     assert r == helm.request.Request { method: "a.b", params: r#"{"id":"x\"y","n":2,"on":true,"gone":null}"# }
 }
 
+/// The clock `offset` seconds east when it is `t` in UTC.
+fn utc(t: str, offset: i64) -> str { helm.time.clock("2026-11-24T${t}:00.000Z", offset) }
+
 test "helpers on text and time" {
     assert helm.text.one_line("short  text", 20) == "short text"
     let long = helm.text.one_line(std.text.repeat("a  b\n\nc ", 100), 20)
@@ -19,6 +22,11 @@ test "helpers on text and time" {
     assert helm.text.capital("") == ""
     assert helm.time.month_day("2026-11-27T02:46:00Z") == .Some("Nov 27")
     assert helm.time.month_day("nope") is .None
-    assert helm.time.clock("2026-11-24T23:30:00.000Z", 3600) == "00:30"
+    assert helm.time.clock("2026-11-24T23:30:00.000Z", 3600) == "12:30 AM"
+    // Midnight, noon, one and two digit hours, and offsets west and by the half hour.
+    assert utc("00:00", 0) == "12:00 AM" && utc("12:00", 0) == "12:00 PM" && utc("09:05", 0) == "9:05 AM"
+    assert utc("11:59", 0) == "11:59 AM" && utc("13:00", 0) == "1:00 PM" && utc("23:59", 0) == "11:59 PM"
+    assert utc("05:00", -18_000) == "12:00 AM" && utc("06:30", 19_800) == "12:00 PM" && helm.time.clock("nope", 0) == ""
+    assert helm.time.day_clock("2026-11-24T03:04:00.000Z", -18_000) == "Nov 23 10:04 PM" && helm.time.day_clock("nope", 0) == "nope"
     assert helm.time.day_of("2026-03-01T23:30:00.000Z", 3600) == .Some(20514)
 }

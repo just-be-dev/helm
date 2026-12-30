@@ -10,6 +10,7 @@ import { join } from "node:path";
 import type { PiChildFactory } from "../../pi-child/types.ts";
 import { parseModelRef } from "../../protocol/config.ts";
 import { ENV } from "../../protocol/env.ts";
+import { formatLocalDateTime } from "../../protocol/time.ts";
 import {
 	WORK_EARLIER_MAX,
 	WORK_OUTCOME_MAX,
@@ -106,7 +107,7 @@ export function buildPrompt(
 
 /** One log entry as the model sees it. */
 export function formatLogLine(e: WorkLogEntry): string {
-	const when = e.time.slice(0, 16).replace("T", " ");
+	const when = formatLocalDateTime(e.time);
 	const who: string[] = [];
 	if (e.threadId) who.push(e.threadName ? `${e.threadId} "${e.threadName}"` : e.threadId);
 	if (e.itemId) who.push(`item ${e.itemId}`);

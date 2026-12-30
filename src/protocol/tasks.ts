@@ -11,16 +11,17 @@
 import * as Schema from "effect/Schema";
 import { formatModelRef } from "./config.ts";
 import {
-	ThreadKind,
 	ModelRef,
 	TASK_PHASES,
 	TaskCounts,
 	TaskPhase,
 	ThinkingLevel,
 	type Thread,
+	ThreadKind,
 	ThreadState,
 } from "./model.ts";
 import { MutableStruct } from "./schema.ts";
+import { formatTimeForAgent } from "./time.ts";
 import { formatCostSplit } from "./usage.ts";
 
 export { TASK_PHASES, TaskCounts, TaskPhase };
@@ -277,9 +278,9 @@ export function formatTaskDetail(info: TaskInfo): string {
 		if (info.thread.error) lines.push(`error: ${info.thread.error}`);
 	}
 	if (task.outcome) lines.push(`outcome: ${task.outcome}`);
-	lines.push(`created: ${task.createdAt} by ${task.createdBy}`);
-	if (task.startedAt) lines.push(`started: ${task.startedAt}`);
-	if (task.endedAt) lines.push(`ended: ${task.endedAt}`);
+	lines.push(`created: ${formatTimeForAgent(task.createdAt)} by ${task.createdBy}`);
+	if (task.startedAt) lines.push(`started: ${formatTimeForAgent(task.startedAt)}`);
+	if (task.endedAt) lines.push(`ended: ${formatTimeForAgent(task.endedAt)}`);
 	lines.push("", "brief:", ...task.brief.split("\n").map((l) => `  ${l}`));
 	return lines.join("\n");
 }

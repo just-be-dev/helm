@@ -11,6 +11,7 @@ import type { HelmClient } from "../client/index.ts";
 import { ErrorCode, HelmError } from "../protocol/errors.ts";
 import type { HandoverAcquireResult, HandoverReleaseResult } from "../protocol/handover.ts";
 import type { LeaseClaimResult, LeaseStatusResult, LeaseView } from "../protocol/lease.ts";
+import { formatLocalTime } from "../protocol/time.ts";
 import { resolveAgent } from "./commands.ts";
 import { CliError, type CliIO, printJson } from "./io.ts";
 import { withClient } from "./machines.ts";
@@ -137,7 +138,7 @@ function describeLease(v: LeaseView, here: string): string {
 	const who = l.holder === here ? "this machine" : l.holder;
 	if (l.released)
 		return `${v.agentId}: ${v.role}, released by ${who}${l.handoverTo ? `, handed over to ${l.handoverTo}` : ""}`;
-	return `${v.agentId}: ${v.role}, held by ${who} (epoch ${l.epoch}, heartbeat ${l.heartbeat}${v.expired ? ", EXPIRED" : v.expiresAt ? `, expires ${v.expiresAt}` : ""})`;
+	return `${v.agentId}: ${v.role}, held by ${who} (epoch ${l.epoch}, heartbeat ${formatLocalTime(l.heartbeat)}${v.expired ? ", EXPIRED" : v.expiresAt ? `, expires ${formatLocalTime(v.expiresAt)}` : ""})`;
 }
 
 export function formatLeases(r: LeaseStatusResult): string {

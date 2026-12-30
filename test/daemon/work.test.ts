@@ -525,7 +525,7 @@ describe("work summary: the model's reply", () => {
 
 	it("puts the current summary and the new entries in the prompt, and splits a long backlog", () => {
 		const prompt = buildPrompt(undefined, [...log.values()], 12);
-		assert.match(prompt, /\[e1\] 2026-11-25 10:01 ask: the e2e test fails/);
+		assert.match(prompt, /\[e1\] 2026-11-25 \d{1,2}:01 [AP]M ask: the e2e test fails/);
 		assert.match(prompt, /\[e4\] .* needs_you \(board-3, item n1\): Merge\?/);
 		const many = Array.from({ length: 100 }, (_, i) => entry(i + 1, "ask", "y".repeat(900)));
 		const parts = batches(many, 10_000, 3);

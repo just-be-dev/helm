@@ -15,11 +15,13 @@
 
 import { readdirSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
+import { formatModelRef } from "../../protocol/config.ts";
 import { ENV } from "../../protocol/env.ts";
 import { forbidden, invalidParams, notFound } from "../../protocol/errors.ts";
 import type { HelmEvent } from "../../protocol/events.ts";
 import type { Agent } from "../../protocol/model.ts";
 import { isNetworkError, networkErrorLine } from "../../protocol/network.ts";
+import { formatLocalTime } from "../../protocol/time.ts";
 import {
 	formatWorkSummary,
 	type WorkContext,
@@ -29,7 +31,6 @@ import {
 	type WorkSummarizeResult,
 	type WorkSummary,
 } from "../../protocol/work.ts";
-import { formatModelRef } from "../../protocol/config.ts";
 import { ensureDir, readJson, writeFileAtomic, writeJsonAtomic } from "../../store/fs.ts";
 import { readMachine } from "../../store/machine.ts";
 import { agentPaths } from "../../store/paths.ts";
@@ -50,6 +51,7 @@ import {
 	SUMMARY_SYSTEM_PROMPT,
 	withModelHint,
 } from "./summarize.ts";
+
 export { WorkLog, WorkLogExtractor } from "./log.ts";
 
 export interface WorkPluginOptions {
@@ -329,7 +331,7 @@ export class RecentWork {
 		try {
 			const name = this.ctx.store.getAgent(agentId)?.name ?? agentId;
 			ensureDir(paths.drive);
-			const note = `Written by Helm from your work log (${summary.updatedAt.slice(0, 16).replace("T", " ")} UTC). Do not edit.`;
+			const note = `Written by Helm from your work log (${formatLocalTime(summary.updatedAt)}). Do not edit.`;
 			writeFileAtomic(
 				paths.recentMd,
 				formatWorkSummary({ summary, pending: 0, running: false }, { title: `Recent work: ${name}`, note }),

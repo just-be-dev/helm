@@ -61,7 +61,7 @@ pub fn allowance_card(s: helm.App, mut v: ui.View<helm.Msg>) {
     }
 }
 
-/// "Weekly ▬▬▬▬ 25%" over "resets Sat 22:59 · 5d 6h" and "on pace".
+/// "Weekly ▬▬▬▬ 25%" over "resets Sat 10:59 PM · 5d 6h" and "on pace".
 fn usage_window(mut v: ui.View<helm.Msg>, r: helm.allowance.Row, w: f32) {
     v.col(r.label, ui.Box { gap: 1.0 }) { mut v =>
         v.row("head", ui.Box { h: .Fixed(12.0), gap: 8.0, align: .Center }) { mut v =>
