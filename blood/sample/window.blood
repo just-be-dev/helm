@@ -53,7 +53,7 @@ pub fn show(mut a: helm.App, name: str, data: helm.sample.Data) -> bool fails { 
         "task-sheet" | "task-mark-done" => "tasks"
         "task-delivered-changes" => "task-delivered"
         "agent-purpose-edit" | "agent-menu" => "agent"
-        "thread-full" => "thread"
+        "thread-full" | "thread-new-activity" => "thread"
         "crash-report" | "crash-report-narrow" => "feed"
         "offline" | "dispatch" | "composer" | "composer-markdown" => "mention"
         "waiting" | "waiting-working" | "waiting-several" | "waiting-long" | "waiting-narrow" | "waiting-stopping" | "waiting-only" | "thread-starting" => "activity"
@@ -110,6 +110,7 @@ pub fn show(mut a: helm.App, name: str, data: helm.sample.Data) -> bool fails { 
         "usage-card" | "usage-card-two" => a.window.usage_over = .Some(helm.view.Popup { at: ui.Rect.zero() })
         "agent-menu" => a.window.menu = .Some(helm.window.Open { menu: .Agent("board"), popup: helm.view.Popup { at: ui.Rect.new(140.0, 176.0, 0.0, 0.0) } })
         "restart" => a.window.ribbon_open = true
+        "thread-new-activity" => { opened(mut a, THREAD_OPEN); helm.change(mut a.thread) { mut t => { t.scrolled_up = true; t.seen = 0 } } }
         "thread-files" => a.artifacts.files_open.insert("board-3")
         "images" => {
             let looks: Vec<(str, u32, u32, u32, u32)> = [("a", 320, 200, 0x284678, 0xb45a8c), ("b", 240, 240, 0x1e6e5a, 0xdcc878), ("c", 300, 180, 0x5a3c28, 0x3c78c8)]

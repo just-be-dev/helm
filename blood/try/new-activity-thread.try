@@ -1,0 +1,9 @@
+# The same in a thread beside the page, where the end is far below.
+start scene=thread-new-activity size=1180x760
+expect "↓ New activity"
+expect no "Context compacted"
+scroll down 40 900,560
+expect "↓ New activity"
+click button "↓ New activity"
+expect no "↓ New activity"
+expect "Context compacted"

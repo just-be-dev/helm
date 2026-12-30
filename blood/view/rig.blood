@@ -6,11 +6,12 @@ pub struct Rig { pub app: Held, pub w: ui.Scene<helm.Msg>, sh: ui.FakeShell, non
 /// The number of `press_with`'s presses.
 const PRESS: u64 = 1
 
-pub struct Held { pub a: helm.App }
+/// `log`: what it was told, for a test to look at.
+pub struct Held { pub a: helm.App, pub log: Vec<str> = [] }
 
 impl ui.App<helm.Msg> for Held {
     fn draw(s: Held, mut v: ui.View<helm.Msg>) { helm.view.window(s.a, mut v) }
-    fn on(mut s: Held, msg: helm.Msg, mut cmds: ui.Cmds<helm.Msg>) { helm.update(mut s.a, msg.clone(), s.a.now) }
+    fn on(mut s: Held, msg: helm.Msg, mut cmds: ui.Cmds<helm.Msg>) { s.log.push("$msg"); helm.update(mut s.a, msg.clone(), s.a.now) }
 }
 
 pub fn open(page: str) -> Rig needs { std.sys.Fs, std.sys.Env } fails { std.sys.IoError, std.Malformed, std.json.Bad } {

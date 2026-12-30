@@ -58,7 +58,7 @@ test "an agent in the sidebar opens its pane" {
 test "Reply on a card starts a message to its agent, and Send queues it" {
     provide { std.sys.Host } {
         let r = open()?
-        r.send(.Activate { id: at("page/main/card/items/list/column/rows").child(r.app.feed.items[0].key()).child("head").child("icons").child("reply-board").child("action") })
+        r.send(.Activate { id: at("page/main/card/scrolls/items/list/column/rows").child(r.app.feed.items[0].key()).child("head").child("icons").child("reply-board").child("action") })
         assert r.app.composer.draft.text == "@b "
         assert r.w.focused() == helm.view.field_id(r.app, .Composer)
         r.send(.Commit { text: "merge it" })
@@ -296,9 +296,9 @@ test "a running thread pauses, fills the window and goes back" {
         r.press("page/thread/top/column/head/bar/pause/action")
         assert r.app.calls.any { c => c.request.method == "thread.pause" }
         r.press("page/thread/top/column/head/bar/expand/action")
-        assert r.app.thread is .Some(t) && t.full && r.shows("page/main/card/thread/log")
+        assert r.app.thread is .Some(t) && t.full && r.shows("page/main/card/thread/scrolls/log")
         r.key(.Char { ch: 102 }, ui.Mods { cmd: true, shift: true })
-        assert r.app.thread is .Some(t) && !t.full && r.shows("page/thread/log")
+        assert r.app.thread is .Some(t) && !t.full && r.shows("page/thread/scrolls/log")
     }
 }
 
@@ -356,7 +356,7 @@ test "a needs-you row in the feed opens into its card, and folds again" {
     provide { std.sys.Host } {
         let r = open()?
         let key = r.app.feed.items[1].key()
-        let row = at("page/main/card/items/list/column/rows").child(key)
+        let row = at("page/main/card/scrolls/items/list/column/rows").child(key)
         r.send(.Activate { id: row })
         assert r.app.feed.open.contains(key)
         r.send(.Activate { id: row.child("head").child("icons").child("fold").child("action") })
@@ -466,7 +466,7 @@ test "a thread takes the pane's place in a narrow window, and Escape brings the 
         r.w = ui.Scene.open<helm.Msg>(1024, 760.0, 800.0)
         r.w.prefer(.Instant)
         r.draw()
-        assert r.shows("page/thread/log") && r.shows("page/sidebar")
+        assert r.shows("page/thread/scrolls/log") && r.shows("page/sidebar")
         assert !r.shows("page/main")
         // A menu closes before the thread.
         r.press("page/thread/say/column/at/box/foot/delivery/action")

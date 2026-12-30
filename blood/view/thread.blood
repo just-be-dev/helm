@@ -20,30 +20,31 @@ fn conversation(s: helm.App, mut v: ui.View<helm.Msg>, t: helm.inspector.OpenThr
             if t.read.is_some() { thread_facts(s, mut v, info, inner - 24.0) }
         }
     }
-    v.scroll("log", ui.Box { w: .Fixed(w), h: .Fill, pad: ui.Insets.xy(0.0, 12.0) }) { mut v =>
-        centred(mut v, "list", w) { mut v, inner =>
-            v.col("rows", ui.Box { gap: 12.0, pad: ui.Insets.xy(16.0, 0.0) }) { mut v =>
-                let room = inner - 32.0
-                if t.error is .Some(why) { small(mut v, "error", why, DANGER) }
-                if t.read is .Some(r) && r.transcript is .Some(tr) && tr.truncated { button(mut v, "older", "Load older messages", Button { kind: .Ghost }, .Inspector(.LoadOlder)) }
-                for i in 0..t.blocks.len() {
-                    let key = t.blocks[i].key.clone()
-                    if t.anchor == .Some(key.clone()) {
-                        v.col(key, ui.Box { gap: 6.0, pad: ui.Insets.all(8.0), style: v.style(ui.Style { radius: 12.0, border: .Some(ink(v, WARN_EDGE)), border_w: 1.0 }) }) { mut v =>
-                            let _ = tag(mut v, "asked", "⚑ Asked here", 120.0, SMALL_MEDIUM, WARN)
-                            block(s, mut v, t, i, room - 18.0, info.role)
-                        }
-                    } else { v.col(key, ui.Box {}) { mut v => block(s, mut v, t, i, room, info.role) } }
+    under_pill(mut v, w, if t.pill() { .Some(.Inspector(.Jump)) } else { .None }) { mut v =>
+        v.scroll("log", ui.Box { w: .Fixed(w), h: .Fill, pad: ui.Insets.xy(0.0, 12.0) }) { mut v =>
+            centred(mut v, "list", w) { mut v, inner =>
+                v.col("rows", ui.Box { gap: 12.0, pad: ui.Insets.xy(16.0, 0.0) }) { mut v =>
+                    let room = inner - 32.0
+                    if t.error is .Some(why) { small(mut v, "error", why, DANGER) }
+                    if t.read is .Some(r) && r.transcript is .Some(tr) && tr.truncated { button(mut v, "older", "Load older messages", Button { kind: .Ghost }, .Inspector(.LoadOlder)) }
+                    for i in 0..t.blocks.len() {
+                        let key = t.blocks[i].key.clone()
+                        if t.anchor == .Some(key.clone()) {
+                            v.col(key, ui.Box { gap: 6.0, pad: ui.Insets.all(8.0), style: v.style(ui.Style { radius: 12.0, border: .Some(ink(v, WARN_EDGE)), border_w: 1.0 }) }) { mut v =>
+                                let _ = tag(mut v, "asked", "⚑ Asked here", 120.0, SMALL_MEDIUM, WARN)
+                                block(s, mut v, t, i, room - 18.0, info.role)
+                            }
+                        } else { v.col(key, ui.Box {}) { mut v => block(s, mut v, t, i, room, info.role) } }
+                    }
+                    let live = s.activity_of(t.id)
+                    // The picture is ahead of the thread's record when a turn just ended.
+                    let resting = live is .Some(a) && (a.waits() || a.left_on())
+                    if (t.live() && !resting) || (t.read.is_none() && t.error.is_none()) || (live is .Some(a) && a.starting()) { now(s, mut v, live, room) }
+                    if live is .Some(a) { waiting_cards(s, mut v, a, room) }
                 }
-                let live = s.activity_of(t.id)
-                // The picture is ahead of the thread's record when a turn just ended.
-                let resting = live is .Some(a) && (a.waits() || a.left_on())
-                if (t.live() && !resting) || (t.read.is_none() && t.error.is_none()) || (live is .Some(a) && a.starting()) { now(s, mut v, live, room) }
-                if live is .Some(a) { waiting_cards(s, mut v, a, room) }
             }
         }
     }
-    if t.pill() { pill(mut v, "new-activity", w, .Inspector(.Jump)) }
     if t.read.is_some() { say(s, mut v, info, w) }
 }
 

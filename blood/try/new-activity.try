@@ -1,0 +1,8 @@
+# Something new below while the reader is further up: the button lies over the feed, lets the wheel through, and goes to the end.
+start scene=feed-new-activity size=1180x760
+expect "↓ New activity"
+expect "clef 0.93"
+scroll down 20 700,300
+expect "↓ New activity"
+click button "↓ New activity"
+expect no "↓ New activity"

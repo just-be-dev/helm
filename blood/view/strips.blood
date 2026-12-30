@@ -1,5 +1,5 @@
-/// What is pinned between the feed and the composer, besides what needs you (`view/needs.blood`): new activity below, a
-/// login that broke, a thread that drives the computer, quiet threads, and what runs.
+/// What is pinned between the feed and the composer, besides what needs you (`view/needs.blood`): a login that broke, a
+/// thread that drives the computer, quiet threads, and what runs. And the way back to the end, over what scrolls.
 namespace helm.view
 
 /// A pinned strip `w` points wide at most, in the middle of the pane, with a gap over it.
@@ -7,15 +7,21 @@ fn strip(mut v: ui.View<helm.Msg>, key: str, w: f32, body: |mut ui.View<helm.Msg
     v.col("$key-at", ui.Box { pad: ui.Insets { left: 0.0, right: 0.0, top: 6.0, bottom: 0.0 } }) { mut v => centred(mut v, key, w, body) }
 }
 
-/// The feed's pill while the user reads further up.
-fn new_activity(s: helm.App, mut v: ui.View<helm.Msg>, w: f32) {
-    if s.feed.scrolled_up && s.feed.unseen { pill(mut v, "new-activity", w, .Feed(.Jump)) }
-}
+/// The box that holds what scrolls in a pane, and its pill. Always there, so that what scrolls keeps its id, and with it
+/// its place, when the pill comes and goes.
+const UNDER_PILL: str = "scrolls"
 
-/// The way back to the end. It lies over what scrolls, just above what is pinned.
-fn pill(mut v: ui.View<helm.Msg>, key: str, w: f32, move msg: helm.Msg) {
-    v.row(key, ui.Box { w: .Fixed(w), h: .Fixed(28.0), align: .Center, justify: .Center }) { mut v =>
-        button(mut v, "jump", helm.feed.NEW_ACTIVITY, Button { size: .Regular }, msg)
+/// `body`, which scrolls and fills the pane, with the way back to its end (`jump`) over it while there is one. Only the
+/// button is in the way there: the box that places it lets the pointer through, and `pick` looks past it.
+fn under_pill(mut v: ui.View<helm.Msg>, w: f32, jump: Option<helm.Msg>, body: |mut ui.View<helm.Msg>| -> ()) {
+    v.stack(UNDER_PILL, ui.Box { w: .Fixed(w), h: .Fill }) { mut v =>
+        body(mut v)
+        if jump is .Some(msg) {
+            let clear = v.style(ui.Style { blocks_input: false })
+            v.col("pill-at", ui.Box { w: .Fixed(w), h: .Fill, align: .Center, justify: .End, pad: ui.Insets { left: 0.0, right: 0.0, top: 0.0, bottom: 6.0 }, style: clear }) { mut v =>
+                button(mut v, "new-activity", helm.feed.NEW_ACTIVITY, Button { size: .Regular }, msg.clone())
+            }
+        }
     }
 }
 
