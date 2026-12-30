@@ -68,6 +68,8 @@ describe("supervisor: the answer to the user survives what arrives mid-run", () 
 	const send = (text: string, messageId: string) =>
 		h!.client.request("agent.send", { agentId: "board", text, messageId });
 	const replies = () => h!.eventsOf("agent.reply").filter((e) => e.text !== "ready");
+	/** Every turn's reply has reached this client: helmd is idle a moment before its events arrive here. */
+	const answered = () => replies().length === turns.length && idle();
 	/** The replies Orchestrator shows the user. */
 	const shown = () => {
 		const state = new DispatchState();
@@ -78,7 +80,7 @@ describe("supervisor: the answer to the user survives what arrives mid-run", () 
 	/** A thread whose report the agent has read, with a tracked pull request. */
 	const threadWithPull = async (agent: HelmClient, worktree?: string) => {
 		await agent.request("thread.start", { name: "Rename", task: "rename it", worktree: false });
-		await waitFor(() => turns.some((t) => t.includes("Thread report")) && idle());
+		await waitFor(() => turns.some((t) => t.includes("Thread report")) && answered());
 		if (worktree) {
 			mkdirSync(worktree, { recursive: true });
 			h!.supervisor.updateThread("board-1", {
@@ -159,7 +161,7 @@ describe("supervisor: the answer to the user survives what arrives mid-run", () 
 		await send("question", "q1");
 		await h.supervisor.deliver("board-agent", { text: "[helm] CI failed", source: "system" });
 		hold.resolve();
-		await waitFor(() => turns.length === 2 && idle());
+		await waitFor(() => turns.length === 2 && answered());
 		assert.deepEqual(
 			replies().map((e) => [e.text, e.inReplyToUser, e.inReplyTo]),
 			[
@@ -183,7 +185,7 @@ describe("supervisor: the answer to the user survives what arrives mid-run", () 
 		await send("question", "q1");
 		await h.supervisor.deliver("board-agent", { text: "[helm] CI failed", source: "system" });
 		hold.resolve();
-		await waitFor(() => turns.length === 2 && idle());
+		await waitFor(() => turns.length === 2 && answered());
 		assert.deepEqual(
 			replies().map((e) => e.needsYouChanged),
 			[true, false],
@@ -204,7 +206,7 @@ describe("supervisor: the answer to the user survives what arrives mid-run", () 
 		await send("question", "q1");
 		await waitFor(() => h.supervisor.pendingFor("board-agent").reports.length === 1);
 		reported.resolve();
-		await waitFor(() => turns.length === 2 && idle());
+		await waitFor(() => turns.length === 2 && answered());
 		assert.deepEqual(
 			replies().map((e) => [e.text, e.question?.status]),
 			[
@@ -246,6 +248,7 @@ describe("supervisor: the answer to the user survives what arrives mid-run", () 
 		const factory: PiChildFactory = (options) => new RpcPiChild({ ...options, command: pi });
 		h = await boot(home, { world: Object.assign(new FakePiWorld(), { factory }) });
 		await h.client.request("agent.create", { name: "Board", purpose: "p" });
+		await h.event("agent.reply");
 		await waitFor(() => idle());
 		const before = h.eventsOf("agent.reply").length;
 		const request = (text: string, messageId: string, mode: "queue" | "steer") =>
