@@ -88,6 +88,33 @@ pub fn answer_text(item: helm.protocol.DigestItem) -> str {
     if text.is_empty() { option.clone() } else { "$option — $text" }
 }
 
+// ---------------------------------------------------------------- merging
+
+/// The commit helmd merges when the user picks `option` and adds nothing (src/daemon/merge); none when the pick only
+/// goes to the agent. Sent with the answer, so what gets merged is what this item showed.
+pub fn merges(item: helm.protocol.DigestItem, option: Option<str>, words: bool) -> Option<str> {
+    let m = item.merge.clone()?
+    if m.state is .None && !words && option == .Some(m.option.clone()) { .Some(m.commit.clone()) } else { .None }
+}
+
+/// "Merges helm/board-3 at 4be19c0 into main and pushes it."
+pub fn merge_line(m: helm.protocol.DigestMerge) -> str {
+    let commit = m.commit[..std.num.min(m.commit.len(), 7)]
+    "Merges ${m.branch} at $commit into ${m.into}${if m.push { " and pushes it" } else { "" }}."
+}
+
+/// Where a picked merge is: "Merging helm/board-3 into main…", or why it stopped.
+pub fn merge_state(item: helm.protocol.DigestItem) -> Option<str> {
+    let m = item.merge.clone()?
+    match m.state ?? "" {
+        "merging" => .Some("Merging ${m.branch} into ${m.into}…")
+        "failed" => .Some("Could not merge ${m.branch}: ${m.note ?? "unknown"}")
+        _ => .None
+    }
+}
+
+pub fn merging(item: helm.protocol.DigestItem) -> bool { item.merge is .Some(m) && m.state == .Some("merging") }
+
 // ---------------------------------------------------------------- cards in the transcript
 
 /// How needs-you items ended (`needsYou.history` plus each `digest.changed`'s `resolved`; the
@@ -198,6 +225,13 @@ pub fn card_title(state: ItemState, agent: str) -> str {
 
 @derive(Eq, Show) pub struct Card { pub state: ItemState, pub title: str, pub items: Vec<CardItem> }
 
+/// [merge_state] of an item as it stands now.
+fn merge_now(live: Option<Live>, agent_id: str, snapshot: helm.protocol.DigestItem) -> Option<str> {
+    let .Some(now) = live else { return merge_state(snapshot) }
+    for a in now.agents { if a.agent_id == agent_id { return merge_state((a.digest.needs_you.find { i => i.id == snapshot.id })?) } }
+    .None
+}
+
 /// A `helm-needs-you` card with each item's state now; none for an emptied list.
 pub fn card(d: helm.protocol.NeedsYouDetails, live: Option<Live>) -> Option<Card> {
     if d.items.is_empty() { return .None }
@@ -209,7 +243,7 @@ pub fn card(d: helm.protocol.NeedsYouDetails, live: Option<Live>) -> Option<Card
             id: item.id.clone(), text: item.text.clone(), state
             fresh: if !open { .None } else if d.added.contains(item.id) { .Some("new") } else if d.changed.contains(item.id) { .Some("updated") } else { .None }
             options: if open { item.options.len() } else { 0 }
-            status: status_line(state, answer, d.agent_name)
+            status: if state == .Answered && merge_now(live, d.agent_id, item) is .Some(said) { .Some(Status { before: said }) } else { status_line(state, answer, d.agent_name) }
         })
     }
     let state = card_state([i.state for i in items])
@@ -252,13 +286,22 @@ pub fn Panel.ready(p: Panel, item: helm.protocol.DigestItem) -> bool {
     item_id: str
     @std.Json(omit_empty: true) option: Option<str>
     @std.Json(omit_empty: true) text: Option<str>
+    @std.Json(omit_empty: true) merge_commit: Option<str>
 }
 
 /// The answer to send, or none when there is nothing to send.
 pub fn Panel.send(p: Panel, item: helm.protocol.DigestItem) -> Option<helm.request.Request> {
     let text = p.own_words(item)
     if p.option is .None && text is .None { return .None }
-    .Some(helm.call.of("needsYou.answer", AnswerParams { agent_id: p.agent_id.clone(), item_id: p.item_id.clone(), option: p.option.clone(), text }))
+    let merge_commit = merges(item, p.option, text.is_some())
+    .Some(helm.call.of("needsYou.answer", AnswerParams { agent_id: p.agent_id.clone(), item_id: p.item_id.clone(), option: p.option.clone(), text, merge_commit }))
+}
+
+/// What Send does on an item that offers a merge: it merges, or why it doesn't. None when nothing that merges is picked.
+pub fn Panel.merge_note(p: Panel, item: helm.protocol.DigestItem) -> Option<str> {
+    let m = item.merge.clone()?
+    if m.state.is_some() || p.option != .Some(m.option.clone()) { return .None }
+    .Some(if p.own_words(item).is_some() { "With a note, the answer goes to the agent and nothing is merged." } else { merge_line(m) })
 }
 
 /// The link to open before answering with `option`: the item's `link` when the option has
@@ -370,7 +413,7 @@ fn send(mut a: helm.App) {
 }
 
 @derive(std.Json) struct Delivery { delivery: str = "" }
-@derive(std.Json) struct AnswerResult { send: Option<Delivery> = .None }
+@derive(std.Json) struct AnswerResult { send: Option<Delivery> = .None, item: helm.protocol.DigestItem = helm.protocol.DigestItem {} }
 
 pub fn replied(mut a: helm.App, move tag: Tag, reply: helm.Reply) {
     let failed = reply.failure()
@@ -383,8 +426,10 @@ pub fn replied(mut a: helm.App, move tag: Tag, reply: helm.Reply) {
         if same { helm.change(mut a.need) { mut p => { p.sending = false; p.error = .Some(helm.error_text(e)) } } }
         return
     }
-    let kept = reply.read<AnswerResult>() is .Ok(r) && r.send is .Some(s) && s.delivery == "waiting"
-    a.say("Sent to $name${if kept { " (kept for its next run)" } else { "" }}.")
+    let got = reply.read<AnswerResult>()
+    let kept = got is .Ok(r) && r.send is .Some(s) && s.delivery == "waiting"
+    if got is .Ok(r) && merging(r.item) && merge_state(r.item) is .Some(said) { a.say(said) }
+    else { a.say("Sent to $name${if kept { " (kept for its next run)" } else { "" }}.") }
     if same { a.need = .None }
     helm.helmd.read_status(mut a)
     helm.session.read(mut a)

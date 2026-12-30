@@ -326,14 +326,17 @@ pub fn footer(r: helm.review.Review, agents: Vec<helm.protocol.AgentDigest>) -> 
         let names = [section_title(r, .Group(id.clone())) for id in ids]
         out.gate = .Some("${names.len()} high-risk group${plural(names.len())} not reviewed: ${std.text.join(names, ", ")}. Approve anyway, or review first.")
     }
-    out.about = if item is .Some(i) {
+    let merge = r.merges(agents)
+    out.about = if merge is .Some(m) {
+        "Approve: ${helm.needs.merge_line(m)}"
+    } else if item is .Some(i) {
         "Answers ${i.0}: ${helm.plain(i.1.text)}"
     } else if requested is .Some(v) {
         "Changes requested ${day(v.at)}; more comments go to the thread.".replace(" ;", ";")
     } else {
         "No open question from the agent; the verdict goes to the thread."
     }
-    out.approve = if r.busy { "Sending…" } else if out.anyway { "Approve anyway" } else { "Approve" }
+    out.approve = if r.busy { "Sending…" } else if out.anyway { "Approve anyway" } else if merge.is_some() { "Approve and merge" } else { "Approve" }
     // Changes already requested with no question open and nothing new to send: asking again would say
     // nothing new; more comments go through "Send".
     if item.is_some() || requested.is_none() || drafts > 0 {

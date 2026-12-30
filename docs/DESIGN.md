@@ -127,6 +127,7 @@ normal session files, `helm open <thread>` can hand one to an interactive Pi.
                             HELM_HOME too long for a socket path: /tmp/helm-<uid>/<hash>.sock
   run/helmd.pid, run/helmd.log   single-instance lock (pid), daemon log (run/helmd.1.log: previous part)
   run/main-moves.json       main's last tips per repository, and the notices about them (see Main moved under a thread)
+  run/merges.json           merges the user picked that are not finished and told yet (see Merge on pick)
   run/usage-limits.json     last subscription limits and the waits after a refusal (src/daemon/usage/gate.ts)
   run/stopped               present while helmd is stopped on purpose (see Supervisor, Restart)
   run/app-crashes/          the app's own crash reports (written by the app, not helmd;
@@ -1613,8 +1614,9 @@ no entry for it.
    Request changes). The app shows a Review button on such items and on thread rows with a branch.
 5. The user steps through groups (`J` next, `R` reviewed), comments on groups, hunks or lines,
    and answers. A question can be answered by the thread with `review_reply` (`review.reply`).
-6. **Approve** answers the needs-you item; **the agent then merges**, as for any approved merge.
-   There is no Merge button and no merge code in helmd or the app. **Request changes** sends the
+6. **Approve** answers the needs-you item. When the item offers a merge of the version on screen and
+   there are no comments or words with the approval, helmd merges it ("Merge on pick"; the footer says
+   so before the press). Otherwise the agent is woken and merges. **Request changes** sends the
    drafted comments to the thread as one numbered message and answers "Changes requested". The
    review stays open where the user was ("Changes requested · <thread> working…"); more comments
    and another Request changes go to the thread as before.
@@ -2297,6 +2299,54 @@ they are shown, without taking over the screen: nothing opens unless the user op
   Copy and Decline (a running one is in the command dock, "Proposed commands"). The toolbar's *Transcript* button switches back to the chat view.
 - **CLI.** `helm needs` lists open items with ids and options; `helm answer <id> [--option
   <label>] [text…|-]` answers one.
+
+### Merge on pick
+
+The user's pick of a merge option merges, at once and exactly the commit they were asked about
+(`src/daemon/merge`). It is for projects that merge locally; a branch with an open tracked pull
+request is refused.
+
+- **The offer is explicit.** `needs_you add` takes `merge`: `option` (the label that merges),
+  `branch`, `commit` (the branch's head, the commit that was reviewed), `message`, and optionally `into`
+  (default `main`), `push` (default true) and `project` (default the agent's). For example:
+
+  ```json
+  { "action": "add", "text": "Merge helm-34 (login redirect)?", "threadId": "helm-34",
+    "link": "helm://review/helm-34",
+    "options": [{ "label": "Merge", "recommended": true }, { "label": "Not yet" }],
+    "merge": { "option": "Merge", "branch": "helm/helm/login-redirect", "commit": "4be19c0",
+               "message": "Merge helm-34: login redirect" } }
+  ```
+
+  helmd checks it then (`checkOffer`) and refuses one it could not do. It is kept as
+  `DigestItem.merge`; only `digest.needsYou` can write it. Nothing is ever inferred from a label: an
+  item without `merge` wakes the agent as before.
+- **Only the user's pick merges.** The answer must name the option, carry no note or image, and carry
+  `mergeCommit`, the commit the client showed. The app, `/needs` and the guided review send it; `helm
+  answer` does not, so it wakes the agent, as any other answer does. Agent and thread connections are
+  refused. This is no sandbox: an agent with a shell could run `git push` itself.
+- **How.** Fetch, check, build the merge commit beside the checkout (`git merge-tree`, `git
+  commit-tree`; always a merge commit), push it (never forced), and only then fast-forward local
+  main. So a conflict or a refused push leaves local and origin main where they were. Nothing is
+  forced, stashed, reset or discarded. One merge at a time per repository.
+- **It stops**, and wakes the agent with the reason, on a conflict; uncommitted changes to tracked
+  files, an untracked file in the way, or a merge, rebase or other git command under way in main's
+  checkout; local commits origin lacks; a failed fetch or a refused push; a commit hook only `git
+  merge` would run; a missing branch. The item then shows why and waits for the agent.
+- **A branch that moved** since the offer merges nothing: the item opens again and names the new commit.
+- **After it**: the item is resolved, the thread's task is done and the thread archived (its worktree
+  stays), the user gets one line (`merge.changed`), and the agent reads the result at its next turn. It
+  is woken only when the merge stopped or tasks became ready that nobody started. Main's move is
+  noticed as any other ("Main moved under a thread").
+- **The next task.** `autoStart: true` in `task_plan` or `task_update` queues a task. After a merge
+  that worked, helmd starts the agent's first ready queued task through `thread.start`, within its
+  thread limit. One per merge; a task that is not queued never starts by itself.
+- **Restarts.** The job is in `run/merges.json` from the pick until its end was told, with the merge
+  commit's id before anything moves. The next helmd asks origin (or local main) for that id, and pushes
+  the same commit again if it is not there, so nothing merges twice.
+- **When origin has it but local main could not follow** (files changed during the push), it counts as
+  merged, and both the user and the agent are told that local main is behind. When a push was cut off
+  and origin can't be asked, the item says that it is not known.
 
 ### Proposed commands
 

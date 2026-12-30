@@ -84,6 +84,11 @@ export const Task = MutableStruct({
 	 */
 	needsUserAck: Schema.optionalKey(Schema.Boolean),
 	/**
+	 * Queued for automatic start (set by the agent): after a merge the user picked, helmd starts the
+	 * first ready task that has it (DESIGN.md "Merge on pick"). Without it a task never starts by itself.
+	 */
+	autoStart: Schema.optionalKey(Schema.Boolean),
+	/**
 	 * Set by helmd once a needs-you item with this task's thread id, or linking one of its artifacts,
 	 * was added (a design doc's open decisions): the user was asked about it there, so a delivered
 	 * task never gets an Accept row of its own, not even after the item is resolved.
@@ -303,6 +308,8 @@ export const TaskPlanItem = MutableStruct({
 	parent: Schema.optionalKey(Schema.String),
 	/** The result is something for the user to look at: the task waits for their acceptance before it is done. */
 	needsUserAck: Schema.optionalKey(Schema.Boolean),
+	/** See `Task.autoStart`. */
+	autoStart: Schema.optionalKey(Schema.Boolean),
 }).annotate({ identifier: "TaskPlanItem" });
 export interface TaskPlanItem extends Schema.Schema.Type<typeof TaskPlanItem> {}
 
@@ -342,6 +349,8 @@ export const TaskUpdateParams = MutableStruct({
 	outcome: Schema.optionalKey(Schema.String),
 	/** true: `done` waits for the user's acceptance (`delivered`); false: never, even with an artifact. */
 	needsUserAck: Schema.optionalKey(Schema.Boolean),
+	/** See `Task.autoStart`. */
+	autoStart: Schema.optionalKey(Schema.Boolean),
 }).annotate({ identifier: "TaskUpdateParams" });
 export interface TaskUpdateParams extends Schema.Schema.Type<typeof TaskUpdateParams> {}
 export const TaskUpdateResult = MutableStruct({

@@ -17,6 +17,7 @@ import { defaultAutoUpdatePlugin } from "./auto-update/index.ts";
 import { defaultGitMaintenancePlugin } from "./git-maintenance/index.ts";
 import { defaultLeasePlugin } from "./lease/index.ts";
 import { defaultMainMovesPlugin } from "./main-moves/index.ts";
+import { defaultMergePlugin } from "./merge/index.ts";
 import { defaultMailPlugin } from "./mail/index.ts";
 import { defaultTransferPlugin } from "./transfer/index.ts";
 import { defaultMachinePlugin } from "./machine/index.ts";
@@ -52,6 +53,8 @@ export const defaultPlugins: DaemonPlugin[] = [
 	defaultQuietPlugin,
 	// After the supervisor: tells threads when their project's main got changes to files they change.
 	defaultMainMovesPlugin,
+	// After computer use and elicitation: it wraps digest.needsYou and needsYou.answer for merge offers.
+	defaultMergePlugin,
 	defaultDispatchHostPlugin,
 	defaultSettingsPlugin,
 	defaultSecretsPlugin,

@@ -350,13 +350,17 @@ async function answerNeed(
 	entry: NeedEntry,
 	answer: { option?: string; text?: string },
 ): Promise<string> {
-	const params: { agentId: string; itemId: string; option?: string; text?: string } = {
+	const params: { agentId: string; itemId: string; option?: string; text?: string; mergeCommit?: string } = {
 		agentId: entry.agentId,
 		itemId: entry.item.id,
 	};
 	if (answer.option) params.option = answer.option;
 	if (answer.text) params.text = answer.text;
+	const { merge } = entry.item;
+	if (merge && !merge.state && answer.option === merge.option) params.mergeCommit = merge.commit;
 	const result = await ui.client().request("needsYou.answer", params);
+	if (result.item.merge?.state === "merging")
+		return `Merging ${result.item.merge.branch} into ${result.item.merge.into}…`;
 	// The overlay and the widget update from the digest.changed event that follows.
 	const kept = result.send.delivery === "waiting" ? " (kept for its next run)" : "";
 	return `Sent to ${entry.agentName}${kept}.`;

@@ -88,6 +88,7 @@ All tasks run through mise (`mise install` once; it runs `npm install`).
 | `src/cli/`, `bin/helm` | WP5 | |
 | `src/daemon/dispatch-host/`, `src/protocol/dispatch.ts` | WP10 | helmd runs Orchestrator for the app; `dispatch.*` methods and `dispatch.event` notifications. |
 | `src/daemon/settings/`, `src/protocol/settings.ts` | Settings | `settings.*`: the classifier credentials in Pi's auth.json, for the app's Settings view (`app/src/settings.rs`). |
+| `src/daemon/merge/`, `src/protocol/merge.ts` | Merge on pick | Merges a needs-you item's offered commit when the user picks it. The only code in helmd that moves a project's main. |
 | `src/daemon/usage/`, `src/protocol/usage.ts` | Usage | The usage ledger (`usage.jsonl`) and `usage.summary`, for `helm costs`, `/costs` and the app's Costs view (`app/src/costs.rs`). |
 | `src/daemon/live-reload/`, `src/daemon/lifecycle.ts` | Live reload | helmd follows its own checkout (docs/guide.md "Live reload"); `ctx.lifecycle` (busy checks, recycling, `daemon.restart`). |
 | `src/daemon/auto-update/` | Auto-update | helmd fetches origin and fast-forwards its checkout (DESIGN.md "Auto-update"); live reload applies the pull. |

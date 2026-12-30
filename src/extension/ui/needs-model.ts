@@ -108,7 +108,15 @@ export function needContextLines(entry: NeedEntry, nowMs: number): string[] {
 	];
 	const refs = [item.threadId ? `thread ${item.threadId}` : "", item.link ?? ""].filter(Boolean);
 	if (refs.length) lines.push(refs.join(" · "));
-	if (item.answer) {
+	const { merge } = item;
+	if (merge && !merge.state)
+		lines.push(
+			`${merge.note ? `${merge.note} ` : ""}"${merge.option}" merges ${merge.branch} at ${merge.commit.slice(0, 7)} into ${merge.into}${merge.push ? " and pushes" : ""}.`,
+		);
+	if (merge?.state === "merging") lines.push(`Merging ${merge.branch} into ${merge.into}…`);
+	else if (merge?.state === "failed")
+		lines.push(`Could not merge: ${merge.note ?? "unknown"} · waiting for ${entry.agentName}`);
+	else if (item.answer) {
 		const when = agoIso(item.answer.answeredAt, nowMs);
 		lines.push(
 			`✓ You answered${when ? ` ${when === "now" ? "just now" : `${when} ago`}` : ""}: ${answerText(item)} · ${item.elicitation ? "waiting for decision in browser" : `waiting for ${entry.agentName} to resolve it`}`,

@@ -241,6 +241,14 @@ export function interpretEvent(event: HelmEvent, state: DispatchState, catchUp =
 			const level = event.phase === "failed" ? "warning" : "info";
 			return [{ type: "notice", details: { level, text: event.text, seq: event.seq } }];
 		}
+		case "merge.changed":
+			// The merge the user picked ended: the one line they get for it.
+			return [
+				{
+					type: "notice",
+					details: { level: event.phase === "merged" ? "info" : "warning", text: event.text, seq: event.seq },
+				},
+			];
 		case "usage.notice":
 			// A Claude allowance ran out or extra usage began: helmd sends each once.
 			return [{ type: "notice", details: { level: "warning", text: event.text, seq: event.seq } }];

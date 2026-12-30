@@ -169,3 +169,20 @@ test "a card is open while any item is, then answered, then resolved" {
     assert text_of(helm.needs.status_line(.Resolved, answer(.None, .Some("not yet")), "Helm")) == "✓ Resolved · you wrote “not yet”"
     assert text_of(helm.needs.status_line(.Answered, .None, "Helm")) == "Answered · waiting for Helm"
 }
+
+fn sent(p: helm.needs.Panel, i: helm.protocol.DigestItem) -> str { if p.send(i) is .Some(r) { r.params.clone() } else { "" } }
+
+test "only a bare pick of the merge option carries the commit to merge" {
+    let merge = helm.protocol.DigestMerge { option: "Merge it", branch: "b", commit: "4be19c0d2f6a", into: "main" }
+    let item = helm.protocol.DigestItem { id: "m", options: [helm.protocol.NeedsYouOption { label: "Merge it" }, helm.protocol.NeedsYouOption { label: "Not yet" }], merge: .Some(merge.clone()) }
+    let pick = helm.needs.Panel { agent_id: "a", item_id: "m", option: .Some("Merge it") }
+    assert sent(pick, item) == r#"{"agentId":"a","itemId":"m","option":"Merge it","mergeCommit":"4be19c0d2f6a"}"#
+    assert pick.merge_note(item) == .Some("Merges b at 4be19c0 into main.")
+    let noted = helm.needs.Panel { text: "squash it", ..pick.clone() }
+    assert !sent(noted, item).contains("mergeCommit") && noted.merge_note(item) == .Some("With a note, the answer goes to the agent and nothing is merged.")
+    let other = helm.needs.Panel { option: .Some("Not yet"), ..pick.clone() }
+    assert !sent(other, item).contains("mergeCommit") && other.merge_note(item) is .None
+    // One that stopped is the agent's to sort out: picking again tells the agent.
+    let stopped = helm.protocol.DigestItem { merge: .Some(helm.protocol.DigestMerge { state: .Some("failed"), ..merge }), ..item.clone() }
+    assert !sent(pick, stopped).contains("mergeCommit")
+}

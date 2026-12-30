@@ -143,6 +143,7 @@ import {
 	ThreadUsage,
 	TranscriptItem,
 } from "./model.ts";
+import { MergeOffer } from "./merge.ts";
 import { NetworkStatus } from "./network.ts";
 import { EffectiveMcpServer, PiMcpConfig } from "./pi-mcp.ts";
 import {
@@ -1349,6 +1350,8 @@ export const DigestNeedsYouParams = MutableStruct({
 	agentId: Schema.optionalKey(Schema.String),
 	/** Add an item. */
 	add: Schema.optionalKey(DigestItemInput),
+	/** With `add`: one of its options merges a branch when the user picks it. Refused when it could not merge now. */
+	merge: Schema.optionalKey(MergeOffer),
 	/**
 	 * Resolve (remove) an item by id. It leaves the list (it never goes to `done`); `drop` records
 	 * it as dropped (moot) instead of resolved.
@@ -1432,6 +1435,11 @@ export const NeedsYouAnswerParams = MutableStruct({
 	mode: Schema.optionalKey(DeliveryMode),
 	/** Images that go with the answer (as in `agent.send`). They do not count as an answer by themselves. */
 	images: Schema.optionalKey(Schema.mutable(Schema.Array(ImageAttachment))),
+	/**
+	 * Items with a `merge`: the commit the client showed the user (`DigestItem.merge.commit`). helmd
+	 * merges only with it; without it (an older client, `helm answer`) the pick goes to the agent.
+	 */
+	mergeCommit: Schema.optionalKey(Schema.String),
 }).annotate({ identifier: "NeedsYouAnswerParams" });
 export interface NeedsYouAnswerParams extends Schema.Schema.Type<typeof NeedsYouAnswerParams> {}
 export const NeedsYouAnswerResult = MutableStruct({

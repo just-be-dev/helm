@@ -753,3 +753,28 @@ test "gallery images" {
     assert helm.review.gallery.missing(g[0], assets, .None) == "Screenshot missing" && helm.review.gallery.missing(g[1], assets, .None) == "Loading…"
     assert helm.review.gallery.missing(g[1], assets, .Some("Gone")) == "Gone" && helm.review.gallery.missing(g[2], assets, .None) == "New on the branch"
 }
+
+test "approving the commit an item offers to merge merges it" {
+    let merge = helm.protocol.DigestMerge { option: "Merge it", branch: "helm/b-3", commit: "bbbbbbb2", into: "main", push: true }
+    let ask = helm.protocol.DigestItem { id: "i1", link: .Some("helm://review/b-3"), merge: .Some(merge.clone()) }
+    let agents: Vec<helm.protocol.AgentDigest> = [helm.protocol.AgentDigest { name: "Board", digest: helm.protocol.Digest { needs_you: [ask.clone()] } }]
+    let g = guide()?
+    g.state.comments = []
+    let r = showing(g)
+    r.item_id = .Some("i1")
+    r.summary = ""
+    r.gate = .Some([])
+    let f = helm.review.say.footer(r, agents)
+    assert f.about == "Approve: Merges helm/b-3 at bbbbbbb into main and pushes it."
+    r.approve(agents)
+    let (why, params) = only(mut r, "review.setState")
+    assert params.contains(r#""mergeCommit":"bbbbbbb2""#)
+    r.answered(why, .Ok(r#"{ "state": {}, "answered": { "agentId": "board", "itemId": "i1", "messageId": "" } }"#))
+    assert r.outcome == .Some(helm.review.Outcome { ok: true, text: "Approved. Merging helm/b-3 into main…" })
+    // Another commit than the one on screen, or words for the agent: it goes to the agent.
+    agents[0].digest.needs_you = [helm.protocol.DigestItem { merge: .Some(helm.protocol.DigestMerge { commit: "c", ..merge }), ..ask.clone() }]
+    assert r.merges(agents) is .None
+    agents[0].digest.needs_you = [ask]
+    r.summary = "Squash it"
+    assert r.merges(agents) is .None
+}

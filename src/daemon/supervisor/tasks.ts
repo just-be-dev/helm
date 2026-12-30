@@ -102,7 +102,7 @@ function checkTaskEffort(
 	}
 }
 
-function checkAck(value: unknown, name: string): boolean {
+function checkFlag(value: unknown, name: string): boolean {
 	if (typeof value !== "boolean") throw invalidParams(`${name} must be true or false`);
 	return value;
 }
@@ -142,6 +142,13 @@ export function findCycle(edges: ReadonlyMap<string, readonly string[]>): string
 	return undefined;
 }
 
+const byDaemon = new WeakMap<DaemonContext, Tasks>();
+
+/** The task rules of this helmd (for the merge plugin), if its supervisor runs. */
+export function tasksOf(ctx: DaemonContext): Tasks | undefined {
+	return byDaemon.get(ctx);
+}
+
 export class Tasks {
 	private readonly ctx: DaemonContext;
 	private readonly sup: Supervisor;
@@ -151,6 +158,7 @@ export class Tasks {
 		this.ctx = ctx;
 		this.sup = sup;
 		this.options = options;
+		byDaemon.set(ctx, this);
 		sup.taskReportNote = (threadId, state) => this.reportNote(threadId, state);
 	}
 
@@ -329,7 +337,8 @@ export class Tasks {
 				updatedAt: now,
 			};
 			if (task.blockedBy.includes(id)) throw invalidParams(`tasks[${i}] cannot depend on itself`);
-			if (item.needsUserAck !== undefined) task.needsUserAck = checkAck(item.needsUserAck, `tasks[${i}].needsUserAck`);
+			if (item.needsUserAck !== undefined) task.needsUserAck = checkFlag(item.needsUserAck, `tasks[${i}].needsUserAck`);
+			if (item.autoStart !== undefined) task.autoStart = checkFlag(item.autoStart, `tasks[${i}].autoStart`);
 			if (item.kind !== undefined) task.kind = checkKind(item.kind, `tasks[${i}].kind`);
 			if (item.model !== undefined) task.model = checkTaskModel(item.model, `tasks[${i}].model`);
 			if (item.thinking !== undefined) task.thinking = checkTaskThinking(item.thinking, `tasks[${i}].thinking`);
@@ -372,7 +381,8 @@ export class Tasks {
 			}
 		}
 		if (params.outcome !== undefined) patch.outcome = oneLine(params.outcome, "outcome", TASK_OUTCOME_MAX);
-		if (params.needsUserAck !== undefined) patch.needsUserAck = checkAck(params.needsUserAck, "needsUserAck");
+		if (params.needsUserAck !== undefined) patch.needsUserAck = checkFlag(params.needsUserAck, "needsUserAck");
+		if (params.autoStart !== undefined) patch.autoStart = checkFlag(params.autoStart, "autoStart");
 		const add = checkIdList(params.addBlockedBy, "addBlockedBy");
 		const remove = new Set(checkIdList(params.removeBlockedBy, "removeBlockedBy"));
 		if (add.length > 0 || remove.size > 0) {
@@ -597,6 +607,43 @@ export class Tasks {
 		});
 		this.changed(task.agentId, [updated], ready, "user", `The user accepted ${task.id} "${task.title}"; it is done.`);
 		return { task: updated, ready };
+	}
+
+	/**
+	 * The user's pick merged a task's branch: the task is done and its thread archived, whatever it
+	 * still waited for (the pick is the acceptance). Tells nobody: the merge plugin's note does.
+	 * `task` is absent when there was nothing to finish; `running`: its thread is working again, so
+	 * the task stays open.
+	 */
+	async merged(taskId: string, outcome: string): Promise<{ task?: Task; ready: string[]; running?: true }> {
+		const task = this.store.getTask(taskId);
+		if (!task || (task.status !== "active" && task.status !== "delivered")) return { ready: [] };
+		const thread = this.store.getThread(task.id);
+		if (thread?.state === "running") return { ready: [], running: true };
+		const endedAt = new Date().toISOString();
+		const patch: Partial<Task> = { status: "done", endedAt };
+		if (!task.outcome) patch.outcome = oneLine(outcome, "outcome", TASK_OUTCOME_MAX);
+		if (thread?.role === "thread") patch.run = taskRunOf(thread, "done", endedAt);
+		const { value: updated, ready } = await this.readyAfter(task.agentId, async () => {
+			const next = this.store.updateTask(task.id, patch);
+			if (thread && thread.state !== "archived") {
+				try {
+					await this.options.archive(thread);
+				} catch (error) {
+					this.store.saveTask(task);
+					throw error;
+				}
+			}
+			return next;
+		});
+		this.publish(task.agentId, [updated], ready);
+		return { task: updated, ready };
+	}
+
+	/** The agent's first ready task queued for automatic start (`Task.autoStart`). */
+	nextAutoStart(agentId: string): Task | undefined {
+		const ready = this.readyIds(agentId);
+		return this.store.listTasks({ agentId }).find((t) => t.autoStart === true && ready.has(t.id));
 	}
 
 	/** `task.requestChanges`: a delivered task goes back to active and the agent hears what to change. */

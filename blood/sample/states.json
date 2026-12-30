@@ -4215,5 +4215,171 @@
     }
    ]
   }
+ },
+ "needs-merge": {
+  "base": "mention",
+  "needsYou": {
+   "board": [
+    {
+     "id": "n1",
+     "text": "Merge board-3 (fix flaky checkout test)? CI is green.",
+     "threadId": "board-3",
+     "askedAt": "2026-12-02T17:19:00.000Z",
+     "options": [
+      {
+       "label": "Merge it",
+       "description": "board-3's worktree is archived",
+       "recommended": true
+      },
+      {
+       "label": "Not yet",
+       "description": "keep the branch"
+      }
+     ],
+     "merge": {
+      "option": "Merge it",
+      "project": "/Users/you/code/shop",
+      "branch": "helm/board/fix-flaky-checkout",
+      "commit": "4be19c0d2f6a7731c05e8a94b1f3d2c6e7a80b95",
+      "into": "main",
+      "push": true,
+      "message": "Merge the flaky checkout fix",
+      "threadId": "board-3"
+     }
+    }
+   ]
+  }
+ },
+ "needs-merging": {
+  "base": "mention",
+  "needsYou": {
+   "board": [
+    {
+     "id": "n1",
+     "text": "Merge board-3 (fix flaky checkout test)? CI is green.",
+     "threadId": "board-3",
+     "askedAt": "2026-12-02T17:19:00.000Z",
+     "options": [
+      {
+       "label": "Merge it",
+       "description": "board-3's worktree is archived",
+       "recommended": true
+      },
+      {
+       "label": "Not yet",
+       "description": "keep the branch"
+      }
+     ],
+     "merge": {
+      "option": "Merge it",
+      "project": "/Users/you/code/shop",
+      "branch": "helm/board/fix-flaky-checkout",
+      "commit": "4be19c0d2f6a7731c05e8a94b1f3d2c6e7a80b95",
+      "into": "main",
+      "push": true,
+      "message": "Merge the flaky checkout fix",
+      "threadId": "board-3",
+      "state": "merging"
+     },
+     "answer": {
+      "option": "Merge it",
+      "answeredAt": "2026-12-02T17:39:00.000Z",
+      "by": "helm-app",
+      "messageId": "a-9"
+     }
+    }
+   ]
+  }
+ },
+ "needs-merge-failed": {
+  "base": "mention",
+  "needsYou": {
+   "board": [
+    {
+     "id": "n1",
+     "text": "Merge board-3 (fix flaky checkout test)? CI is green.",
+     "threadId": "board-3",
+     "askedAt": "2026-12-02T17:19:00.000Z",
+     "options": [
+      {
+       "label": "Merge it",
+       "description": "board-3's worktree is archived",
+       "recommended": true
+      },
+      {
+       "label": "Not yet",
+       "description": "keep the branch"
+      }
+     ],
+     "merge": {
+      "option": "Merge it",
+      "project": "/Users/you/code/shop",
+      "branch": "helm/board/fix-flaky-checkout",
+      "commit": "4be19c0d2f6a7731c05e8a94b1f3d2c6e7a80b95",
+      "into": "main",
+      "push": true,
+      "message": "Merge the flaky checkout fix",
+      "threadId": "board-3",
+      "state": "failed",
+      "note": "it conflicts with main in src/checkout.ts and test/checkout.test.ts"
+     },
+     "answer": {
+      "option": "Merge it",
+      "answeredAt": "2026-12-02T17:39:00.000Z",
+      "by": "helm-app",
+      "messageId": "a-9"
+     }
+    }
+   ]
+  }
+ },
+ "needs-merge-moved": {
+  "base": "mention",
+  "needsYou": {
+   "board": [
+    {
+     "id": "n1",
+     "text": "Merge board-3 (fix flaky checkout test)? CI is green.",
+     "threadId": "board-3",
+     "askedAt": "2026-12-02T17:19:00.000Z",
+     "options": [
+      {
+       "label": "Merge it",
+       "description": "board-3's worktree is archived",
+       "recommended": true
+      },
+      {
+       "label": "Not yet",
+       "description": "keep the branch"
+      }
+     ],
+     "merge": {
+      "option": "Merge it",
+      "project": "/Users/you/code/shop",
+      "branch": "helm/board/fix-flaky-checkout",
+      "commit": "a07c2e9b1f6a7731c05e8a94b1f3d2c6e7a80b95",
+      "into": "main",
+      "push": true,
+      "message": "Merge the flaky checkout fix",
+      "threadId": "board-3",
+      "note": "helm/board/fix-flaky-checkout got new commits since you were asked (4be19c0 is now a07c2e9). Look again before you merge."
+     }
+    }
+   ]
+  }
+ },
+ "needs-merged": {
+  "base": "mention",
+  "needsYou": {
+   "board": []
+  },
+  "notices": [
+   {
+    "id": "merge-88",
+    "level": "info",
+    "text": "Merged helm/board/fix-flaky-checkout into main and pushed it (c81d5f2).",
+    "time": "2026-12-02T17:39:20.000Z"
+   }
+  ]
  }
 }

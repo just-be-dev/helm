@@ -83,3 +83,20 @@ test "a delivered task is a row to accept" {
     helm.update(mut a, r.buttons[1].msg.clone(), a.now)
     assert labels(first(a))[1] == "Accepting…"
 }
+
+/// Board asks to merge; `more` goes into the item, `state` into its merge.
+fn merge_app(more: str, state: str) -> helm.App {
+    board("{|id|:|m|,|text|:|Merge board-3?|,|options|:[{|label|:|Merge it|,|recommended|:true},{|label|:|Not yet|}]$more,|merge|:{|option|:|Merge it|,|project|:|/p|,|branch|:|b|,|commit|:|4be19c0d2f6a|,|into|:|main|,|push|:true,|message|:|m|$state}}")
+}
+
+test "a merge item says what its button merges, and where the merge is" {
+    let answer = ",|answer|:{|option|:|Merge it|,|answeredAt|:|2026-11-24T17:59:00Z|}"
+    assert first(merge_app("", "")).buttons[0].help == "Merges b at 4be19c0 into main and pushes it."
+    let going = merge_app(answer, ",|state|:|merging|")
+    assert helm.tray.tray(going) is .Some(t) && t.title == "1 merging"
+    assert first(going).answered == .Some("Merging b into main…") && first(going).buttons.is_empty()
+    let failed = first(merge_app(answer, ",|state|:|failed|,|note|:|it conflicts|"))
+    assert failed.error == .Some("Could not merge b: it conflicts") && failed.answered == .Some("waiting for Board")
+    let moved = first(merge_app("", ",|note|:|b got new commits|"))
+    assert moved.error == .Some("b got new commits") && !moved.buttons.is_empty()
+}

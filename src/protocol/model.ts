@@ -10,6 +10,7 @@ import * as Schema from "effect/Schema";
 import * as Struct from "effect/Struct";
 import { ImageRef } from "./attachments.ts";
 import { DigestComputer } from "./computer.ts";
+import { DigestMerge } from "./merge.ts";
 import { AgentPiConfig } from "./pi-mcp.ts";
 import { MutableStruct } from "./schema.ts";
 
@@ -696,6 +697,11 @@ export const DigestItem = MutableStruct({
 	 * screen lease and goes to no agent.
 	 */
 	computer: Schema.optionalKey(DigestComputer),
+	/**
+	 * Needs-you items only: the merge that one of the options does (`MergeOffer`, DESIGN.md "Merge on
+	 * pick"), checked and set by helmd. Only the user's pick starts it.
+	 */
+	merge: Schema.optionalKey(DigestMerge),
 }).annotate({ identifier: "DigestItem" });
 export interface DigestItem extends Schema.Schema.Type<typeof DigestItem> {}
 export const COMMAND_SHELLS: readonly CommandShell[] = ["zsh", "bash", "sh"];

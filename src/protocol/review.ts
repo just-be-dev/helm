@@ -576,6 +576,11 @@ export const ReviewSetStateParams = MutableStruct({
 	 * checked against and recorded for its guide. Default: the guide served for the branch now.
 	 */
 	head: Schema.optionalKey(Schema.String),
+	/**
+	 * With an `approved` verdict: the commit whose diff the user had on screen. When the item it
+	 * answers offers a merge of that commit, helmd merges it (`NeedsYouAnswerParams.mergeCommit`).
+	 */
+	mergeCommit: Schema.optionalKey(Schema.String),
 }).annotate({ identifier: "ReviewSetStateParams" });
 export interface ReviewSetStateParams extends Schema.Schema.Type<typeof ReviewSetStateParams> {}
 
