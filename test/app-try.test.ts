@@ -23,13 +23,16 @@ test("each step is read", () => {
 		{ do: "dock" },
 	]);
 	assert.deepEqual(
-		steps('expect "a"\nexpect no "b"\nexpect window "Helm" front\nexpect clipboard "c"\nexpect log "d"'),
+		steps(
+			'expect "a"\nexpect no "b"\nexpect window "Helm" front\nexpect clipboard "c"\nexpect log "d"\nexpect cursor hand',
+		),
 		[
 			{ do: "expect", there: true, text: "a" },
 			{ do: "expect", there: false, text: "b" },
 			{ do: "expect-window", window: "Helm", state: "front" },
 			{ do: "expect-clipboard", text: "c" },
 			{ do: "expect-log", text: "d" },
+			{ do: "expect-cursor", text: "hand" },
 		],
 	);
 });

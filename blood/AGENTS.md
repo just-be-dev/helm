@@ -67,6 +67,7 @@ scroll down 200 "Feed"   # up, down, left, right; to a name or a place
 drag left 60 "Panel width"
 minimise / restore / close / dock / background    # dock: a click on the Dock icon; background: another app in front
 expect "text"  ·  expect no "text"  ·  expect window "Helm" shown|hidden|minimised|front
+expect cursor arrow|hand|text                     # the pointer's shape, where the last step left it
 expect clipboard "text"  ·  expect log "asked macOS to open https://"
 wait 500
 ```
@@ -80,7 +81,7 @@ part. `--names` lists what is in view at the end, as does every failure. What on
 - The real screen: Spaces, full screen, several displays, which window is over which, the Dock, moving the window.
   The app is told that it is in front or minimised; macOS isn't. The title bar's buttons and views of macOS's own inside
   the window (a playing video) aren't in the pictures.
-- Smoothness, sound, the pointer's shape, a trackpad's momentum, input methods (é by a dead key, Japanese).
+- Smoothness, sound, whether macOS shows the pointer's shape the app asks for (`expect cursor`) at once, a trackpad's momentum, input methods (é by a dead key, Japanese).
 - macOS's own menus, open and share dialogs, notifications: the log says that one was asked for, and dialogs are
   cancelled.
 - helmd: calls answer "not connected". Nor whether something is covered: a click goes to the place, whatever is on top.
