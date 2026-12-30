@@ -22,7 +22,7 @@ import type { DaemonContext, DaemonPlugin } from "../context.ts";
 import { actsHere } from "../lease/gate.ts";
 import { digestsOf } from "../supervisor/digests.ts";
 import { supervisorOf } from "../supervisor/index.ts";
-import { applyPoll, type CiFailure } from "./apply.ts";
+import { applyPoll, type CiFailure, type PullNote } from "./apply.ts";
 import { PrCreateDetector } from "./detect.ts";
 import { type GhClient, type GhPull, ghCli } from "./gh.ts";
 
@@ -145,7 +145,7 @@ export function pullsPlugin(options: PullsOptions = {}): DaemonPlugin {
 				// GitHub took a while: the agent may be archived or act on another machine by now.
 				if (!agent || agent.state === "archived" || !actsHere(ctx, agentId)) continue;
 				const mine = new Map(list.map((r) => [pullRequestKey(r), results.get(pullRequestKey(r))!] as const));
-				let notes: string[] = [];
+				let notes: PullNote[] = [];
 				let failures: CiFailure[] = [];
 				digests.updatePullRequests(agentId, (digest) => {
 					const outcome = applyPoll(digest, mine, { now: at, agentName: agent.name, newItemId: newDigestItemId });
@@ -156,7 +156,7 @@ export function pullsPlugin(options: PullsOptions = {}): DaemonPlugin {
 				});
 				for (const note of notes) {
 					supervisor
-						.noteForNextRun(agent.threadId, note)
+						.noteForNextRun(agent.threadId, note.text, note.closes)
 						.catch((error: unknown) => ctx.log.warn(`pulls: could not tell ${agentId}: ${String(error)}`));
 				}
 				for (const failure of failures) tellCiFailed(agentId, agent.threadId, failure);

@@ -91,6 +91,13 @@ export function assistantText(message: { content?: unknown }): string {
 		.trim();
 }
 
+/** Text of a user message as it stood in Pi's queue (`queue_update`): untrimmed, blocks joined as Pi does. */
+function queuedText(message: { content?: unknown }): string {
+	if (typeof message.content === "string") return message.content;
+	if (!Array.isArray(message.content)) return "";
+	return message.content.map((block) => (block?.type === "text" ? String(block.text) : "")).join("");
+}
+
 export function emptyRunUsage(): RunUsage {
 	return { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, costUsd: 0 };
 }
@@ -117,11 +124,17 @@ class RunTracker {
 	stopReason: string | undefined;
 	errorMessage: string | undefined;
 	assistantMessages = 0;
+	/** Text since the last `answer_end`. */
+	private tailText = "";
+	/** The last assistant message ended with an answer, not with tool calls or a failure. */
+	private finished = false;
+	private answersEnded = 0;
 
 	addAssistant(message: AssistantLike, provider?: string): void {
 		this.assistantMessages++;
 		const text = assistantText(message);
-		if (text.length > 0) this.lastText = text;
+		if (text.length > 0) this.lastText = this.tailText = text;
+		this.finished = message.stopReason === "stop" || message.stopReason === "length";
 		this.stopReason = message.stopReason;
 		this.errorMessage =
 			message.stopReason === "error" ? explainModelError(message.errorMessage ?? "model error", provider) : undefined;
@@ -135,6 +148,16 @@ class RunTracker {
 		}
 	}
 
+	/** A user message starts: the answer it follows, if the model had finished one. */
+	endAnswer(): string | undefined {
+		if (!this.finished || this.tailText.length === 0) return undefined;
+		const text = this.tailText;
+		this.tailText = "";
+		this.finished = false;
+		this.answersEnded++;
+		return text;
+	}
+
 	finish(aborted: boolean): SettledRun {
 		const run: SettledRun = {
 			text: this.lastText,
@@ -144,6 +167,7 @@ class RunTracker {
 		};
 		if (this.stopReason !== undefined) run.stopReason = this.stopReason;
 		if (this.errorMessage !== undefined) run.errorMessage = this.errorMessage;
+		if (this.answersEnded > 0) run.tailText = this.tailText;
 		return run;
 	}
 }
@@ -491,6 +515,12 @@ export class RpcPiChild implements PiChild {
 					this.emit({ type: "run_start" });
 				}
 				break;
+			case "message_start": {
+				const message = record.message as { role?: string; content?: unknown } | undefined;
+				const text = message?.role === "user" ? this.run.endAnswer() : undefined;
+				if (message && text !== undefined) this.emit({ type: "answer_end", text, next: queuedText(message) });
+				break;
+			}
 			case "message_end": {
 				const message = record.message as AssistantLike | undefined;
 				if (message?.role === "assistant") {

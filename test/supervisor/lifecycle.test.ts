@@ -94,8 +94,8 @@ describe("supervisor: agents, threads, reports", () => {
 		assert.equal(whole?.textChars, undefined);
 	});
 
-	it("answers user messages with agent.reply, batching queued ones into one run", async () => {
-		// "one" is held until "two" is queued behind it, so the batching does not depend on timing.
+	it("answers user messages with agent.reply, each with its own answer when they were queued into one run", async () => {
+		// "one" is held until "two" is queued behind it, so sharing a run does not depend on timing.
 		const hold = deferred();
 		const world = new FakePiWorld({
 			respond: async ({ text }) => {
@@ -112,10 +112,16 @@ describe("supervisor: agents, threads, reports", () => {
 		assert.equal(second.delivery, "queued");
 		hold.resolve();
 		const reply = await h.event("agent.reply", (e) => e.inReplyTo === "m2");
-		assert.deepEqual(reply.inReplyToAll, ["m1", "m2"]);
+		assert.equal(reply.inReplyToAll, undefined);
 		assert.equal(reply.text, "ok: two");
-		// One reply to the first message ("hello", a user message) and one to m1 + m2.
-		assert.equal(h.eventsOf("agent.reply").filter((e) => e.inReplyToUser).length, 2);
+		assert.deepEqual(
+			h.eventsOf("agent.reply").map((e) => [e.inReplyToUser, e.text.split("\n").at(-1)]),
+			[
+				[true, "hello"],
+				[true, "ok: one"],
+				[true, "ok: two"],
+			],
+		);
 		const messages = h.eventsOf("agent.message").filter((e) => e.source === "user" && e.text !== "hello");
 		assert.deepEqual(
 			messages.map((m) => [m.messageId, m.delivery]),

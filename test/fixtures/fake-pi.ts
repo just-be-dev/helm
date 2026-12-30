@@ -5,9 +5,11 @@
  *   "ask"         → asks a confirm dialog, replies with the answer
  *   "fail"        → assistant message with stopReason "error"
  *   "slow"        → replies after 300 ms (abortable)
+ *   "tool"        → 300 ms, a tool call, then what was steered in, then replies "tool done"
  *   "compact"     → replies, then "compacts" for 600 ms after settling (prompts are rejected
  *                   meanwhile, as Pi does while an extension's idle compaction runs)
  *   anything else → replies "echo: <text>"
+ * A prompt during a run is queued and taken up like Pi does: `queue_update`, then `message_start`.
  * Remembers prompts per --session file (in memory) and reports them in get_state.messageCount.
  */
 
@@ -21,6 +23,25 @@ let abortCurrent: (() => void) | undefined;
 const dialogs = new Map<string, (answer: Record<string, unknown>) => void>();
 let dialogSeq = 0;
 let compactingUntil = 0;
+const queues: { steering: string[]; followUp: string[] } = { steering: [], followUp: [] };
+
+function userMessage(text: string): void {
+	const message = { role: "user", content: [{ type: "text", text }] };
+	out({ type: "message_start", message });
+	out({ type: "message_end", message });
+}
+
+/** Take the next queued message up (steering first). */
+function takeQueued(from: Array<"steering" | "followUp">): string | undefined {
+	for (const key of from) {
+		const text = queues[key].shift();
+		if (text === undefined) continue;
+		out({ type: "queue_update", ...queues });
+		userMessage(text);
+		return text;
+	}
+	return undefined;
+}
 
 function out(record: unknown): void {
 	writeSync(1, `${JSON.stringify(record)}\n`);
@@ -40,7 +61,23 @@ async function run(text: string): Promise<void> {
 	streaming = true;
 	out({ type: "agent_start" });
 	out({ type: "turn_start" });
-	out({ type: "message_end", message: { role: "user", content: text } });
+	userMessage(text);
+	let aborted = await answer(text);
+	while (!aborted) {
+		const next = takeQueued(["steering", "followUp"]);
+		if (next === undefined) break;
+		aborted = await answer(next);
+	}
+	messageCount += 2;
+	out({ type: "agent_end", messages: [], willRetry: false });
+	streaming = false;
+	abortCurrent = undefined;
+	out({ type: "agent_settled", aborted });
+	if (text === "compact") compactingUntil = Date.now() + 600;
+}
+
+/** One answer; true when it was aborted. */
+async function answer(text: string): Promise<boolean> {
 	let aborted = false;
 	if (text === "ask") {
 		const id = `d${++dialogSeq}`;
@@ -60,16 +97,16 @@ async function run(text: string): Promise<void> {
 			};
 		});
 		out({ type: "message_end", message: aborted ? assistant("", "aborted") : assistant("slow done") });
+	} else if (text === "tool") {
+		await new Promise((resolve) => setTimeout(resolve, 300));
+		out({ type: "message_end", message: assistant("looking", "toolUse") });
+		while (takeQueued(["steering"]) !== undefined);
+		out({ type: "message_end", message: assistant("tool done") });
 	} else {
 		out({ type: "message_end", message: assistant(`thinking about ${text}`) });
 		out({ type: "message_end", message: assistant(`echo: ${text}`) });
 	}
-	messageCount += 2;
-	out({ type: "agent_end", messages: [], willRetry: false });
-	streaming = false;
-	abortCurrent = undefined;
-	out({ type: "agent_settled", aborted });
-	if (text === "compact") compactingUntil = Date.now() + 600;
+	return aborted;
 }
 
 let buffer = "";
@@ -93,7 +130,7 @@ process.stdin.on("data", (chunk: string) => {
 					thinkingLevel: "off",
 					isStreaming: streaming,
 					messageCount,
-					pendingMessageCount: 0,
+					pendingMessageCount: queues.steering.length + queues.followUp.length,
 					model: { provider: "fake", id: "m" },
 				});
 				break;
@@ -108,6 +145,10 @@ process.stdin.on("data", (chunk: string) => {
 						"Cannot submit a prompt while compaction is in progress. Wait for compaction to finish and retry.",
 					);
 					break;
+				}
+				if (streaming) {
+					queues[cmd.streamingBehavior === "steer" ? "steering" : "followUp"].push(String(cmd.message));
+					out({ type: "queue_update", ...queues });
 				}
 				respond({ disposition: streaming ? "queued" : "started" });
 				if (!streaming) void run(String(cmd.message));

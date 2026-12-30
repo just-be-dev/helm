@@ -47,6 +47,14 @@ export interface Delivery {
 	 * one, and never a reason to start a run (`drainLocked` puts it aside when nothing else waits).
 	 */
 	notice?: string;
+	/** A note that asks to close this work: dropped instead of sent once the work is closed (`Supervisor.noteForNextRun`). */
+	closes?: WorkRef;
+}
+
+/** Work a note asks an agent to close: a task and its thread (they share an id). */
+export interface WorkRef {
+	taskId?: string;
+	threadId?: string;
 }
 
 export interface PendingState {

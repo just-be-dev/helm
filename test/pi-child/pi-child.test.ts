@@ -122,6 +122,27 @@ describe("RpcPiChild (against a protocol-faithful fake pi process)", () => {
 		assert.equal(helmLogLine("fake-pi started"), undefined);
 	});
 
+	it("says when an answer ended and a queued message follows, not for one steered in between tool calls", async () => {
+		const child = make();
+		const ends: PiChildEvent[] = [];
+		child.on((e) => e.type === "answer_end" && ends.push(e));
+		await child.start();
+		const settled = nextSettled(child);
+		await child.prompt("tool");
+		assert.equal(await child.prompt("steered", "steer"), "queued");
+		assert.equal(await child.prompt(" a note\n", "followUp"), "queued");
+		const run = await settled;
+		assert.deepEqual(ends, [{ type: "answer_end", text: "tool done", next: " a note\n" }]);
+		assert.equal(run.text, "echo:  a note");
+		assert.equal(run.tailText, "echo:  a note");
+
+		const single = nextSettled(child);
+		await child.prompt("hello");
+		assert.equal((await single).tailText, undefined);
+		assert.equal(ends.length, 1);
+		await child.stop();
+	});
+
 	it("rejects a prompt during a run without a behavior, and aborts", async () => {
 		const child = make();
 		await child.start();
