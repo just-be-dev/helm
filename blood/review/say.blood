@@ -113,9 +113,10 @@ pub fn rail(r: helm.review.Review) -> Vec<RailRow> {
         if helm.review.section_id(step) is .Some(id) { row.done = r.reviewed(id) }
         if step is .Group(id) && r.group(id) is .Some(x) {
             row.risk = .Some(risk_tone(x.risk))
-            row.sub = "${if x.attention == "skim" { "skim" } else { "judgment" }} · ${helm.text.count(x.hunks.len(), "hunk")}"
-            let (_, done) = r.index.hunks_of(id)
-            if done > 0 && !row.done { row.sub.push(" · $done reviewed") }
+            let count = helm.text.count(x.hunks.len(), "hunk")
+            let (hunks, done) = r.index.hunks_of(id)
+            if done > 0 && !row.done { count = "$done/$hunks hunks" }
+            row.sub = "${if x.attention == "skim" { "skim" } else { "judgment" }} · $count"
         }
         if step is .Mechanical(id) && r.mechanical(id) is .Some(m) { row.sub = "mechanical · ${m.kind} · ${helm.text.count(m.hunks.len(), "hunk")}" }
         out.push(row)
