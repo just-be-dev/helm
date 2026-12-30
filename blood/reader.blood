@@ -68,6 +68,8 @@ pub struct Reader {
     pub zooms: Map<str, helm.diagram.Zoom> = Map.new()
     /// The one zoomed last, the one under the pointer, and what the pointer was on when that was worked out.
     pub zoomed: str = ""
+    /// When a part of a diagram was last clicked, on which, and its view if that was half a double-click.
+    pub pressed: Option<(i64, str, helm.diagram.Zoom)> = .None
     pub hovered: str = ""
     pub hover: ui.Id = ui.Id.none()
     /// A pinch, until the loop, which knows what is under it, takes it: how much larger, and where in the window.
@@ -192,7 +194,12 @@ pub fn on(mut a: helm.App, move msg: Msg) {
         .Enter(field) => enter(mut a, field)
         .Drag(at) => a.reader.drag = at
         .Over(y) => a.reader.over = .Some(y)
-        .Zoom { key, zoom } => { a.reader.zoomed = key.clone(); a.reader.zooms.insert(key, zoom) }
+        .Zoom { key, zoom } => {
+            // Pointing at one is not zooming it.
+            let was = a.reader.zooms.lookup(key) ?? helm.diagram.Zoom {}
+            if (was.scale, was.x, was.y) != (zoom.scale, zoom.x, zoom.y) { a.reader.zoomed = key.clone() }
+            a.reader.zooms.insert(key, zoom)
+        }
         .Pinch { by, x, y } => {
             let was = if a.reader.pinch is .Some((so_far, _, _)) { so_far } else { 0.0 }
             a.reader.pinch = .Some(((1.0 + was) * (1.0 + by.to_f32()) - 1.0, x.to_f32(), y.to_f32()))

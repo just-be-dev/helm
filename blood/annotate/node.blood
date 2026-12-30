@@ -1,28 +1,31 @@
-/// Comments on a diagram's node (a flowchart box, a state, a participant) in a markdown artifact. A
-/// click on a node in the rendered document opens the usual composer as a popover at the node; the draft
-/// is an ordinary anchored comment, with no new anchor shape:
+/// Comments on a part of a diagram (`helm.parts`: a box, an arrow, a message, a participant) in a markdown or a mermaid
+/// artifact. A click on a part opens the usual composer as a popover at it; the draft is an ordinary anchored comment,
+/// with no new anchor shape:
 ///
-/// - `quote` is the node's definition in the diagram's source inside the document (`D["packages/…
-///   defineFlag"]`, found by its id and, failing that, by its label), so helmd finds it in the version's
-///   text and the agent gets it with the heading and line, as for a selected passage;
-/// - `text`, what the card shows, is `diagram node "<label>"`, the label as drawn.
+/// - `quote` is where the source brings the part in: a node's definition (`D["packages/… defineFlag"]`, found by its id
+///   and, failing that, by its label), else the line, so helmd finds it in the version's text and the agent gets it with
+///   the heading and line, as for a selected passage. Of lines that are the same, `start` tells which;
+/// - `text`, what the card shows and the agent reads, is the part's title: `diagram node "<label>"`,
+///   `diagram message "<text>" from "<name>" to "<name>" (2 of 3)`.
 ///
-/// A draft finds its node again by that label, and the node is lit while the draft stands.
-///
-/// Which node the pointer is on, and the ids and labels of the nodes of a laid out diagram, come from whoever draws it.
+/// A draft finds its part again by that title, and the part is lit while the draft stands.
 namespace helm.annotate.node
 
-/// What a node draft's card shows before the label.
-const SHOWN: str = "diagram node \""
+const WHATS: [str; 21] = [
+    "node", "edge", "subgraph", "composite state", "namespace", "participant", "actor", "message", "note", "slice", "loop block", "alt block", "opt block"
+    "par block", "critical block", "break block", "rect block", "else branch", "and branch", "option branch", "part"
+]
 
-/// The label of the node a comment is on, if it is a node comment.
-pub fn label_of(a: helm.protocol.ArtifactCommentAnchor) -> Option<str> {
+/// The part a comment is on, if it is on one: `message "approve" from "Maya" to "Directory"`.
+pub fn part_of(a: helm.protocol.ArtifactCommentAnchor) -> Option<str> {
     let .Some(text) = a.text else { return .None }
-    let rest = (try std.text.strip_prefix(text, SHOWN)).ok()?
-    (try std.text.strip_suffix(rest, "\"")).ok()
+    let rest = (try std.text.strip_prefix(text, "diagram ")).ok()?
+    if rest == "as a whole" { return .Some(rest) }
+    for w in WHATS { if rest.starts_with("$w \"") { return .Some(rest) } }
+    .None
 }
 
-pub fn is_node(c: helm.protocol.ArtifactComment) -> bool { c.anchor is .Some(a) && label_of(a).is_some() }
+pub fn is_part(c: helm.protocol.ArtifactComment) -> bool { c.anchor is .Some(a) && part_of(a).is_some() }
 
 fn is_id_char(b: u8) -> bool { std.text.is_ascii_alnum(b) || b == '_' || b >= 128 }
 
@@ -74,42 +77,56 @@ fn definition(code: str, id: str, label: str) -> Option<md.Span> {
     if named.is_empty() { .None } else { .Some(line_at(code, named[0])) }
 }
 
-/// The anchor of node `id`, drawn as `label`, of the diagram whose source is `code`, in the document
-/// `src`; none when the diagram or the node is not in the source or is too long to quote.
-pub fn anchor(src: str, code: str, id: str, label: str) -> Option<helm.protocol.ArtifactCommentAnchor> {
+/// The anchor of `part` of the diagram whose source is `code`, in the document `src`; none when the diagram is not there.
+/// A part whose place can't be told, or is too long to quote, is on the diagram's first line, and its title says which.
+pub fn anchor(src: str, code: str, part: helm.parts.Part) -> Option<helm.protocol.ArtifactCommentAnchor> {
     let source = code.trim()
     let base = (try std.text.find(src, source)).ok()?
-    let r = definition(source, id, label)?
-    if source[r.start..r.end].char_count() > helm.annotate.anchor.MAX_QUOTE_CHARS { return .None }
-    .Some(helm.annotate.anchor.at(src, md.Span { start: base + r.start, end: base + r.end }, "$SHOWN$label\""))
+    let found: Option<md.Span> = if part.kind == .Node { definition(source, part.id, part.label) } else { .None }
+    if found is .None && part.kind != .Whole { found = helm.parts.source(source, part.kind, part.index) }
+    let r = found ?? helm.parts.header(source)
+    if source[r.start..r.end].char_count() > helm.annotate.anchor.MAX_QUOTE_CHARS { r = helm.parts.header(source) }
+    if r.start >= r.end { return .None }
+    .Some(helm.annotate.anchor.at(src, md.Span { start: base + r.start, end: base + r.end }, part.title))
 }
 
-/// A node to light: its id in the diagram, whose comment it is (none: the one being written), and
-/// whether that is the current one.
-@derive(Eq, Show) pub struct Light { pub id: str, pub comment: Option<str> = .None, pub current: bool = false }
+/// The source and the parts of a document's block, if it is a diagram: one that can't be drawn has only the whole.
+pub fn drawn(d: helm.doc.Doc, block: u64) -> Option<(str, Vec<helm.parts.Part>)> {
+    if block >= d.blocks.len() { return .None }
+    match d.blocks[block].kind {
+        .Diagram { src, parts, .. } => .Some((src.clone(), parts.clone()))
+        .Broken { .. } => .Some((d.text[d.blocks[block].paras[0].from..d.blocks[block].paras[0].to].clone(), [helm.parts.whole()]))
+        _ => .None
+    }
+}
 
-/// The nodes to light on the diagram whose source is `code` and whose nodes are `nodes` (id and label):
-/// those of the drafts, and of the questions asked on this version (sent, but their card still sits
-/// beside the passage). `diagram`: the key the diagram's nodes are drawn under, for the comment being
-/// written.
-pub fn lights(n: helm.annotate.Notes, on: helm.annotate.On, diagram: str, code: str, nodes: Vec<(str, str)>) -> Vec<Light> {
+/// A part to light: its place among the diagram's, which of its boxes its popover hangs from, whose comment it is (none:
+/// the one being written), and whether that is the current one.
+@derive(Eq, Show) pub struct Light { pub part: u32, pub at: u32 = 0, pub comment: Option<str> = .None, pub current: bool = false }
+
+/// The parts to light on the diagram whose source is `code`: those of the drafts, and of the questions asked on this
+/// version (sent, but their card still sits beside the passage). `diagram`: the key its parts are pinned under, for the
+/// comment being written.
+pub fn lights(n: helm.annotate.Notes, on: helm.annotate.On, diagram: str, code: str, parts: Vec<helm.parts.Part>) -> Vec<Light> {
     let source = code.trim()
     let .Some(base) = (try std.text.find(on.src, source)).ok() else { return [] }
+    let (pinned, at): (Option<str>, u32) = (.None, 0)
+    if n.composer is .Some(c) && c.pin is .Some(pin) && pin.starts_with(diagram) {
+        pinned = .Some(c.editing.clone() ?? "")
+        let ends = pin.split("/")
+        at = (std.num.parse_u64(ends[ends.len() - 1]) ?? 0).to_u32()
+    }
     let out: Vec<Light> = []
     for c in n.comments {
         let .Some(a) = c.anchor else { continue }
         if c.version != on.doc.version || c.sent_at.is_some() && !c.is_question() || a.start < base || a.start >= base + source.len() { continue }
-        if node_of(a, nodes) is .Some(id) { out.push(Light { id, comment: .Some(c.id.clone()), current: n.is_current(c.id) }) }
+        if of(a, parts) is .Some(part) { out.push(Light { part, at: if pinned == .Some(c.id.clone()) { at } else { 0 }, comment: .Some(c.id.clone()), current: n.is_current(c.id) }) }
     }
-    if n.composer is .Some(c) && c.editing is .None && c.pin is .Some(pin) && pin.starts_with(diagram) && c.anchor is .Some(a) && node_of(a, nodes) is .Some(id) {
-        out.push(Light { id, current: true })
-    }
+    if pinned == .Some("") && n.composer is .Some(c) && c.anchor is .Some(a) && of(a, parts) is .Some(part) { out.push(Light { part, at, current: true }) }
     out
 }
 
-fn node_of(a: helm.protocol.ArtifactCommentAnchor, nodes: Vec<(str, str)>) -> Option<str> {
-    let label = label_of(a)?
-    let exact = nodes.find { n => n.1 == label }
-    let found = if exact.is_some() { exact } else { nodes.find { n => n.1.starts_with(label) } }
-    .Some((found?).0)
+fn of(a: helm.protocol.ArtifactCommentAnchor, parts: Vec<helm.parts.Part>) -> Option<u32> {
+    for i in 0..parts.len() { if a.text == .Some(parts[i].title.clone()) { return .Some(i.to_u32()) } }
+    .None
 }

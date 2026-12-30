@@ -245,7 +245,7 @@ fn reading(s: helm.App, doc: str) -> helm.layout.Look {
 /// What the app knows of the panel's document `doc`: its pictures, comments, matches, and its diagrams' views.
 fn known(s: helm.App, p: helm.artifacts.Panel, doc: str) -> With {
     let d = s.docs.of(doc)
-    let out = With { nodes: p.got.is_some() && p.kind == "markdown", hint: p.links.help(s.selection.link) }
+    let out = With { parts: p.got.is_some() && p.kind is "markdown" | "mermaid", hint: p.links.help(s.selection.link) }
     for (src, file) in p.images.files.entries() {
         if s.images.of(file) is .Some(i) { out.pictures.push(Picture { src: src.clone(), image: i.image, w: i.points().w, h: i.points().h }) }
     }
@@ -256,7 +256,7 @@ fn known(s: helm.App, p: helm.artifacts.Panel, doc: str) -> With {
         }
     }
     for i in 0..d.blocks.len() { if d.blocks[i].kind is .Diagram { .. } && s.reader.zooms.lookup("$doc/$i") is .Some(z) { out.zooms.push((i, z)) } }
-    if p.on() is .Some(on) && p.kind == "markdown" {
+    if p.on() is .Some(on) && p.kind is "markdown" | "mermaid" {
         let pieces = helm.documents.pieces(p)
         for h in p.notes.highlights(on) {
             for (id, from, to) in helm.documents.drawn(pieces, s.docs, h.at) {
@@ -264,9 +264,9 @@ fn known(s: helm.App, p: helm.artifacts.Panel, doc: str) -> With {
             }
         }
         for i in 0..d.blocks.len() {
-            if d.blocks[i].kind is .Diagram { src, scene } {
-                let names = [(n.key.clone(), std.text.join(n.lines, " ")) for n in scene.nodes]
-                for l in helm.annotate.node.lights(p.notes, on, "$doc/$i/", src, names) { out.lights.push((i, l.clone())) }
+            // Under one that has the window, its popover would hang from this one.
+            if s.images.open is .None && helm.annotate.node.drawn(d, i) is .Some((src, parts)) {
+                for l in helm.annotate.node.lights(p.notes, on, "$doc/$i/", src, parts) { out.lights.push((i, l.clone())) }
             }
         }
     }

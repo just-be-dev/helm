@@ -18,7 +18,15 @@ pub const STEP: f32 = 1.4142135
     pub y: f32 = 0.0
     /// While a drag pans it: where the pointer took hold, from the drawing's centre.
     grab: Option<Grab> = .None
+    /// The part under the pointer, and the one it was pressed on, until it moves away or lets go (`helm.parts`).
+    pub over: Option<helm.parts.Hit> = .None
+    press: Option<Press> = .None
 }
+
+@derive(Copy, Eq, Show) struct Press { hit: helm.parts.Hit, x: f32, y: f32 }
+
+/// How far the pointer moves before a press is a drag.
+const DRAG: f32 = 3.0
 
 @derive(Copy, Eq, Show) struct Grab { x: f32, y: f32 }
 
@@ -57,6 +65,25 @@ pub fn Zoom.on(z: Zoom, e: ui.InputEvent) -> Option<Zoom> {
         .Up { .. } | .Cancel => if z.grab is .Some(_) { .Some(Zoom { grab: .None, ..z }) } else { .None }
         _ => .None
     }
+}
+
+/// The view after `e`, with the pointer on `hit`.
+pub fn Zoom.point(z: Zoom, e: ui.InputEvent, hit: Option<helm.parts.Hit>) -> Zoom {
+    let to = z.on(e) ?? z
+    match e.kind {
+        .Down { button: .Left, clicks } if clicks % 2 == 1 => Zoom { over: hit, press: if hit is .Some(h) { .Some(Press { hit: h, x: e.x, y: e.y }) } else { .None }, ..to }
+        .Move => Zoom { over: if z.grab.is_some() || z.press.is_some() { z.over } else { hit }, press: if z.press is .Some(p) && p.near(e) { .Some(p) } else { .None }, ..to }
+        .Up { .. } | .Cancel => Zoom { press: .None, ..to }
+        .Leave => Zoom { over: .None, ..to }
+        _ => to
+    }
+}
+
+fn Press.near(p: Press, e: ui.InputEvent) -> bool { std.f32.abs(e.x - p.x) <= DRAG && std.f32.abs(e.y - p.y) <= DRAG }
+
+/// The part `e` is a click on: pressed and let go in one place, not a drag.
+pub fn Zoom.clicked(z: Zoom, e: ui.InputEvent) -> Option<helm.parts.Hit> {
+    if e.kind is .Up { button: .Left } && z.press is .Some(p) && p.near(e) { .Some(p.hit) } else { .None }
 }
 
 /// Two fingers at `x`, `y` from the centre, `by` more apart: 0.1 is a tenth larger.

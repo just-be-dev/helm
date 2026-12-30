@@ -592,3 +592,72 @@ test "a click on a card opens it full screen; with ⌘ or ⌥ held, beside the f
         }
     }
 }
+
+/// Where part `title` of the diagram `key` drawn in `at` is, in the window.
+fn part_at(r: helm.view.rig.Rig, block: u64, title: str) -> (f32, f32) {
+    let d = r.at("d")
+    let docs = r.app.a.docs.clone()
+    let doc = docs.of(helm.documents.PANEL)
+    if doc.blocks[block].kind is .Diagram { scene, parts, .. } {
+        let z = r.app.a.reader.zooms.lookup("${helm.documents.PANEL}/$block") ?? helm.diagram.Zoom {}
+        let k = std.f32.min(1.0, std.f32.min((d.w - 24.0) / scene.width, (d.h - 24.0) / scene.height)) * z.scale
+        for p in parts {
+            if !p.title.starts_with(title) { continue }
+            let at = p.spot(0)
+            return (d.x + d.w / 2.0 + z.x + (at.x + at.w / 2.0 - scene.width / 2.0) * k, d.y + d.h / 2.0 + z.y + (at.y + at.h / 2.0 - scene.height / 2.0) * k)
+        }
+    }
+    (-1.0, -1.0)
+}
+
+fn composing(r: helm.view.rig.Rig) -> str {
+    if r.app.a.artifacts.panel is .Some(p) && p.notes.composer is .Some(c) && c.anchor is .Some(a) { a.text.clone() ?? "" } else { "" }
+}
+
+test "a message is commented on where it is pressed, zoomed too, and a drag is no press" {
+    provide { std.sys.Host } {
+        let r = helm.view.rig.open("sequence-hover")?
+        let (x, y) = part_at(r, 2, "diagram message \"approve")
+        r.click(x, y)
+        assert composing(r) == "diagram message \"approve\" from \"Maya\" to \"PersonDirectory\""
+        assert r.at("comment-popover").w > 0.0
+        r.key(.Escape, ui.Mods {})
+        assert composing(r) == ""
+        // The diagram as a whole, by its button.
+        r.press("comment-diagram")
+        assert composing(r) == "diagram as a whole" && r.at("comment-popover").w > 0.0
+        r.key(.Escape, ui.Mods {})
+        r.app.a.reader.zooms.insert("${helm.documents.PANEL}/2", helm.diagram.Zoom { scale: 1.5, x: 20.0, y: 30.0 })
+        r.draw()
+        let (nx, ny) = part_at(r, 2, "diagram message \"ask")
+        r.click(nx, ny)
+        assert composing(r).starts_with("diagram message \"ask for access")
+        r.key(.Escape, ui.Mods {})
+        r.send(.Down { x: nx, y: ny })
+        r.send(.Move { x: nx + 30.0, y: ny + 10.0 })
+        r.send(.Up { x: nx + 30.0, y: ny + 10.0 })
+        assert composing(r) == ""
+    }
+}
+
+test "a double-click on a part zooms and leaves no composer" {
+    provide { std.sys.Host } {
+        let r = helm.view.rig.open("sequence-hover")?
+        let (x, y) = part_at(r, 2, "diagram message \"approve")
+        r.send(.Tick { now_ns: 20_000_000_000 })
+        for _n in 0..2 { r.send(.Down { x, y }); r.send(.Up { x, y }) }
+        assert (r.app.a.reader.zooms.lookup("${helm.documents.PANEL}/2") ?? helm.diagram.Zoom {}).zoomed()
+        assert composing(r) == ""
+    }
+}
+
+test "a part is commented on in the diagram on its own" {
+    provide { std.sys.Host } {
+        let r = helm.view.rig.open("alone")?
+        // The page under it has the same button; this one is over the window's top right.
+        let at = r.w.rect_of((helm.view.drawn_as(r.w, "room") ?? ui.Id.none()).child("card").child("d").child("corner").child("whole")) ?? ui.Rect.zero()
+        assert at.w > 0.0
+        r.click(at.x + at.w / 2.0, at.y + at.h / 2.0)
+        assert composing(r) == "diagram as a whole" && r.app.a.images.open.is_some() && r.at("comment-popover").w > 0.0
+    }
+}

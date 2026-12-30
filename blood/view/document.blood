@@ -21,8 +21,8 @@ pub struct With {
     pub runs: bool = false
     /// What the box of a picture that isn't shown says in place of its words.
     pub missing: Vec<(str, str)> = []
-    /// A press on a diagram's node is one (a comment), and these are lit, by their diagram's block.
-    pub nodes: bool = false
+    /// A press on a part of a diagram is one (a comment), and these are lit, by their diagram's block.
+    pub parts: bool = false
     pub lights: Vec<(u64, helm.annotate.node.Light)> = []
     /// The hover of the link under the pointer, when it is not `helm.links.help`'s.
     pub hint: str = ""
@@ -62,12 +62,12 @@ pub fn document<M: std.Clone + std.Storable>(
 /// What of the selection and the marks is in one block.
 struct Part {
     selected: (u64, u64), marks: Vec<helm.selection.Mark> = [], link: str = "", zoom: helm.diagram.Zoom, picture: Option<Picture> = .None, missing: str = ""
-    hover: bool = false, nodes: bool, runs: bool, lights: Vec<helm.annotate.node.Light> = []
+    hover: bool = false, parts: bool, runs: bool, lights: Vec<helm.annotate.node.Light> = []
 }
 
 fn Part.of(d: helm.doc.Doc, i: u64, sel: helm.selection.Selection, o: With) -> Part {
     let b = d.blocks[i]
-    let out = Part { selected: (0, 0), zoom: o.zoom(i), nodes: o.nodes, runs: o.runs }
+    let out = Part { selected: (0, 0), zoom: o.zoom(i), parts: o.parts, runs: o.runs }
     if b.kind is .Image { src, .. } {
         for p in o.pictures { if p.src == src { out.picture = .Some(p.clone()) } }
         for (of, why) in o.missing { if of == src { out.missing = why.clone() } }
@@ -84,10 +84,9 @@ fn Part.of(d: helm.doc.Doc, i: u64, sel: helm.selection.Selection, o: With) -> P
 priv fn Part.stamp(p: Part, hash: u64, w: f32, look: helm.layout.Look, gap: f32, light: bool) -> u64 {
     let h = std.hash.mix64(hash ^ w.to_bits().to_u64())
     let look_bits = look.size.to_bits().to_u64() * 128 + (if look.struck { 64u64 } else { 0 }) + look.face.to_u64() * 8 + (match look.shade { .Strong => 0u64, .Body => 1, .Muted => 2, .Faint => 3, .Danger => 4 })
-    for n in [look_bits, look.lh.to_bits().to_u64(), look.prose.to_bits().to_u64(), if p.hover { 1 } else { 0 }, if p.nodes { 1 } else { 0 }, gap.to_bits().to_u64(), p.selected.0, p.selected.1, if light { 1 } else { 0 }] { h = std.hash.mix64(h ^ n) }
-    for x in [p.zoom.scale, p.zoom.x, p.zoom.y] { h = std.hash.mix64(h ^ x.to_bits().to_u64()) }
-    let words = "${p.link}\n${p.missing}\n"
-    for l in p.lights { words.push("${l.id} ${l.current}\n") }
+    for n in [look_bits, look.lh.to_bits().to_u64(), look.prose.to_bits().to_u64(), if p.hover { 1 } else { 0 }, if p.parts { 1 } else { 0 }, gap.to_bits().to_u64(), p.selected.0, p.selected.1, if light { 1 } else { 0 }] { h = std.hash.mix64(h ^ n) }
+    let words = "${p.zoom}\n${p.link}\n${p.missing}\n"
+    for l in p.lights { words.push("$l\n") }
     for m in p.marks { words.push("${m.from} ${m.to} ${m.look}\n") }
     if p.picture is .Some(x) { words.push("${x.image} ${x.w} ${x.h}") }
     std.hash.fnv1a_from(h, std.bytes.of_str(words).view_of())
@@ -363,6 +362,9 @@ fn inside<M: std.Clone + std.Storable>(mut v: ui.View<M>, d: helm.doc.Doc, b: he
                 if part.runs && b.kind is .Code { lang } && helm.run.command_of(lang, d.text[b.paras[0].from..b.paras[0].to]) is .Some(cmd) {
                     button(mut v, "run", "Run", Button { kind: .Neutral, icon: .Some(.Triangle), help: "Open in your terminal; it runs when you press Return there", help_side: .AboveEnd }, send(helm.selection.Event { act: .Run(cmd) }))
                 }
+                if part.parts && b.kind is .Broken { .. } {
+                    whole_button(mut v, part.lights, 0, !part.lights.is_empty(), send(helm.selection.Event { act: .Part { doc: d.id.clone(), block: i, press: helm.parts.Press { hit: helm.parts.Hit { part: 0, at: 0 }, zoom: helm.diagram.Zoom {}, twice: helm.diagram.Zoom {} } } }))
+                }
                 v.row("b", ui.Box { w: .Fixed(24.0), h: .Fixed(24.0), align: .Center, justify: .Center, style: v.style(ghost(v, ui.Style { radius: 4.0 })) }) { mut v =>
                     v.on_click(send(helm.selection.Event { act: .Copy(d.text[b.paras[0].from..b.paras[0].to].clone()) }))
                     v.describe(0, "Copy code")
@@ -388,10 +390,10 @@ fn inside<M: std.Clone + std.Storable>(mut v: ui.View<M>, d: helm.doc.Doc, b: he
             }
             if part.picture is .Some(p) { right_click(mut v, |at| send(helm.selection.Event { act: .PictureMenu { src: p.src.clone(), at: Popup { at } } })) }
         }
-        .Diagram { scene, .. } => v.col("diagram", place) { mut v =>
-            diagram(mut v, "d", scene, f.w, f.h, part.zoom, DiagramLook { bar: part.hover, nodes: part.nodes, lights: part.lights.clone(), expand: true }, |move did| send(helm.selection.Event { act: match move did {
+        .Diagram { scene, parts, .. } => v.col("diagram", place) { mut v =>
+            diagram(mut v, "d", scene, f.w, f.h, part.zoom, DiagramLook { bar: part.hover, parts: if part.parts { parts.clone() } else { [] }, lights: part.lights.clone(), expand: true }, |move did| send(helm.selection.Event { act: match move did {
                 .Zoom(zoom) => .Zoom { doc: d.id.clone(), block: i, zoom }
-                .Node(node) => .Node { doc: d.id.clone(), block: i, node }
+                .Part(press) => .Part { doc: d.id.clone(), block: i, press }
                 .Alone => .Alone { doc: d.id.clone(), block: i }
             } }))
         }

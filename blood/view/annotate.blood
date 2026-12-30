@@ -329,17 +329,20 @@ fn hanging(s: helm.App, mut v: ui.View<helm.Msg>, key: str, name: str, at: ui.Re
 /// What the panel's readers show over the window: the comment on the whole artifact or on a node, and the decisions.
 fn comment_layers(s: helm.App, mut v: ui.View<helm.Msg>, p: helm.artifacts.Panel) {
     comment_here(s, mut v, p)
-    if p.notes.composer is .Some(c) && (c.editing.is_none() || c.general()) {
-        let at: Option<ui.Rect> = if c.pin.is_some() { s.reader.spots.lookup("light") } else if c.general() { s.reader.spots.lookup(NOTE_BUTTON) } else { .None }
-        if at is .Some(r) {
-            let what = helm.annotate.say.popover(c, p.kind)
-            hanging(s, mut v, "comment-popover", what, r, 340.0, c.pin.is_none(), .Notes(.Cancel)) { mut v, w =>
-                line(mut v, "on", what, w, SMALL, BODY)
-                comment_fields(s, mut v, c, w)
-            }
-        }
-    }
+    if s.images.open is .None { comment_popover(s, mut v, p) }
     if s.reader.spots.lookup(DECISION_COUNT) is .Some(r) { decision_list(s, mut v, p, r) }
+}
+
+/// The comment being written on a part of a diagram, at the part, or on the whole artifact, at its button.
+fn comment_popover(s: helm.App, mut v: ui.View<helm.Msg>, p: helm.artifacts.Panel) {
+    let .Some(c) = p.notes.composer else { return }
+    let at: Option<ui.Rect> = if c.pin.is_some() { s.reader.spots.lookup("light") } else if c.general() { s.reader.spots.lookup(NOTE_BUTTON) } else { .None }
+    let .Some(r) = at else { return }
+    let what = helm.annotate.say.popover(c, p.kind)
+    hanging(s, mut v, "comment-popover", what, r, 340.0, c.pin.is_none(), .Notes(.Cancel)) { mut v, w =>
+        line(mut v, "on", what, w, SMALL, BODY)
+        comment_fields(s, mut v, c, w)
+    }
 }
 
 /// "Comment" by the end of what is selected.

@@ -151,7 +151,7 @@ fn look_artifact<M>(mut w: ui.Scene<M>, mut a: helm.App) -> bool {
         if last_words(w, a, a.selection.doc, from, to) is .Some(r) && r.bottom() + 4.0 >= view.y && r.bottom() + 28.0 <= view.bottom() { spots.insert("selection", r) }
     }
     if p.notes.composer is .Some(c) {
-        if c.pin is .Some(_) { if rect_as(w, "light-new") is .Some(r) { spots.insert("light", r) } }
+        if c.pin is .Some(_) { if rect_as(w, "light-${c.editing ?? "new"}") is .Some(r) { spots.insert("light", r) } }
         else if c.general() { if rect_as(w, NOTE_BUTTON) is .Some(r) { spots.insert("comment-note", r) } }
         else if rect_as(w, "margin").is_none() && c.anchor is .Some(at) && rect_as(w, "body") is .Some(body) {
             // Without a margin the composer floats under its passage.

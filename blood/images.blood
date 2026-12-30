@@ -316,6 +316,8 @@ pub fn look(mut a: helm.App) {
     Enlarge(helm.lightbox.Open)
     Close
     Zoom(helm.diagram.Zoom)
+    /// A part of the diagram was pressed.
+    Part(helm.parts.Press)
     /// The bar's −, + and level, and ⌘C.
     Out
     In
@@ -335,6 +337,13 @@ pub fn on(mut a: helm.App, move msg: Msg) {
         .Enlarge(open) => { a.peek.close(); a.reader.drag = .None; a.images.open = .Some(open) }
         .Close => a.images.open = .None
         .Zoom(zoom) => helm.change(mut a.images.open) { mut o => o.zoom = zoom }
+        .Part(press) => {
+            helm.change(mut a.images.open) { mut o => o.zoom = press.zoom }
+            if a.images.open.clone() is .Some(o) && o.what is .Diagram { doc, block } {
+                helm.annotate.part(mut a, doc, block, press.hit)
+                a.reader.pressed = .Some((a.now, "$doc/$block", press.twice))
+            }
+        }
         .In => helm.change(mut a.images.open) { mut o => o.step(true) }
         .Out => helm.change(mut a.images.open) { mut o => o.step(false) }
         .Fit => helm.change(mut a.images.open) { mut o => o.zoom = helm.diagram.Zoom {} }

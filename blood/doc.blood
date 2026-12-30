@@ -53,7 +53,7 @@ pub enum Kind {
     /// No paragraphs, as for the next two.
     Rule
     Image { src: str, alt: str }
-    Diagram { src: str, scene: mermaid.Scene }
+    Diagram { src: str, scene: mermaid.Scene, parts: Vec<helm.parts.Part> }
     /// A diagram that doesn't parse: why, and its source as one paragraph.
     Broken { why: str }
     /// One paragraph, a line per row.
@@ -507,7 +507,7 @@ fn Doc.code(mut d: Doc, mut inside: Inside, batch: md.Batch, info: md.Span, text
 
 fn Doc.diagram(mut d: Doc, mut inside: Inside, src: str, move p: Para) {
     match helm.diagram.scene(src) {
-        .Ok(scene) => d.close(mut inside, .Diagram { src: src.clone(), scene }, [])
+        .Ok(scene) => d.close(mut inside, .Diagram { src: src.clone(), parts: helm.parts.of(scene, src), scene }, [])
         .Err(why) => d.close(mut inside, .Broken { why }, [move p])
     }
 }

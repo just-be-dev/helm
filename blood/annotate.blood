@@ -27,14 +27,14 @@ namespace helm.annotate
 pub struct On {
     pub doc: helm.decide.Doc
     pub kind: str
-    /// The text drawn, of a markdown version; "" for what has no passages.
+    /// The text drawn, of a markdown version, or a diagram's source; "" for what has no passages.
     pub src: str = ""
 }
 
-/// `text`: a markdown version's; none while its source is shown. `pixels`: an image's are there.
+/// `text`: the version's; none while a markdown one's source is shown. `pixels`: an image's are there.
 pub fn on(doc: helm.decide.Doc, kind: str, text: Option<str>, pixels: bool) -> Option<On> {
     let takes = match kind { "markdown" => text.is_some(), "image" => pixels, _ => kind is "video" | "html" | "svg" | "mermaid" }
-    if takes { .Some(On { doc: doc.clone(), kind: kind.clone(), src: if kind == "markdown" { text.clone() ?? "" } else { "" } }) } else { .None }
+    if takes { .Some(On { doc: doc.clone(), kind: kind.clone(), src: if kind is "markdown" | "mermaid" { text.clone() ?? "" } else { "" } }) } else { .None }
 }
 
 // ---------------------------------------------------------------- state
@@ -307,11 +307,16 @@ pub fn Notes.start(mut n: Notes, on: On) {
     n.write(Composer { version: on.doc.version, anchor: .Some(a) })
 }
 
-/// A click on node `id`, drawn as `label` under the key `pin`, of the diagram whose source is `code`: a
-/// composer for it, popped over the node. A node that has a draft opens it instead.
-pub fn Notes.start_node(mut n: Notes, on: On, code: str, id: str, label: str, pin: str) {
-    let .Some(a) = helm.annotate.node.anchor(on.src, code, id, label) else { return }
-    for c in n.drafts() { if c.version == on.doc.version && c.anchor is .Some(b) && b.start == a.start && b.text == a.text { n.edit(c.id); return } }
+/// A click on `part` of the diagram whose source is `code`, drawn under the key `pin`: a composer for it, popped over
+/// the part, with the draft it has.
+pub fn Notes.start_part(mut n: Notes, on: On, code: str, part: helm.parts.Part, pin: str) {
+    let .Some(a) = helm.annotate.node.anchor(on.src, code, part) else { return }
+    for c in n.drafts() {
+        if c.version == on.doc.version && c.anchor is .Some(b) && b.start == a.start && b.text == a.text {
+            if !n.typing() || n.edits(c.id) { n.edit(c.id); helm.change(mut n.composer) { mut w => w.pin = .Some(pin.clone()) } }
+            return
+        }
+    }
     if !n.typing() { n.write(Composer { version: on.doc.version, anchor: .Some(a), pin: .Some(pin.clone()) }) }
 }
 
@@ -582,12 +587,12 @@ pub fn Notes.resolve(mut n: Notes, on: On, comment_id: str, reply_id: str, accep
 @derive(Eq, Show) pub struct Highlight { pub at: md.Span, pub id: Option<str>, pub look: Look }
 
 /// The highlights the document draws: every draft's passage, sent comments' on their own version, and
-/// the passage being commented on. A comment on a diagram node lights the node, not text.
+/// the passage being commented on. A comment on a part of a diagram lights the part, not text.
 pub fn Notes.highlights(n: Notes, on: On) -> Vec<Highlight> {
     let out: Vec<Highlight> = []
     for c in n.comments {
         let sent = c.sent_at.is_some()
-        if sent && c.version != on.doc.version || helm.annotate.node.is_node(c) { continue }
+        if sent && c.version != on.doc.version || helm.annotate.node.is_part(c) { continue }
         let .Some(at) = helm.annotate.anchor.located(c, on.doc.version, on.src) else { continue }
         out.push(Highlight { at, id: .Some(c.id.clone()), look: if n.is_current(c.id) { .Current } else if sent { .Sent } else { .Draft } })
     }
@@ -704,8 +709,8 @@ pub fn hit(boxes: Vec<(str, Rect)>, x: f32, y: f32) -> Option<str> {
     /// "▸ Earlier · 3 sent"
     Earlier
     DismissSent
-    /// A click on a node of a diagram in the document.
-    Node { code: str, id: str, label: str, pin: str }
+    /// A click on a part of a diagram.
+    Part { code: str, part: helm.parts.Part, pin: str }
     /// A click or a drag on the image.
     Mark(helm.protocol.ArtifactImageMark)
     /// "Ask" on a decision's card.
@@ -763,7 +768,7 @@ pub fn act(mut a: helm.App, move msg: Msg) {
         .Send => p.notes.send(on, p.decisions.drafts())
         .Earlier => p.notes.show_earlier = !p.notes.show_earlier
         .DismissSent => p.notes.sent_note = .None
-        .Node { code, id, label, pin } => { p.notes.start_node(on, code, id, label, pin); a.reader.focus = .Some(.Comment) }
+        .Part { code, part, pin } => { p.notes.start_part(on, code, part, pin); a.reader.focus = .Some(.Comment) }
         .Mark(m) => { a.reader.drag = .None; p.notes.start_mark(on, m); a.reader.focus = .Some(.Comment) }
         .Decision(id) => { p.notes.start_decision(on, id); a.reader.focus = .Some(.Comment); a.reader.go.push(.Field(.Comment)) }
         .Selected => {
@@ -817,13 +822,13 @@ pub fn heard(mut a: helm.App, e: helm.protocol.HelmEvent) {
     helm.change(mut a.artifacts.panel) { mut p => if shows(p, e.agent_id ?? "", e.artifact_id ?? "") { p.notes.told(c.clone()) } }
 }
 
-/// A press on node `id` of the diagram that is block `block` of the panel's document `doc`.
-pub fn node(mut a: helm.App, doc: str, block: u64, id: str) {
+/// A press on a part of the diagram that is block `block` of the panel's document `doc`.
+pub fn part(mut a: helm.App, doc: str, block: u64, hit: helm.parts.Hit) {
     if !helm.documents.in_panel(doc) { return }
     let press: Option<Msg> = .None
     let d = a.docs.of(doc)
-    if d.blocks[block].kind is .Diagram { src, scene } && scene.nodes.find({ n => n.key == id }) is .Some(n) {
-        press = .Some(.Node { code: src.clone(), id: id.clone(), label: std.text.join(n.lines, " "), pin: "$doc/$block/$id" })
+    if helm.annotate.node.drawn(d, block) is .Some((src, parts)) && hit.part.to_u64() < parts.len() {
+        press = .Some(.Part { code: src.clone(), part: parts[hit.part.to_u64()].clone(), pin: "$doc/$block/${hit.part}/${hit.at}" })
     }
     if move press is .Some(m) { act(mut a, m) }
 }

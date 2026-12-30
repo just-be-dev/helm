@@ -1,0 +1,374 @@
+/// The parts of a laid out diagram that can be pressed: where each is drawn, what it is called, and its line in the
+/// diagram's source.
+///
+/// `mermaid`'s scene names the nodes, edges and subgraphs of a flowchart, a state and a class diagram. Of a sequence
+/// diagram and a pie it has only shapes and labels, so those are matched with the parsed source: a label by its key, which
+/// is made of its kind and its place in the source, and a message's line by its turn among the lines drawn for messages.
+/// A part whose lines can't be told is left with its label alone.
+namespace helm.parts
+
+/// How near a press must be to a line or a small label, in points on the screen.
+pub const REACH: f32 = 7.0
+
+@derive(Copy, Eq, Show) pub enum Kind { Node, Participant, Message, Note, Block, Divider, Edge, Group, Slice, Whole }
+
+@derive(Copy, Eq) pub struct Line { pub from: mermaid.Pt, pub to: mermaid.Pt }
+
+pub struct Part {
+    pub kind: Kind
+    /// Its place among those of its kind in the parsed source; of a sequence diagram's events, among all of them.
+    pub index: u64
+    /// `diagram message "approve" from "Maya" to "Directory"`: no two of a diagram's are the same.
+    pub title: str
+    pub id: str = ""
+    pub label: str = ""
+    /// Its boxes and labels (a participant has two), its lines, and a slice's triangles, in the scene's points.
+    pub boxes: Vec<mermaid.Rect> = []
+    pub lines: Vec<Line> = []
+    pub fan: Vec<mermaid.SceneTri> = []
+}
+
+impl std.Eq for Part { fn eq(a: Part, b: Part) -> bool { a.title == b.title } }
+impl std.Show for Part { fn show(p: Part, mut s: str) { s.push(p.title) } }
+
+/// A press's part, and which of its boxes: past the last, its lines.
+@derive(Copy, Eq, Show) pub struct Hit { pub part: u32, pub at: u32 }
+
+/// A click on a part: the diagram's view after it, and what a second click right after, a double-click, makes of it.
+@derive(Copy, Eq, Show) pub struct Press { pub hit: Hit, pub zoom: helm.diagram.Zoom, pub twice: helm.diagram.Zoom }
+
+/// How soon a second click makes a double-click, in milliseconds.
+pub const TWICE_MS: i64 = 400
+
+// ---------------------------------------------------------------- finding them
+
+/// The diagram as a whole: for what belongs to none of its parts. It is nowhere to press but its button.
+pub fn whole() -> Part { Part { kind: .Whole, index: 0, title: "diagram as a whole" } }
+
+/// Those of the diagram `src`, the whole last. A node is called `diagram node "…"`, as before others could be pressed.
+pub fn of(scene: mermaid.Scene, src: str) -> Vec<Part> {
+    let out: Vec<Part> = []
+    let parsed = mermaid.parse(src) catch { _ => return [whole()] }
+    match parsed {
+        .Sequence(s) => sequence(mut out, scene, s)
+        .Pie(p) => slices(mut out, scene, p)
+        _ => graph(mut out, scene)
+    }
+    number(mut out)
+    out.push(whole())
+    out
+}
+
+fn one_line(s: str) -> str {
+    let words = std.text.join(s.split_whitespace(), " ")
+    if words.char_count() > 200 { "${words[..helm.text.char_at(words, 200)]}…" } else { words }
+}
+
+fn graph(mut out: Vec<Part>, scene: mermaid.Scene) {
+    let names: Map<u64, str> = Map.new()
+    for n in scene.nodes {
+        let label = one_line(std.text.join(n.lines, " "))
+        // The dots a state diagram starts and ends with have no words.
+        if label.is_empty() {
+            for m in scene.markers {
+                if !within(n.rect, m.at.x, m.at.y) { continue }
+                if m.kind == .StartDot { label = "start" } else if m.kind == .EndBullseye { label = "end" }
+            }
+        }
+        if label.is_empty() { label = n.key.clone() }
+        names.insert(n.id.index(), label.clone())
+        out.push(Part { kind: .Node, index: n.id.index(), title: "diagram node \"$label\"", id: n.key.clone(), label, boxes: [n.rect] })
+    }
+    let groups: Map<u64, str> = Map.new()
+    for g in scene.subgraphs { groups.insert(g.id.index(), one_line(if g.title.is_empty() { g.key.clone() } else { g.title.clone() })) }
+    for e in scene.edges {
+        if e.line == .Invisible { continue }
+        let from = (if e.from_subgraph is .Some(g) { groups.lookup(g.index()) } else { names.lookup(e.from.index()) }) ?? ""
+        let to = (if e.to_subgraph is .Some(g) { groups.lookup(g.index()) } else { names.lookup(e.to.index()) }) ?? ""
+        let label = one_line(std.text.join(e.label_lines, " "))
+        let lines = [Line { from: e.waypoints[i - 1], to: e.waypoints[i] } for i in 1..std.num.max(e.waypoints.len(), 1)]
+        let boxes: Vec<mermaid.Rect> = if e.label_rect is .Some(r) { [r] } else { [] }
+        out.push(Part { kind: .Edge, index: e.id.index(), title: between("edge", label, from, to), label, boxes, lines })
+    }
+    let what = match scene.kind { .State => "composite state", .Class => "namespace", _ => "subgraph" }
+    for g in scene.subgraphs {
+        let label = groups.lookup(g.id.index()) ?? ""
+        out.push(Part { kind: .Group, index: g.id.index(), title: "diagram $what \"$label\"", id: g.key.clone(), label, boxes: [g.title_rect] })
+    }
+}
+
+fn between(what: str, label: str, from: str, to: str) -> str {
+    if label.is_empty() { "diagram $what \"$from → $to\"" } else { "diagram $what \"$label\" from \"$from\" to \"$to\"" }
+}
+
+/// The key `mermaid` gives line `line` of the label of the `id`th thing of kind `tag`.
+fn label_key(tag: u8, id: u64, line: u64) -> u64 {
+    let b: [u8; 17] = [0u8; 17]
+    b[0] = tag
+    for i in 0..8 {
+        b[1 + i] = ((id >> (i * 8)) & 255u64).to_u8()
+        b[9 + i] = ((line >> (i * 8)) & 255u64).to_u8()
+    }
+    std.hash.xxh64(b, 0x4d45_524d_4149_4431u64)
+}
+
+struct Labels { at: Map<u64, mermaid.Rect> }
+
+fn Labels.of(scene: mermaid.Scene) -> Labels {
+    let at: Map<u64, mermaid.Rect> = Map.new()
+    for l in scene.labels { at.insert(l.key, mermaid.Rect.new(l.x, l.y, l.w, l.h)) }
+    Labels { at }
+}
+
+/// Where the lines of a label are, as one box.
+fn Labels.find(l: Labels, tag: u8, id: u64) -> Option<mermaid.Rect> {
+    let (out, line): (Option<mermaid.Rect>, u64) = (.None, 0)
+    while l.at.lookup(label_key(tag, id, line)) is .Some(r) {
+        out = .Some(if out is .Some(o) { around(o, r) } else { r })
+        line += 1
+    }
+    out
+}
+
+fn around(a: mermaid.Rect, b: mermaid.Rect) -> mermaid.Rect {
+    let (x, y) = (std.f32.min(a.x, b.x), std.f32.min(a.y, b.y))
+    mermaid.Rect.new(x, y, std.f32.max(a.x + a.w, b.x + b.w) - x, std.f32.max(a.y + a.h, b.y + b.h) - y)
+}
+
+/// The smallest box drawn around a label, or the label.
+fn boxed(scene: mermaid.Scene, label: mermaid.Rect) -> mermaid.Rect {
+    let (cx, cy, out): (f32, f32, Option<mermaid.Rect>) = (label.x + label.w / 2.0, label.y + label.h / 2.0, .None)
+    for f in scene.fills {
+        if f is .Rect { x, y, w, h, layer, .. } && layer == 2 && within(mermaid.Rect.new(x, y, w, h), cx, cy) && !(out is .Some(o) && o.w * o.h <= w * h) {
+            out = .Some(mermaid.Rect.new(x, y, w, h))
+        }
+    }
+    out ?? label
+}
+
+/// An actor's figure stands over its name.
+const FIGURE: f32 = 30.0
+
+fn sequence(mut out: Vec<Part>, scene: mermaid.Scene, s: mermaid.Sequence) {
+    let labels = Labels.of(scene)
+    let names = [one_line(if p.label.is_empty() { p.key.clone() } else { p.label.clone() }) for p in s.participants]
+    for i in 0..names.len() {
+        let boxes: Vec<mermaid.Rect> = []
+        let tags: [u8; 2] = ['p', 'q']
+        for tag in tags {
+            let .Some(r) = labels.find(tag, i) else { continue }
+            boxes.push(if s.participants[i].is_actor { mermaid.Rect.new(r.x, r.y - FIGURE, r.w, r.h + FIGURE) } else { boxed(scene, r) })
+        }
+        let what = if s.participants[i].is_actor { "actor" } else { "participant" }
+        out.push(Part { kind: .Participant, index: i, title: "diagram $what \"${names[i]}\"", label: names[i].clone(), boxes })
+    }
+    let shafts = message_lines(scene, s)
+    // The blocks that are open, by their event and the word that starts them. Their labels are numbered as they close.
+    let (open, closed): (Vec<(u64, str)>, u64) = ([], 0)
+    for i in 0..s.events.len() {
+        match s.events[i] {
+            .Message { from, to, label, .. } => {
+                let (a, b) = (names.get_cloned(from.to_u64()) ?? "", names.get_cloned(to.to_u64()) ?? "")
+                let label = one_line(label)
+                let boxes: Vec<mermaid.Rect> = if labels.find('m', i) is .Some(r) { [r] } else { [] }
+                let lines: Vec<Line> = shafts.lookup(i) ?? []
+                out.push(Part { kind: .Message, index: i, title: between("message", label, a, b), label, boxes, lines })
+            }
+            .Note { text, .. } => {
+                let label = one_line(text)
+                if labels.find('n', i) is .Some(r) { out.push(Part { kind: .Note, index: i, title: "diagram note \"$label\"", label, boxes: [boxed(scene, r)] }) }
+            }
+            .BlockStart { kind, label, .. } => {
+                let word = match kind { .Loop => "loop", .Alt => "alt", .Opt => "opt", .Par => "par", .Critical => "critical", .Break => "break", .Rect => "rect" }
+                open.push((out.len(), word.clone()))
+                let label = one_line(label)
+                out.push(Part { kind: .Block, index: i, title: "diagram $word block \"$label\"", label })
+            }
+            .BlockDivider { label } => {
+                let word = if open.is_empty() { "else" } else { match open[open.len() - 1].1 { "par" => "and", "critical" => "option", _ => "else" } }
+                let label = one_line(label)
+                if labels.find('d', i) is .Some(r) { out.push(Part { kind: .Divider, index: i, title: "diagram $word branch \"$label\"", label, boxes: [r] }) }
+            }
+            .BlockEnd => if !open.is_empty() {
+                let at = open[open.len() - 1].0
+                open.truncate(open.len() - 1)
+                if labels.find('k', closed) is .Some(r) { out[at].boxes.push(r) }
+                if labels.find('b', closed) is .Some(r) { out[at].boxes.push(r) }
+                closed += 1
+            }
+            _ => {}
+        }
+    }
+    // A coloured ground has no label to press.
+    out.retain(|p| !p.boxes.is_empty() || !p.lines.is_empty())
+}
+
+/// The lines of each message, by its event. Messages are drawn in turn, one line each and three for one to itself, in the
+/// layer they share with arrowheads, which the scene's markers tell apart, and activation bars, whose borders are upright
+/// or in the colour of a node's edge.
+fn message_lines(scene: mermaid.Scene, s: mermaid.Sequence) -> Map<u64, Vec<Line>> {
+    let heads: Set<u64> = []
+    for m in scene.markers { for i in m.from..m.from + m.len { heads.insert(i.to_u64()) } }
+    let shafts: Vec<Line> = []
+    for i in 0..scene.strokes.len() {
+        let k = scene.strokes[i]
+        if k.layer == 1 && k.kind == .Line && k.width > 1.3 && !heads.contains(i) && helm.diagram.part(k.color) == .Some(.Line) { shafts.push(Line { from: k.p0, to: k.p1 }) }
+    }
+    let (out, next): (Map<u64, Vec<Line>>, u64) = (Map.new(), 0)
+    for i in 0..s.events.len() {
+        let .Message { from, to, .. } = s.events[i] else { continue }
+        let n: u64 = if from == to { 3 } else { 1 }
+        if next + n > shafts.len() { return Map.new() }
+        out.insert(i, shafts[next..next + n].to_vec())
+        next += n
+    }
+    if next == shafts.len() { out } else { Map.new() }
+}
+
+fn slices(mut out: Vec<Part>, scene: mermaid.Scene, p: mermaid.Pie) {
+    let labels = Labels.of(scene)
+    for i in 0..p.slices.len() {
+        let label = one_line(p.slices[i].label)
+        let (boxes, fan): (Vec<mermaid.Rect>, Vec<mermaid.SceneTri>) = ([], [])
+        if labels.find('l', i) is .Some(r) {
+            boxes.push(r)
+            // A slice is filled just before the swatch of its row; one too thin to draw has none.
+            for f in 1..scene.fills.len() {
+                if scene.fills[f] is .Rect { x, y, h, .. } && x < r.x && y < r.y + r.h && y + h > r.y && scene.fills[f - 1] is .Tris { from, len, .. } {
+                    for t in from..from + len { fan.push(scene.tris[t.to_u64()]) }
+                }
+            }
+        }
+        out.push(Part { kind: .Slice, index: i, title: "diagram slice \"$label\"", label, boxes, fan })
+    }
+}
+
+/// Parts that would be called the same say which of them they are.
+fn number(mut parts: Vec<Part>) {
+    let (all, seen): (Map<str, u64>, Map<str, u64>) = (Map.new(), Map.new())
+    for p in parts { all.insert(p.title.clone(), (all.lookup(p.title) ?? 0) + 1) }
+    for p in mut parts {
+        let n = all.lookup(p.title) ?? 1
+        if n < 2 { continue }
+        let i = (seen.lookup(p.title) ?? 0) + 1
+        seen.insert(p.title.clone(), i)
+        p.title = "${p.title} ($i of $n)"
+    }
+}
+
+// ---------------------------------------------------------------- the pointer
+
+fn within(r: mermaid.Rect, x: f32, y: f32) -> bool { x >= r.x && y >= r.y && x < r.x + r.w && y < r.y + r.h }
+
+fn to_box(r: mermaid.Rect, x: f32, y: f32) -> f32 {
+    std.f32.hypot(std.f32.max(std.f32.max(r.x - x, x - r.x - r.w), 0.0), std.f32.max(std.f32.max(r.y - y, y - r.y - r.h), 0.0))
+}
+
+fn to_line(l: Line, x: f32, y: f32) -> f32 {
+    let (dx, dy) = (l.to.x - l.from.x, l.to.y - l.from.y)
+    let long = dx * dx + dy * dy
+    let t = if long <= 0.0 { 0.0 } else { std.f32.clamp(((x - l.from.x) * dx + (y - l.from.y) * dy) / long, 0.0, 1.0) }
+    std.f32.hypot(x - l.from.x - dx * t, y - l.from.y - dy * t)
+}
+
+fn side(a: mermaid.Pt, b: mermaid.Pt, x: f32, y: f32) -> f32 { (b.x - a.x) * (y - a.y) - (b.y - a.y) * (x - a.x) }
+
+fn in_tri(t: mermaid.SceneTri, x: f32, y: f32) -> bool {
+    let (p, q, r) = (side(t.a, t.b, x, y), side(t.b, t.c, x, y), side(t.c, t.a, x, y))
+    p >= 0.0 && q >= 0.0 && r >= 0.0 || p <= 0.0 && q <= 0.0 && r <= 0.0
+}
+
+/// The part at `x`, `y` of the scene: the box it is in, else the nearest label or line within `reach`.
+pub fn at(parts: Vec<Part>, x: f32, y: f32, reach: f32) -> Option<Hit> {
+    let (best, near): (Option<Hit>, f32) = (.None, reach)
+    for i in 0..parts.len() {
+        let p = parts[i]
+        let solid = p.kind is .Node | .Participant | .Note
+        for b in 0..p.boxes.len() {
+            let d = to_box(p.boxes[b], x, y)
+            let hit = Hit { part: i.to_u32(), at: b.to_u32() }
+            if solid && d <= 0.0 { return .Some(hit) }
+            if !solid && (d < near || best is .None && d <= near) { best = .Some(hit); near = d }
+        }
+        for l in p.lines {
+            let d = to_line(l, x, y)
+            if d < near { best = .Some(Hit { part: i.to_u32(), at: p.boxes.len().to_u32() }); near = d }
+        }
+        for t in p.fan { if in_tri(t, x, y) { return .Some(Hit { part: i.to_u32(), at: p.boxes.len().to_u32() }) } }
+    }
+    best
+}
+
+/// The box a popover hangs from: the one pressed, or the middle of the lines.
+pub fn Part.spot(p: Part, at: u32) -> mermaid.Rect {
+    if at.to_u64() < p.boxes.len() { return p.boxes[at.to_u64()] }
+    if !p.lines.is_empty() {
+        let l = p.lines[p.lines.len() / 2]
+        return mermaid.Rect.new((l.from.x + l.to.x) / 2.0 - 6.0, (l.from.y + l.to.y) / 2.0 - 6.0, 12.0, 12.0)
+    }
+    if !p.fan.is_empty() {
+        let t = p.fan[p.fan.len() / 2]
+        return mermaid.Rect.new((t.a.x + t.b.x) / 2.0 - 6.0, (t.a.y + t.b.y) / 2.0 - 6.0, 12.0, 12.0)
+    }
+    if p.boxes.is_empty() { mermaid.Rect.new(0.0, 0.0, 0.0, 0.0) } else { p.boxes[0] }
+}
+
+// ---------------------------------------------------------------- the source
+
+/// How many things of `kind` the source `src` has: the start of a diagram, whose open blocks are closed for it. None when
+/// it ends inside of something.
+fn count(src: str, kind: Kind) -> Option<u64> {
+    for close in ["\nend", "\n}", "\nend note"] {
+        let text = src.clone()
+        for n in 0..7u64 {
+            let d: Result<mermaid.Diagram, mermaid.Error> = parsed(text)
+            match d {
+                .Ok(d) => return .Some(match d {
+                    // Each `end` added is an event.
+                    .Sequence(s) => if kind == .Participant { s.participants.len() } else { s.events.len() - std.num.min(n, s.events.len()) }
+                    .Pie(p) => p.slices.len()
+                    .Flowchart(g) => counted(g, kind)
+                    .State(s) => counted(s.graph, kind)
+                    .Class(c) => match kind { .Edge => c.relations.len(), .Group => c.namespaces.len(), _ => c.classes.len() }
+                })
+                .Err(.Syntax { message, .. }) if message is "sequence diagram has no participants" | "flowchart contains no nodes" | "state diagram has no states" | "pie chart has no slices" | "class diagram has no classes" => return .Some(0)
+                .Err(_) => text.push(close)
+            }
+        }
+    }
+    .None
+}
+
+fn parsed(src: str) -> Result<mermaid.Diagram, mermaid.Error> { .Ok(mermaid.parse(src) catch { e => return .Err(move e) }) }
+
+fn counted(g: mermaid.Flowchart, kind: Kind) -> u64 { match kind { .Edge => g.edges.len(), .Group => g.subgraphs.len(), _ => g.nodes.len() } }
+
+/// The lines of `src` that bring the `index`th thing of `kind` into the diagram, without the space around them: the first
+/// with which the source parses to that many.
+pub fn source(src: str, kind: Kind, index: u64) -> Option<md.Span> {
+    let from: u64 = 0
+    for l in helm.markdown.lines(src) {
+        if src[from..l.at.end].trim().is_empty() { from = l.at.end; continue }
+        let .Some(n) = count(src[..l.at.end], kind) else { continue }
+        if n > index { return .Some(trimmed(src, from, l.at.end)) }
+        from = l.at.end
+    }
+    .None
+}
+
+fn trimmed(src: str, from: u64, to: u64) -> md.Span {
+    let start = std.text.skip_bytes(src[..to], from) { b => std.text.is_ascii_space(b) }
+    md.Span { start, end: start + std.text.trim_end(src[start..to]).len() }
+}
+
+/// The line that says which kind of diagram `src` is.
+pub fn header(src: str) -> md.Span {
+    let first: Option<md.Span> = .None
+    for l in helm.markdown.lines(src) {
+        let at = trimmed(src, l.at.start, l.at.end)
+        if at.start >= at.end { continue }
+        if first is .None { first = .Some(at) }
+        for word in ["sequenceDiagram", "flowchart", "graph", "stateDiagram", "classDiagram", "pie"] { if std.text.matches_at(src, at.start, word) { return at } }
+    }
+    first ?? md.Span { start: 0, end: 0 }
+}
