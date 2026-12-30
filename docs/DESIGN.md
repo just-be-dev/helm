@@ -891,7 +891,7 @@ helmd publishes its node id in this machine's record (`machine.json`, then the s
 helmd running from a checkout builds the binary itself (`mise run sidecar:build`, the Rust
 toolchain mise pins) when it is missing or older than `sidecar/`'s sources, as after an
 auto-update pull, and restarts the sidecar once no fetch runs; a failed build is retried after
-an hour (`run/helm-iroh-build.log`). Linux machines build it the same way, on the machine. The
+an hour (`run/helm-iroh-build.log`; a log that can't be written is only a warning). Linux machines build it the same way, on the machine. The
 sidecar needs no change for remote Drive reads (a later `transfer.fetch`): those are imports on
 the holder and fetches on the reader.
 

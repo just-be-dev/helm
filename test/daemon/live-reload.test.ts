@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { afterEach, beforeEach, describe, it } from "node:test";
+import { after, afterEach, beforeEach, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 import { createMemoryLogger, type RunningDaemon, startDaemon } from "../../src/daemon/index.ts";
 import {
@@ -17,6 +17,7 @@ import {
 	relativeImports,
 	runtimeImports,
 	runtimePackages,
+	shellRunner,
 } from "../../src/daemon/live-reload/index.ts";
 import { DEFAULT_CONFIG, resolveConfig } from "../../src/protocol/config.ts";
 import { withoutGitRepoEnv } from "../../src/protocol/env.ts";
@@ -446,5 +447,28 @@ describe("live reload: applying changes in helmd", () => {
 		daemon = await startDaemon({ home, env: testEnv(home), logger, plugins: [liveReloadPlugin({ root: null })] });
 		assert.equal(daemon.ctx.info.liveReload, undefined);
 		assert.ok(logger.lines.some((l) => l.includes("live reload: off")));
+	});
+});
+
+describe("shellRunner", () => {
+	const dirs = tempHome("helm-shell-runner-");
+	after(() => dirs.cleanup());
+
+	it("runs the command without its log file when that can't be opened, and warns", async () => {
+		const log = createMemoryLogger();
+		const logPath = join(dirs.home, "no-such-dir", "live-reload.log");
+		const result = await shellRunner("echo out", { cwd: dirs.home, logPath, log });
+		assert.deepEqual(result, { ok: true, tail: "out" });
+		await waitFor(() => log.lines.some((l) => /WARN.*live-reload\.log.*ENOENT/.test(l)));
+	});
+
+	it("reports a command that can't start once", async () => {
+		const log = createMemoryLogger();
+		const logPath = join(dirs.home, "live-reload.log");
+		const result = await shellRunner("true", { cwd: join(dirs.home, "gone"), logPath, log });
+		assert.equal(result.ok, false);
+		assert.match(result.tail, /ENOENT/);
+		await new Promise((r) => setTimeout(r, 100));
+		assert.deepEqual(log.lines, []);
 	});
 });

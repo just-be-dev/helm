@@ -31,6 +31,7 @@ import type { DevReloadEvent, ReloadParts } from "../../protocol/events.ts";
 import { loadConfig } from "../../store/config.ts";
 import { socketPath } from "../../store/paths.ts";
 import type { DaemonContext, DaemonPlugin } from "../context.ts";
+import type { Logger } from "../log.ts";
 import {
 	changedFiles,
 	checkoutClosures,
@@ -62,8 +63,15 @@ export interface CommandResult {
 	tail: string;
 }
 
+export interface CommandOptions {
+	cwd: string;
+	logPath: string;
+	/** Told when `logPath` can't be written; the command runs all the same. */
+	log: Logger;
+}
+
 /** Runs a shell command in the checkout, appending its output to `logPath`. */
-export type CommandRunner = (command: string, options: { cwd: string; logPath: string }) => Promise<CommandResult>;
+export type CommandRunner = (command: string, options: CommandOptions) => Promise<CommandResult>;
 
 export interface LiveReloadOptions {
 	/** The checkout to follow. Default: the one this file is in; null turns live reload off (tests). */
@@ -99,9 +107,11 @@ export function defaultAppInstalled(platform: NodeJS.Platform = process.platform
 const TAIL_BYTES = 1500;
 
 /** `/bin/sh -c command` with helmd's environment (minus git's repository variables). */
-export const shellRunner: CommandRunner = (command, { cwd, logPath }) =>
+export const shellRunner: CommandRunner = (command, { cwd, logPath, log: logger }) =>
 	new Promise((done) => {
 		const log = createWriteStream(logPath, { flags: "a" });
+		// Without a listener, a log that can't be opened or written would end helmd.
+		log.on("error", (error) => logger.warn(`live reload: can't write ${logPath}: ${error.message}`));
 		log.write(`\n[${new Date().toISOString()}] $ ${command}\n`);
 		let tail = "";
 		const keep = (chunk: Buffer): void => {
@@ -115,7 +125,11 @@ export const shellRunner: CommandRunner = (command, { cwd, logPath }) =>
 		});
 		child.stdout.on("data", keep);
 		child.stderr.on("data", keep);
+		let finished = false;
 		const finish = (ok: boolean, note?: string): void => {
+			// A command that can't start gives both `error` and `close`.
+			if (finished) return;
+			finished = true;
 			if (note) tail = `${tail}\n${note}`.slice(-TAIL_BYTES);
 			log.end(`[${new Date().toISOString()}] ${ok ? "ok" : "failed"}${note ? `: ${note}` : ""}\n`);
 			done({ ok, tail: tail.trim() });
@@ -268,7 +282,7 @@ export class LiveReload {
 
 		if (parts.deps) {
 			this.ctx.log.info(`live reload: installing dependencies: ${config.dev.installCommand}`);
-			const result = await run(config.dev.installCommand, { cwd: this.root, logPath });
+			const result = await run(config.dev.installCommand, { cwd: this.root, logPath, log: this.ctx.log });
 			if (!result.ok) {
 				this.ctx.log.error(`live reload: installing dependencies failed; nothing else applied (${logPath})`);
 				this.publish(change, parts, {
@@ -368,7 +382,7 @@ export class LiveReload {
 		}
 		this.ctx.log.info(`live reload: rebuilding the app: ${config.dev.appInstallCommand}`);
 		this.publish(change, parts, { phase: "app_building", text: `Rebuilding the Helm app (${range})…` });
-		const result = await run(config.dev.appInstallCommand, { cwd: this.root, logPath });
+		const result = await run(config.dev.appInstallCommand, { cwd: this.root, logPath, log: this.ctx.log });
 		if (result.ok) {
 			this.ctx.log.info("live reload: the app is installed; it relaunches itself when idle");
 			this.publish(change, parts, {
