@@ -309,6 +309,7 @@ namespace helm.protocol
     pub decisions: Vec<DecisionBlock> = []
     pub decisions_need_you: bool = false
     pub link_base: Option<ArtifactLinkBase> = .None
+    pub images: Map<str, str> = Map.new()
     pub video: Option<ArtifactVideoInfo> = .None
 }
 

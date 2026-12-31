@@ -1360,10 +1360,27 @@ VideoSegment      { start, end (seconds, film time), text, kind?: "voiceover" | 
 ### Storage
 
 In the agent's Drive: `drive/artifacts/<id>/artifact.json` (the `Artifact`, rewritten
-atomically on each version) and `v<n>.<ext>` (`md`, `html`, `svg`, `mmd`, `png`/`jpg`/`gif`/`webp`).
+atomically on each version) and `v<n>.<ext>` (`md`, `html`, `svg`, `mmd`, `png`/`jpg`/`gif`/`webp`),
+and `images/<content hash>.<ext>`, the copies of the local images its markdown versions embed.
 The Drive is the agent's home, so the agent reads its artifacts with its own file tools, and
 an agent's artifacts go where the agent goes (archived with it, moved to `deleted/` with it).
 Only helmd writes there, like the rest of Helm state.
+
+**A document keeps its images** (`src/daemon/supervisor/artifact-images.ts`). A document is often
+written in a worktree that is removed after the merge, so `artifact.publish` copies every image a
+markdown body embeds by relative path (`![a](before/a.png)`; reference style too, not in code) and
+records them on the version: `images`, normalised relative path → file name. An image that is the
+same in several versions is stored once. The source is found under the rules of
+`artifact.resolveLink`; PNG, JPEG, GIF and WebP up to 10 MB, SVG up to 2 MB, at most 100 images and
+50 MB a version. An image that is missing, too large, outside the root or damaged does not stop the
+publish: the result's `warnings` name it, so the agent can fix it and publish again. Other relative
+links (a page, a folder, a video) are not copied: what they need in turn has no bound, so they work
+only while their files exist.
+
+Versions published before this get their copies in the background when helmd starts and when the
+document is opened (`artifact.get`), from what the source files hold then. That is safe to repeat:
+images already kept are not read again, missing ones are tried again, and `artifact.json` is written
+only when an image was found. Only the machine that holds the agent does it.
 
 ### Tools and the chat link
 
@@ -1394,7 +1411,9 @@ Only helmd writes there, like the rest of Helm state.
 - `artifact.get { agentId?, id, version? }` → `{ artifact, version, path, text? }`: the absolute
   path of the version's file, and the text for text kinds. All roles, scoped likewise.
 - `artifact.resolveLink { agentId, id, version?, href }` → `{ path, kind: "file" | "dir" }`: a
-  relative link in a markdown artifact (`[mockup](mockup.html)`), resolved against the version's
+  relative link in a markdown artifact (`[mockup](mockup.html)`). An image the version keeps
+  (`images`, above) is its copy in the Drive, fetched from the holder when the agent runs on another
+  machine. Anything else resolves against the version's
   `linkBase`, which publish records: the published file's directory (`from: "file"`, exact), or
   for a body the publisher's cwd (`from: "cwd"`, then a unique match at most 4 directories below
   it, skipping `node_modules`, `.git` and dot directories). Versions from before have no

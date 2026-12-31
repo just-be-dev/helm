@@ -37,7 +37,7 @@ export function artifactPublish(ctx: ArtifactToolContext) {
 
 In markdown, a design doc can show a PROPOSED flow with a \`\`\`callstack diff, \`\`\`mermaid diff or \`\`\`services fence (same syntax as review guides); label it proposed.
 
-To show images in a markdown document, publish each as an image artifact first, then embed it with ![alt](helm://artifact/<agentId>/<id>) (add ?v=<n> to pin a version; the latest otherwise). An image file next to the document you write also works, as a relative path (![alt](shots/x.png)). Other sources (absolute paths, http URLs, data URLs) show only their alt text.
+To show images in a markdown document, publish each as an image artifact first, then embed it with ![alt](helm://artifact/<agentId>/<id>) (add ?v=<n> to pin a version; the latest otherwise). An image file next to the document you write also works, as a relative path (![alt](shots/x.png)): Helm keeps a copy with the document, so the file may go afterwards; fix and publish again when the result says an image was not kept. Other sources (absolute paths, http URLs, data URLs) show only their alt text.
 
 A markdown document can ask the user to decide in place with a decision block (a card; the answers come back to you in one message):
 

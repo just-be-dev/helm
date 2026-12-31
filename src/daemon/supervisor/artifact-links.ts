@@ -10,7 +10,7 @@
  */
 
 import { type Dirent, readdirSync, realpathSync, statSync } from "node:fs";
-import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
+import { dirname, isAbsolute, posix, relative, resolve, sep } from "node:path";
 import type { ArtifactLinkBase, ArtifactResolveLinkResult } from "../../protocol/artifacts.ts";
 import { ErrorCode, forbidden, HelmError, invalidParams } from "../../protocol/errors.ts";
 import type { Thread } from "../../protocol/model.ts";
@@ -58,6 +58,11 @@ export function relativeLinkPath(href: string): string {
 	return path;
 }
 
+/** The key of a link in a version's `images`: its relative path, normalised (`./a/../b.png` is `b.png`). */
+export function documentImageKey(href: string): string {
+	return posix.normalize(relativeLinkPath(href));
+}
+
 function hasControl(s: string): boolean {
 	for (let i = 0; i < s.length; i++) if (s.charCodeAt(i) < 0x20 || s.charCodeAt(i) === 0x7f) return true;
 	return false;
@@ -73,9 +78,14 @@ function realOrUndefined(path: string): string | undefined {
 
 /**
  * Where `href` points from `base`, or a HelmError: InvalidParams (not a relative path, or several
- * matches), Forbidden (outside the root), NotFound (nothing there).
+ * matches), Forbidden (outside the root), NotFound (nothing there). `searched` keeps the directories
+ * of a search below the root, for a caller that resolves many links at once.
  */
-export function resolveArtifactLink(base: ArtifactLinkBase, href: string): ArtifactResolveLinkResult {
+export function resolveArtifactLink(
+	base: ArtifactLinkBase,
+	href: string,
+	searched: Map<string, string[]> = new Map(),
+): ArtifactResolveLinkResult {
 	const rel = relativeLinkPath(href);
 	const realRoot = realOrUndefined(base.root);
 	if (!realRoot)
@@ -90,7 +100,9 @@ export function resolveArtifactLink(base: ArtifactLinkBase, href: string): Artif
 	if (!isInside(resolve(base.dir, rel), base.root)) throw forbidden(`${rel} leads outside ${base.root}`);
 	let found = at(base.dir);
 	if (!found && base.from === "cwd") {
-		const matches = [...new Set(searchBelow(base.root, at))];
+		const dirs = searched.get(base.root) ?? dirsBelow(base.root);
+		searched.set(base.root, dirs);
+		const matches = [...new Set(dirs.flatMap((dir) => hitIn(dir, at)))];
 		if (matches.length > 1)
 			throw invalidParams(
 				`${rel} matches ${matches.length} files under ${base.root}: ${matches.slice(0, 3).join(", ")}`,
@@ -133,21 +145,25 @@ export function driveLinkPath(base: ArtifactLinkBase, drive: string, href: strin
 	return relative(drive, target).split(sep).join("/");
 }
 
-/** `at(dir)` for every directory below `root`, breadth first and bounded; the hits. */
-function searchBelow(root: string, at: (dir: string) => string | undefined): string[] {
-	const hits: string[] = [];
+/** `at(dir)`, or nothing: a match that leads outside the root is no match. */
+function hitIn(dir: string, at: (dir: string) => string | undefined): string[] {
+	try {
+		const hit = at(dir);
+		return hit ? [hit] : [];
+	} catch {
+		return [];
+	}
+}
+
+/** `root` and the directories below it, breadth first and bounded. */
+function dirsBelow(root: string): string[] {
+	const dirs: string[] = [];
 	let level = [root];
-	let seen = 0;
 	for (let depth = 0; depth <= LINK_SEARCH_DEPTH && level.length > 0; depth++) {
 		const next: string[] = [];
 		for (const dir of level) {
-			if (++seen > LINK_SEARCH_MAX_DIRS) return hits;
-			try {
-				const hit = at(dir);
-				if (hit) hits.push(hit);
-			} catch {
-				// A match that leads outside the root is no match.
-			}
+			if (dirs.length >= LINK_SEARCH_MAX_DIRS) return dirs;
+			dirs.push(dir);
 			let entries: Dirent[];
 			try {
 				entries = readdirSync(dir, { withFileTypes: true });
@@ -161,5 +177,5 @@ function searchBelow(root: string, at: (dir: string) => string | undefined): str
 		}
 		level = next.sort((a, b) => a.localeCompare(b));
 	}
-	return hits;
+	return dirs;
 }
