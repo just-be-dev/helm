@@ -90,7 +90,7 @@ test "a visitor about a plan's decisions opens the plan at the first one without
         assert a.front && !a.closed && there(a, PLAN) && a.artifacts.panel.is_none()
         let blocks: Vec<helm.protocol.DecisionBlock> = if p.got is .Some(g) { g.version.decisions.clone() } else { [] }
         answer(mut a, 3, "markdown", p.text, blocks)
-        assert shown(a) == "checkout-flake" && a.artifacts.full && a.need.is_none()
+        assert shown(a) == "checkout-flake" && a.artifacts.full
         let first = p.decisions.open[0].clone()
         decisions(mut a, helm.protocol.ArtifactDecisionsResult { blocks, answers: [], open: p.decisions.open.clone() })
         assert a.artifacts.panel is .Some(q) && q.decisions.jumped == .Some(first.clone())
@@ -109,7 +109,7 @@ test "an item that links a document opens it, from its top; the pill and a banne
         let link: Option<str> = .Some("helm://artifact/board/checkout-flake")
         let a = click(waiting("saved", [item("n9", link.clone())])?, "n9")
         answer(mut a, 1, "markdown", .Some("# The plan"))
-        assert shown(a) == "checkout-flake" && a.need.is_none() && a.artifacts.panel is .Some(p) && !p.to_open
+        assert shown(a) == "checkout-flake" && a.artifacts.panel is .Some(p) && !p.to_open
         // Closing it leaves the user on Orchestrator, at the item.
         let back = helm.view.rig.Rig.of(a.clone())
         back.key(.Escape, ui.Mods {})
@@ -118,16 +118,16 @@ test "an item that links a document opens it, from its top; the pill and a banne
         assert m.stage.more == 1
         m = press(move m, .None, helm.visitor.stage.PILL_W / 2.0, helm.visitor.stage.PILL_H / 2.0)
         answer(mut m, 1, "markdown", .Some("# The plan"))
-        assert shown(m) == "checkout-flake" && m.need.is_none()
+        assert shown(m) == "checkout-flake"
         let b = waiting("saved", [item("n9", link)])?
         helm.update(mut b, .Banner(.Need { agent: "board", item: "n9" }), b.now)
         answer(mut b, 1, "markdown", .Some("# The plan"))
-        assert b.front && shown(b) == "checkout-flake" && b.need.is_none()
+        assert b.front && shown(b) == "checkout-flake"
     }
 }
 
 /// On Orchestrator, with the item's row open in the strip and nothing over it.
-fn there(a: helm.App, id: str) -> bool { a.view == .Dispatch && a.need.is_none() && a.thread.is_none() && a.review.is_none() && a.needs_open.contains("board/$id") }
+fn there(a: helm.App, id: str) -> bool { a.view == .Dispatch && helm.needs.is_open(a, "board", id) && a.thread.is_none() && a.review.is_none() }
 
 /// The item's row is inside what the strip shows.
 fn in_sight(r: helm.view.rig.Rig, id: str) -> bool {
@@ -173,7 +173,7 @@ test "the pill and a banner go to Orchestrator at their item, which scrolls into
         assert in_sight(r, "q19") && r.app.a.needs_at.is_none() && !in_sight(r, "q0")
         // An item that is gone meanwhile: Orchestrator, and nothing to answer.
         helm.update(mut r.app.a, .Banner(.Need { agent: "board", item: "gone" }), r.app.a.now)
-        assert r.app.a.view == .Dispatch && r.app.a.needs_at.is_none() && r.app.a.need.is_none()
+        assert r.app.a.view == .Dispatch && r.app.a.needs_at.is_none()
     }
 }
 
@@ -210,7 +210,7 @@ test "a document that can't be read leaves the user at the item" {
         let b = click(waiting("saved", [item(PLAN, .None)])?, PLAN)
         b.close_side()
         answer(mut b, 1, "markdown", .Some("# The plan"))
-        assert b.artifacts.panel.is_none() && b.need.is_none()
+        assert b.artifacts.panel.is_none()
     }
 }
 
@@ -273,10 +273,8 @@ test "what is being written stays: in the same document, in another, in a review
         helm.change(mut n.need) { mut p => p.text = "Perhaps" }
         n = click(move n, PLAN)
         answer(mut n, 1, "markdown", .Some("# The plan"))
-        assert n.need.is_none()
         n = click(move n, "question")
         assert there(n, "question")
-        helm.needs.open(mut n, "board", "question")
         assert n.need is .Some(p) && p.text == "Perhaps"
     }
 }

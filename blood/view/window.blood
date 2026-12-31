@@ -173,7 +173,7 @@ pub fn field_id(s: helm.App, f: helm.Field) -> ui.Id {
         .Composer => card_id().child("composer").child("box").child(DRAFT_KEY)
         .Thread => thread_id(s).child("say").child("column").child("at").child("box").child(DRAFT_KEY)
         .Purpose => agent_row_id().child("head").child("purpose").child("text")
-        .Need => popup_id("need").child("text")
+        .Need => need_id(s).child("open").child("edit").child("text")
         .Dialog => popup_id("dialog").child("text")
         .Reason => popup_id("plan").child("text")
         .Note => popup_id("quote").child("in").child("text")
@@ -184,6 +184,12 @@ pub fn field_id(s: helm.App, f: helm.Field) -> ui.Id {
 
 fn card_id() -> ui.Id { ui.key("window").child("page").child("main").child("card") }
 fn thread_id(s: helm.App) -> ui.Id { if s.thread is .Some(t) && t.full { card_id().child("thread") } else { ui.key("window").child("page").child("thread") } }
+/// The row of the open item, in the strip or in its agent's pane.
+fn need_id(s: helm.App) -> ui.Id {
+    let .Some(p) = s.need else { return ui.key("nowhere") }
+    if s.view == .Dispatch { return tray_rows_id().child("in").child(p.key()) }
+    agent_row_id().child(if s.need_item(p.agent_id, p.item_id) is .Some(i) && helm.needs.parked(i) { "parked" } else { "needs" }).child(p.item_id)
+}
 fn agent_row_id() -> ui.Id { card_id().child("page").child("list").child("column").child("body") }
 
 /// The form of a task: in its sheet, or under its row on the agent's page.

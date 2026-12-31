@@ -6,7 +6,7 @@
 /// through the ordinary (re)connect path. Kept, as a browser keeps the address and the form fields: the view
 /// (Orchestrator, an agent, a settings or costs page), the open thread or artifact panel, the panes, the
 /// feed/Transcript toggle, the tool-call toggle, and every draft (the composer's text, selection and images, the
-/// needs-you answer panel, the Settings fields). Images decoded from helmd's attachment store stay cached: they are
+/// answers begun for needs-you items, the Settings fields). Images decoded from helmd's attachment store stay cached: they are
 /// content-addressed and never change.
 ///
 /// A full relaunch (`helm.reload`) would do the same but costs a new window, a font and GPU start and a round trip of

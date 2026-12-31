@@ -7,7 +7,7 @@
 namespace helm.view.pick
 
 /// Keys that name a part of Helm, with what the user sees there; "" when the key says it.
-const KEYS: [(str, str); 184] = [
+const KEYS: [(str, str); 183] = [
     ("sidebar", "sidebar"), ("admiral", "sidebar: Orchestrator row"), ("agents", "sidebar: agent list"), ("ribbon", "sidebar: connection ribbon"), ("usage", "sidebar: usage meter"), ("lights", "sidebar"), ("sidebar-edge", "the edge of the sidebar")
     ("main", "main pane"), ("bar", "toolbar"), ("annotate", ""), ("view", ""), ("stop", ""), ("toggle", ""), ("panel-edge", "the edge of the side panel")
     ("items", "Orchestrator feed"), ("since", "Orchestrator feed: since you left"), ("day", "Orchestrator feed: day"), ("picks", ""), ("writing", "Orchestrator feed: reply being written")
@@ -18,15 +18,15 @@ const KEYS: [(str, str); 184] = [
     ("thread", "thread"), ("log", "thread transcript"), ("say", "thread: message field"), ("steps", ""), ("call", "thread: tool call"), ("question", ""), ("answer", ""), ("answers", ""), ("options", "")
     ("reader", "artifact panel"), ("margin", "comments beside the document"), ("margin-top", ""), ("comments", "comments"), ("comment", "comment"), ("comment-new", "comment being written"), ("comment-note", ""), ("comment-group", "comment"), ("decision-count", ""), ("rail", "review: sections"), ("graph", ""), ("diff", "diff"), ("overview", "")
     ("player", "video"), ("timeline", "video timeline"), ("side", ""), ("poster", ""), ("gallery", "gallery"), ("versions", ""), ("version", ""), ("download", ""), ("show", ""), ("find", "find bar"), ("notice", "note"), ("banner", "banner")
-    ("menu", "menu"), ("dropdown", "dropdown"), ("dialog", "dialog"), ("need", "needs-you sheet"), ("task", "task sheet"), ("archive", "archive dialog"), ("plan", "cancel plan dialog"), ("usage-card", "usage card"), ("quote", "comment box"), ("peek", "image preview"), ("enlarged", "image viewer"), ("picture", "picture"), ("table", "table"), ("chart", "chart"), ("diagram", "diagram"), ("terminal", "terminal")
+    ("menu", "menu"), ("dropdown", "dropdown"), ("dialog", "dialog"), ("task", "task sheet"), ("archive", "archive dialog"), ("plan", "cancel plan dialog"), ("usage-card", "usage card"), ("quote", "comment box"), ("peek", "image preview"), ("enlarged", "image viewer"), ("picture", "picture"), ("table", "table"), ("chart", "chart"), ("diagram", "diagram"), ("terminal", "terminal")
     ("profile", "profile"), ("profiles", "settings: profiles"), ("sounds", "settings: sounds"), ("notifications", "settings: notifications"), ("visitors", "settings: visitors"), ("avatars", "settings: avatars"), ("models", "settings: models"), ("servers", "settings: MCP servers"), ("mcp", "settings: MCP servers"), ("computer", "settings: computer"), ("limits", "costs: limits"), ("share", "costs"), ("trend", "costs"), ("spend", "costs"), ("creator", "character creator"), ("characters", "characters"), ("stage", ""), ("swatch", ""), ("traits", "")
     ("actions", ""), ("buttons", ""), ("help", ""), ("add", ""), ("cancel", ""), ("close", ""), ("save", ""), ("edit", ""), ("delete", ""), ("remove", ""), ("rename", ""), ("dismiss", ""), ("open", ""), ("copy", ""), ("run", ""), ("retry", ""), ("restart", ""), ("restore", ""), ("resume", ""), ("pause", ""), ("review", ""), ("expand", ""), ("reveal", ""), ("more", ""), ("move", ""), ("fold", ""), ("sort", ""), ("filter", ""), ("search", ""), ("agent", "")
     ("ask", ""), ("ask-pin", ""), ("accept", ""), ("reset", ""), ("import", ""), ("test", ""), ("play", ""), ("preview", ""), ("customize", ""), ("randomize", ""), ("shuffle", ""), ("reroll", ""), ("default", ""), ("make-default", ""), ("next", ""), ("previous", ""), ("older", ""), ("latest", ""), ("newer", ""), ("range", ""), ("source", ""), ("outcome", ""), ("brief", ""), ("changes", ""), ("command", ""), ("code", ""), ("route", ""), ("image", "image"), ("video", "video"), ("login", ""), ("key", ""), ("model", "")
 ]
 
 /// What the window's layers and panes are called; the first of them in an element's path is its area.
-const AREAS: [(str, str); 14] = [
-    ("sidebar", "sidebar"), ("main", "main pane"), ("thread", "inspector (thread panel)"), ("reader", "artifact panel"), ("dialog", "dialog"), ("need", "needs-you sheet"), ("task", "task sheet"), ("archive", "archive dialog"), ("plan", "cancel plan dialog")
+const AREAS: [(str, str); 13] = [
+    ("sidebar", "sidebar"), ("main", "main pane"), ("thread", "inspector (thread panel)"), ("reader", "artifact panel"), ("dialog", "dialog"), ("task", "task sheet"), ("archive", "archive dialog"), ("plan", "cancel plan dialog")
     ("enlarged", "image viewer"), ("menu", "menu"), ("dropdown", "dropdown"), ("peek", "image preview"), ("usage-card", "usage card")
 ]
 

@@ -1,4 +1,4 @@
-/// What agents need from the user (needs-you items) and the answer panel's state. The view
+/// What agents need from the user (needs-you items) and the answers begun for them. The view
 /// draws the attention strip, the sidebar badge and the panel from these; answering goes to
 /// helmd as `needsYou.answer` (src/protocol/methods.ts), which delivers it to the agent.
 ///
@@ -252,7 +252,8 @@ pub fn card(d: helm.protocol.NeedsYouDetails, live: Option<Live>) -> Option<Card
 
 // ---------------------------------------------------------------- answering
 
-/// The answer panel: one item, the option picked so far, and what the user writes.
+/// An answer to one item, from its first pick or letter until helmd took it: the option picked so far, and what the user
+/// writes. The one whose item is open is `App.need`; `App.needs_kept` has those of items that are folded.
 @derive(Eq, Show) pub struct Panel {
     pub agent_id: str
     pub item_id: str
@@ -260,9 +261,20 @@ pub fn card(d: helm.protocol.NeedsYouDetails, live: Option<Live>) -> Option<Card
     pub text: str = ""
     pub sending: bool = false
     pub error: Option<str> = .None
-    /// Sent from the feed's pinned strip: no dialog; the strip shows its progress.
-    pub quiet: bool = false
+    /// The question, for when the item is gone.
+    pub asked: str = ""
+    /// Its agent resolved the item while there were words here: they stay until the user discards them.
+    pub gone: bool = false
 }
+
+pub fn Panel.is_for(p: Panel, agent: str, item: str) -> bool { p.agent_id == agent && p.item_id == item }
+
+pub fn Panel.key(p: Panel) -> str { "${p.agent_id}/${p.item_id}" }
+
+pub fn Panel.has_words(p: Panel) -> bool { !p.text.trim().is_empty() }
+
+/// Whether folding the item must keep it.
+fn Panel.begun(p: Panel) -> bool { p.has_words() || !p.gone && (p.option.is_some() || p.sending || p.error.is_some()) }
 
 /// Pick an option, or unpick it when it is the one picked.
 pub fn Panel.toggle(mut p: Panel, label: str) {
@@ -278,7 +290,7 @@ priv fn Panel.own_words(p: Panel, item: helm.protocol.DigestItem) -> Option<str>
 
 /// Whether Send may be pressed for `item`: an option picked, or (when allowed) some text.
 pub fn Panel.ready(p: Panel, item: helm.protocol.DigestItem) -> bool {
-    !p.sending && (p.option.is_some() || p.own_words(item).is_some())
+    !p.sending && !p.gone && (p.option.is_some() || p.own_words(item).is_some())
 }
 
 @derive(std.Json) struct AnswerParams {
@@ -326,18 +338,21 @@ pub fn allows_text(item: helm.protocol.DigestItem) -> bool { item.allow_text != 
 // ---------------------------------------------------------------- in the app
 
 @derive(Eq, Show) pub enum Msg {
-    /// The answer panel on one item.
+    /// Opens an item in place, to read all of it and answer.
     Open { agent: str, item: str }
+    /// Folds the open one. What was begun in it is kept.
     Close
-    /// An option of the panel; its text; Send.
+    /// Drops what was written for an item that is gone.
+    Discard { agent: str, item: str }
+    /// An option of the open item; its text; Send.
     Pick(str)
     Type(str)
     Send
-    /// An option button of the strip: answers at once, without the panel.
+    /// An option button of the strip: answers at once, unless the user wrote something for the item.
     Quick { agent: str, item: str, option: str }
     /// Sets an item aside without answering, or takes it back.
     Park { agent: str, item: str, park: bool }
-    /// "Why?" and "Less".
+    /// "Details" and "Less" of a delivered task.
     Expand { agent: str, item: str }
     /// "Open conversation": the turn that asked.
     Source { agent: str, source: helm.protocol.NeedsYouSource }
@@ -348,16 +363,30 @@ pub fn allows_text(item: helm.protocol.DigestItem) -> bool { item.allow_text != 
 pub fn on(mut a: helm.App, move msg: Msg) {
     match move msg {
         .Open { agent, item } => open(mut a, agent, item)
-        .Close => a.need = .None
-        .Pick(label) => helm.change(mut a.need) { mut p => p.toggle(label) }
-        .Type(text) => helm.change(mut a.need) { mut p => p.text = text.clone() }
-        .Send => send(mut a)
+        .Close => close(mut a)
+        .Discard { agent, item } => forget(mut a, agent, item)
+        .Pick(label) => {
+            helm.change(mut a.need) { mut p => if !p.sending { p.toggle(label) } }
+            // Return sends it, with or without a note.
+            a.effect(.Focus(.Need))
+        }
+        // What is on its way stays as it was sent.
+        .Type(text) => helm.change(mut a.need) { mut p => if !p.sending { p.text = text.clone() } }
+        .Send => if a.need.clone() is .Some(p) { send(mut a, p) }
         .Quick { agent, item, option } => {
-            a.need = .Some(Panel { agent_id: agent, item_id: item, option: .Some(option), quiet: true })
-            send(mut a)
+            let p = panel_of(a, agent, item) ?? begin(a, agent, item)
+            if p.sending { return }
+            p.option = .Some(option)
+            p.error = .None
+            let words = p.has_words()
+            put(mut a, p.clone())
+            // Sending the words along would change what the button does, and leaving them out would lose them: the user looks.
+            if words { open(mut a, agent, item); return }
+            send(mut a, p)
         }
         .Park { agent, item, park } => {
             if !a.connected() { a.warn("Not connected to helmd."); return }
+            if park && a.need is .Some(p) && p.is_for(agent, item) { close(mut a) }
             // It moves to "Parked" when the `status` that follows arrives; the agent gets no message.
             a.ask(.Needs(.Park), .new(if park { "needsYou.park" } else { "needsYou.unpark" }, [("agentId", .Str(agent)), ("itemId", .Str(item))]))
         }
@@ -366,26 +395,88 @@ pub fn on(mut a: helm.App, move msg: Msg) {
             if !a.needs_open.remove(key) { let _ = a.needs_open.insert(key) }
         }
         .Source { agent, source } => {
-            a.need = .None
             a.select(.Agent(agent))
             helm.inspector.open(mut a, source.thread_id, source.entry_id)
         }
     }
 }
 
-pub fn open(mut a: helm.App, agent: str, item: str) {
-    let begun: Option<Panel> = if a.need is .Some(p) && p.is_for(agent, item) { .Some(p.clone()) } else if a.need_kept is .Some(p) && p.is_for(agent, item) { a.need_kept.take() } else { .None }
-    a.need = .Some(begun ?? Panel { agent_id: agent.clone(), item_id: item.clone() })
-    a.artifacts.forget_item()
+/// What was begun for an item, open or folded.
+pub fn panel_of(a: helm.App, agent: str, item: str) -> Option<Panel> {
+    if a.need is .Some(p) && p.is_for(agent, item) { return .Some(p.clone()) }
+    if (a.needs_kept.find { p => p.is_for(agent, item) }) is .Some(p) { .Some(p.clone()) } else { .None }
+}
+
+/// The item is open.
+pub fn is_open(a: helm.App, agent: str, item: str) -> bool { a.need is .Some(p) && p.is_for(agent, item) }
+
+/// The answers whose item is gone, with words the user has not discarded.
+pub fn orphans(a: helm.App) -> Vec<Panel> {
+    let all = a.needs_kept.filter { p => p.gone }
+    if a.need is .Some(p) && p.gone { all.push(p.clone()) }
+    all.sort_by { x, y => x.key().cmp(y.key()) }
+    all
+}
+
+fn begin(a: helm.App, agent: str, item: str) -> Panel {
+    Panel { agent_id: agent.clone(), item_id: item.clone(), asked: if a.need_item(agent, item) is .Some(i) { i.text.clone() } else { "" } }
+}
+
+fn put(mut a: helm.App, p: Panel) {
+    if is_open(a, p.agent_id, p.item_id) { a.need = .Some(p.clone()); return }
+    a.needs_kept.retain { k => !k.is_for(p.agent_id, p.item_id) }
+    a.needs_kept.push(p.clone())
+}
+
+fn forget(mut a: helm.App, agent: str, item: str) {
+    if is_open(a, agent, item) { a.need = .None }
+    a.needs_kept.retain { k => !k.is_for(agent, item) }
+}
+
+pub fn close(mut a: helm.App) { if a.need.take() is .Some(p) && p.begun() { a.needs_kept.push(p) } }
+
+/// Unfolds an item where it stands, with what was begun for it, and folds the one that was open.
+fn unfold(mut a: helm.App, agent: str, item: str) {
+    if !is_open(a, agent, item) {
+        close(mut a)
+        let p = panel_of(a, agent, item) ?? begin(a, agent, item)
+        a.needs_kept.retain { k => !k.is_for(agent, item) }
+        a.need = .Some(p)
+    }
+    a.needs_at = .Some("$agent/$item")
     a.visitors.opened(helm.visitor.lineup.key(agent, item))
     a.effect(.Focus(.Need))
+}
+
+/// Opens an item in its agent's pane when that is in view, else in Orchestrator's strip.
+pub fn open(mut a: helm.App, agent: str, item: str) {
+    if a.need_item(agent, item).is_none() && panel_of(a, agent, item).is_none() { a.warn(RESOLVED); return }
+    if !(a.view is .Dispatch) && a.view != .Agent(agent.clone()) { a.select(.Dispatch) }
+    a.artifacts.forget_item()
+    unfold(mut a, agent, item)
     a.acted()
+}
+
+const RESOLVED: str = "That item was resolved by its agent."
+
+/// After each `status`: an answer whose item is gone is dropped, unless the user wrote something.
+pub fn settle(mut a: helm.App) {
+    let all = a.needs_kept.clone()
+    if a.need is .Some(p) { all.push(p.clone()) }
+    for p in all {
+        if p.sending { continue }
+        if a.need_item(p.agent_id, p.item_id) is .Some(item) {
+            let option = p.option.clone()
+            if option is .Some(o) && !item.options.any({ x => x.label == o }) { option = .None }
+            put(mut a, Panel { gone: false, asked: item.text.clone(), option, ..p.clone() })
+        } else if p.has_words() { put(mut a, Panel { gone: true, option: .None, error: .None, ..p.clone() }) }
+        else { forget(mut a, p.agent_id, p.item_id) }
+    }
 }
 
 /// Orchestrator, at an item: its row in the strip over the composer is open there and in sight, with its answers, and
 /// the feed is at its card when that is loaded. What was being written anywhere is kept.
 pub fn show(mut a: helm.App, agent: str, item: str) {
-    set_aside(mut a)
     a.images.open = .None
     a.tasks.sheet = .None
     helm.agent_settings.set_aside(mut a)
@@ -393,41 +484,21 @@ pub fn show(mut a: helm.App, agent: str, item: str) {
     // Whatever is on the right could be over the feed; how wide the window is, isn't known here.
     a.close_side()
     if a.need_item(agent, item).is_none() { return }
-    let key = "$agent/$item"
-    let _ = a.needs_open.insert(key.clone())
-    a.needs_at = .Some(key)
-    a.visitors.opened(helm.visitor.lineup.key(agent, item))
+    unfold(mut a, agent, item)
     helm.feed.show_need(mut a, agent, item)
 }
 
-/// Whether it answers this item, with nothing sent quietly.
-fn Panel.is_for(p: Panel, agent: str, item: str) -> bool { p.agent_id == agent && p.item_id == item && !p.quiet }
-
-/// Closes the answer panel for a document that takes its place; an answer begun in it is there when the item is opened
-/// again. One on its way closes by itself.
-pub fn set_aside(mut a: helm.App) {
-    let .Some(p) = a.need.clone() else { return }
-    if p.sending || p.quiet { return }
-    if p.option.is_some() || !p.text.trim().is_empty() { a.need_kept = .Some(p) }
-    a.need = .None
-}
-
-/// Sends the panel's answer. The panel closes when helmd took it; the item then shows as answered until its agent
-/// resolves it.
-fn send(mut a: helm.App) {
-    let .Some(p) = a.need.clone() else { return }
-    let .Some(item) = a.need_item(p.agent_id, p.item_id) else {
-        a.need = .None
-        a.warn("That item was resolved by its agent.")
-        return
-    }
+/// Sends an answer. It is forgotten when helmd took it; the item then shows as answered until its agent resolves it.
+fn send(mut a: helm.App, p: Panel) {
+    if p.sending { return }
+    let .Some(item) = a.need_item(p.agent_id, p.item_id) else { a.warn(RESOLVED); settle(mut a); return }
     let .Some(request) = p.send(item) else { return }
-    if !a.connected() { a.need = .Some(Panel { error: .Some("not connected to helmd"), ..p }); return }
+    if !a.connected() { put(mut a, Panel { error: .Some("not connected to helmd"), ..p.clone() }); return }
     // An option like "Open approval" opens the item's link first.
     if link_to_open(item, p.option) is .Some(url) { a.effect(.Open(url)) }
     a.cue(.Answered)
     a.ask(.Needs(.Answer { agent: p.agent_id.clone(), item: p.item_id.clone(), name: a.agent_name(p.agent_id) }), request)
-    a.need = .Some(Panel { sending: true, error: .None, ..p })
+    put(mut a, Panel { sending: true, error: .None, ..p.clone() })
 }
 
 @derive(std.Json) struct Delivery { delivery: str = "" }
@@ -439,16 +510,18 @@ pub fn replied(mut a: helm.App, move tag: Tag, reply: helm.Reply) {
         if failed is .Some(e) { a.warn(helm.error_text(e)) } else { helm.helmd.read_status(mut a) }
         return
     }
-    let same = a.need is .Some(p) && p.agent_id == agent && p.item_id == item
     if failed is .Some(e) {
-        if same { helm.change(mut a.need) { mut p => { p.sending = false; p.error = .Some(helm.error_text(e)) } } }
+        let why = helm.error_text(e)
+        if panel_of(a, agent, item) is .Some(p) { put(mut a, Panel { sending: false, error: .Some(why.clone()), ..p }) }
+        // Its item may have gone while the answer was on its way.
+        if a.need_item(agent, item).is_none() { a.warn(why); settle(mut a) }
         return
     }
     let got = reply.read<AnswerResult>()
     let kept = got is .Ok(r) && r.send is .Some(s) && s.delivery == "waiting"
     if got is .Ok(r) && merging(r.item) && merge_state(r.item) is .Some(said) { a.say(said) }
     else { a.say("Sent to $name${if kept { " (kept for its next run)" } else { "" }}.") }
-    if same { a.need = .None }
+    forget(mut a, agent, item)
     helm.helmd.read_status(mut a)
     helm.session.read(mut a)
 }

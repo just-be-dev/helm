@@ -1,4 +1,4 @@
-/// The dialogs: what Admiral asks, a needs-you item's answer, a task, and the ones that ask before ending something.
+/// The dialogs: what Admiral asks, a task, and the ones that ask before ending something.
 /// One shows at a time, the first of `sheets` that is open.
 namespace helm.view
 
@@ -9,7 +9,6 @@ fn sheets(s: helm.App, mut v: ui.View<helm.Msg>) {
     if asked.get_cloned(0) is .Some(d) { question(s, mut v, d); return }
     if s.cancel_plan is .Some(c) { cancel_plan(s, mut v, c); return }
     if s.archive.confirm.is_some() { archive_dialog(s, mut v); return }
-    if s.need is .Some(p) && !p.quiet { need(s, mut v, p); return }
     if s.tasks.sheet is .Some(place) { task(s, mut v, place) }
 }
 
@@ -41,75 +40,6 @@ fn question(s: helm.App, mut v: ui.View<helm.Msg>, d: helm.protocol.DispatchDial
         actions(mut v) { mut v =>
             v.space()
             button(mut v, "ok", "OK", Button { kind: .Contrast, size: .Regular }, .Session(.Answer { dialog: id.clone(), value: .Some(s.session.dialog_text.clone()) }))
-        }
-    }
-}
-
-const NEED_W: f32 = 520.0
-
-/// A needs-you item: its question in full, its options, and the user's own words.
-fn need(s: helm.App, mut v: ui.View<helm.Msg>, p: helm.needs.Panel) {
-    let name = s.agent_name(p.agent_id)
-    let .Some(item) = s.need_item(p.agent_id, p.item_id) else {
-        dialog(mut v, "need", "Resolved", "The agent resolved this item meanwhile.", 440.0, .Needs(.Close)) { mut _v => }
-        return
-    }
-    let ago = helm.time.elapsed(item.asked_at, s.now)
-    let about = "${item.id}${if ago.is_empty() { "" } else if ago == "now" { " · asked just now" } else { " · asked $ago ago" }}"
-    let home: helm.Msg = .GoTo { agent: p.agent_id.clone(), thread: .None }
-    if item.command is .Some(c) {
-        dialog(mut v, "need", "⚑ $name proposes a command", about, 560.0, .Needs(.Close)) { mut v =>
-            command_card(s, mut v, "command", p.agent_id, name, item.id, item.text, c, .None, 528.0)
-            actions(mut v) { mut v => button(mut v, "agent", "Go to $name", QUIET, home.clone()) }
-        }
-        return
-    }
-    dialog(mut v, "need", "⚑ $name needs you", about, NEED_W, .Needs(.Close)) { mut v =>
-        let w = NEED_W - 32.0
-        v.text_box("ask", item.text, .Fill, .Hug, txt(mut v, PROSE_MEDIUM, STRONG))
-        if !(item.context ?? "").trim().is_empty() { text(s, mut v, "context", helm.documents.NEED, w, helm.layout.COMPACT) }
-        let refs: Vec<str> = []
-        if item.thread_id is .Some(t) { refs.push("thread $t") }
-        if helm.text.said(item.link) is .Some(l) { refs.push(l) }
-        if !refs.is_empty() { v.text_box("refs", std.text.join(refs, " · "), .Fill, .Hug, txt(mut v, Type { lh: 16.0, ..CODE_SMALL }, MUTED)) }
-        if helm.needs.merge_state(item) is .Some(merge) { small(mut v, "merge-state", merge, if helm.needs.merging(item) { BODY } else { DANGER }) }
-        else if item.merge is .Some(m) && m.note is .Some(why) { small(mut v, "merge-state", why, WARN) }
-        if item.answer.is_some() && !helm.needs.merging(item) {
-            let said = helm.needs.answer_text(item)
-            let then = if item.elicitation.is_some() { "Opened the link; ${helm.needs.WAITING_IN_BROWSER}" } else { "Waiting for $name to resolve it" }
-            small(mut v, "answered", "You answered: ${said.strip_suffix(".") catch { NotFound { .. } => said }}. $then; you can answer again.", GOOD)
-        }
-        for i in 0..item.options.len() { option_row(mut v, i, item.options[i], p.option == .Some(item.options[i].label.clone()), w) }
-        if helm.needs.allows_text(item) {
-            area(s, mut v, .Need, AreaLook { label: "Answer", hint: if item.options.is_empty() { "Your answer" } else { "Add a note, or answer in your own words" }, w, min: 2, max: 8, send: .Return })
-        }
-        if p.merge_note(item) is .Some(what) { small(mut v, "merges", what, BODY) }
-        if p.error is .Some(why) { small(mut v, "error", why, DANGER) }
-        actions(mut v) { mut v =>
-            button(mut v, "agent", "Go to $name", QUIET, home.clone())
-            if helm.links.review(item.link ?? "") is .Some(thread) { button(mut v, "review", "Review", Button { kind: .Outline }, .OpenReview { thread, item: .Some(item.id.clone()) }) }
-            if item.source is .Some(source) { button(mut v, "source", "Open conversation", Button { help: "The agent's conversation, at the turn that asked this", help_side: .Above, icon: .Some(.Open), ..QUIET }, .Needs(.Source { agent: p.agent_id.clone(), source: source.clone() })) }
-            if item.thread_id is .Some(t) && !(item.source is .Some(from) && from.thread_id == t) { button(mut v, "crew", "Open thread", QUIET, .GoTo { agent: p.agent_id.clone(), thread: .Some(t.clone()) }) }
-            v.space()
-            button(mut v, "send", if p.sending { "Sending…" } else { "Send answer" }, Button { kind: .Submit, disabled: !p.ready(item) || !s.connected() }, .Needs(.Send))
-        }
-    }
-}
-
-/// One option: a radio mark, its words, and what it means.
-fn option_row(mut v: ui.View<helm.Msg>, i: u64, o: helm.protocol.NeedsYouOption, on: bool, w: f32) {
-    let ground = ui.Style { radius: 8.0, border_w: 1.0, border: .Some(ink(v, if on { ACCENT } else { EDGE_SOFT })), bg: .Some(ink(v, if on { RAISED_HOVER } else { RAISED })), hover_bg: .Some(ink(v, RAISED_HOVER)) }
-    v.row_at("option", i, ui.Box { gap: 10.0, pad: ui.Insets.xy(12.0, 8.0), style: v.style(ground) }) { mut v =>
-        v.on_click(.Needs(.Pick(o.label.clone())))
-        v.describe(ui.SELECTABLE | (if on { ui.SELECTED } else { 0 }), "Pick ${o.label}")
-        let _ = tag(mut v, "mark", if on { "●" } else { "○" }, 16.0, UI, if on { ACCENT } else { MUTED })
-        v.col("words", ui.Box { w: .Fixed(w - 50.0), gap: 2.0 }) { mut v =>
-            v.row("label", ui.Box { gap: 8.0, align: .Center }) { mut v =>
-                let room = w - 60.0 - (if o.recommended { 100.0 } else { 0.0 })
-                v.text_box("t", o.label, .Fixed(std.num.min(text_width(mut v, o.label, UI_MEDIUM), room)), .Hug, txt(mut v, UI_MEDIUM, TEXT))
-                if o.recommended { badge(mut v, "recommended", "Recommended", .Accent) }
-            }
-            if o.description is .Some(d) { small(mut v, "about", d, BODY) }
         }
     }
 }

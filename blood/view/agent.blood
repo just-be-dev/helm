@@ -60,7 +60,9 @@ fn agent_body(s: helm.App, mut v: ui.View<helm.Msg>, id: str, name: str, w: f32)
         let listed = d.digest.needs_you.filter { i => helm.needs.listed(i) }
         section(mut v, "needs", "Needs you") { mut v =>
             let mine = listed.filter { i => !helm.needs.parked(i) }
-            if mine.is_empty() { quiet_words(mut v, "none", "Nothing waits on you.") }
+            let orphans = helm.needs.orphans(s).filter { p => p.agent_id == id }
+            for p in orphans { agent_orphan(s, mut v, p, w) }
+            if mine.is_empty() && orphans.is_empty() { quiet_words(mut v, "none", "Nothing waits on you.") }
             for i in mine { agent_need(s, mut v, id, name, i, w) }
         }
         let parked = listed.filter { i => helm.needs.parked(i) }
@@ -188,35 +190,60 @@ fn agent_need(s: helm.App, mut v: ui.View<helm.Msg>, id: str, name: str, i: helm
     let link = helm.tray.link_icon(s, i.link ?? "")
     let review: Option<str> = if answered { .None } else { helm.links.review(i.link ?? "") }
     let chip_w = if thread is .Some(t) { std.num.min(text_width(mut v, s.thread_name(id, t), SMALL) + 2.0, 172.0) } else { 0.0 }
-    v.row(i.id, ui.Box { gap: 6.0, align: .Center, pad: ui.Insets.xy(6.0, 4.0), style: v.style(ui.Style { radius: 6.0, hover_bg: .Some(ink(v, RAISED_HOVER)) }) }) { mut v =>
-        dot(mut v, "dot", if answered { GOOD } else if parked { MUTED } else { WARN })
-        // What stands after the text, each with its gap.
-        let left = w - 12.0 - 13.0 - 6.0
-        if !said.is_empty() { left -= std.num.min(text_width(mut v, said, SMALL), 260.0) + 6.0 }
-        if link.is_some() { left -= 26.0 }
-        if review.is_some() { left -= button_width(mut v, "Review", Button {}) + 6.0 }
-        if !answered { left -= text_width(mut v, "Answer", SMALL_MEDIUM) + button_width(mut v, if parked { "Unpark" } else { "Park" }, QUIET) + 12.0 }
-        // A narrow pane leaves the thread out before the text has no room.
-        let chips = thread.is_some() && left - chip_w - 14.0 >= 120.0
-        if chips { left -= chip_w + 14.0 }
-        v.text_box("text", i.text, .Fixed(std.num.max(left, 60.0)), .Hug, txt(mut v, UI, if parked { BODY } else { TEXT }))
-        v.on_click(.Needs(.Open { agent: id.clone(), item: i.id.clone() }))
-        v.space()
-        if chips && thread is .Some(t) {
-            v.row("thread", ui.Box { w: .Hug, pad: ui.Insets.xy(4.0, 2.0), style: v.style(ui.Style { radius: 4.0, hover_bg: .Some(ink(v, LAYER_2)) }) }) { mut v =>
-                v.on_click(.OpenThread(t.clone()))
-                let _ = tag(mut v, "t", s.thread_name(id, t), chip_w, SMALL, BODY)
-                v.describe(0, "Open thread $t")
+    let open = helm.needs.is_open(s, id, i.id)
+    let click: helm.Msg = if open { .Needs(.Close) } else { .Needs(.Open { agent: id.clone(), item: i.id.clone() }) }
+    let act = if open { "Less" } else if helm.needs.panel_of(s, id, i.id) is .Some(p) && p.has_words() { "Draft" } else { "Answer" }
+    v.col(i.id, ui.Box { gap: 6.0 }) { mut v =>
+        v.row("row", ui.Box { gap: 6.0, align: .Center, pad: ui.Insets.xy(6.0, 4.0), style: v.style(ui.Style { radius: 6.0, hover_bg: .Some(ink(v, RAISED_HOVER)) }) }) { mut v =>
+            dot(mut v, "dot", if answered { GOOD } else if parked { MUTED } else { WARN })
+            // What stands after the text, each with its gap.
+            let left = w - 12.0 - 13.0 - 6.0
+            if !said.is_empty() { left -= std.num.min(text_width(mut v, said, SMALL), 260.0) + 6.0 }
+            if link.is_some() { left -= 26.0 }
+            if review.is_some() { left -= button_width(mut v, "Review", Button {}) + 6.0 }
+            if !answered { left -= text_width(mut v, act, SMALL_MEDIUM) + button_width(mut v, if parked { "Unpark" } else { "Park" }, QUIET) + 12.0 }
+            // A narrow pane leaves the thread out before the text has no room.
+            let chips = thread.is_some() && left - chip_w - 14.0 >= 120.0
+            if chips { left -= chip_w + 14.0 }
+            v.text_box("text", i.text, .Fixed(std.num.max(left, 60.0)), .Hug, txt(mut v, UI, if parked { BODY } else { TEXT }))
+            v.on_click(click.clone())
+            v.space()
+            if chips && thread is .Some(t) {
+                v.row("thread", ui.Box { w: .Hug, pad: ui.Insets.xy(4.0, 2.0), style: v.style(ui.Style { radius: 4.0, hover_bg: .Some(ink(v, LAYER_2)) }) }) { mut v =>
+                    v.on_click(.OpenThread(t.clone()))
+                    let _ = tag(mut v, "t", s.thread_name(id, t), chip_w, SMALL, BODY)
+                    v.describe(0, "Open thread $t")
+                }
+            }
+            if link is .Some(x) { icon_button(mut v, "link", tray_glyph(x.glyph), x.label, Button { help: x.help, help_side: .AboveEnd, ..QUIET }, x.msg.clone()) }
+            if review is .Some(t) { button(mut v, "review", "Review", Button { kind: .Outline }, .OpenReview { thread: t, item: .Some(i.id.clone()) }) }
+            if !said.is_empty() { let _ = tag(mut v, "said", said, 260.0, SMALL, if answered { GOOD } else { MUTED }) }
+            if !answered {
+                let _ = tag(mut v, "answer", act, 60.0, SMALL_MEDIUM, ACCENT)
+                v.on_click(click.clone())
+                button(mut v, "park", if parked { "Unpark" } else { "Park" }, Button { disabled: !s.connected(), ..QUIET }, .Needs(.Park { agent: id.clone(), item: i.id.clone(), park: !parked }))
             }
         }
-        if link is .Some(x) { icon_button(mut v, "link", tray_glyph(x.glyph), x.label, Button { help: x.help, help_side: .AboveEnd, ..QUIET }, x.msg.clone()) }
-        if review is .Some(t) { button(mut v, "review", "Review", Button { kind: .Outline }, .OpenReview { thread: t, item: .Some(i.id.clone()) }) }
-        if !said.is_empty() { let _ = tag(mut v, "said", said, 260.0, SMALL, if answered { GOOD } else { MUTED }) }
-        if !answered {
-            let _ = tag(mut v, "answer", "Answer", 60.0, SMALL_MEDIUM, ACCENT)
-            v.on_click(.Needs(.Open { agent: id.clone(), item: i.id.clone() }))
-            button(mut v, "park", if parked { "Unpark" } else { "Park" }, Button { disabled: !s.connected(), ..QUIET }, .Needs(.Park { agent: id.clone(), item: i.id.clone(), park: !parked }))
+        if open && s.need is .Some(p) { agent_editor(s, mut v, p, w) }
+    }
+}
+
+fn agent_editor(s: helm.App, mut v: ui.View<helm.Msg>, p: helm.needs.Panel, w: f32) {
+    v.col("open", ui.Box { pad: ui.Insets { left: 19.0, right: 6.0, top: 0.0, bottom: 8.0 } }) { mut v => need_editor(s, mut v, p, false, .None, w - 25.0) }
+}
+
+/// Words for an item that this agent resolved meanwhile.
+fn agent_orphan(s: helm.App, mut v: ui.View<helm.Msg>, p: helm.needs.Panel, w: f32) {
+    let open = helm.needs.is_open(s, p.agent_id, p.item_id)
+    v.col(p.item_id, ui.Box { gap: 6.0 }) { mut v =>
+        v.row("row", ui.Box { gap: 6.0, align: .Center, pad: ui.Insets.xy(6.0, 4.0) }) { mut v =>
+            dot(mut v, "dot", MUTED)
+            v.text_box("text", if p.asked.is_empty() { p.item_id } else { p.asked }, .Fixed(std.num.max(w - 190.0, 60.0)), .Hug, txt(mut v, UI, BODY))
+            v.space()
+            button(mut v, "answer", if open { "Less" } else { "Draft" }, QUIET, if open { .Needs(.Close) } else { .Needs(.Open { agent: p.agent_id.clone(), item: p.item_id.clone() }) })
+            button(mut v, "discard", "Discard", Button { help: "Drop what you wrote", ..QUIET }, .Needs(.Discard { agent: p.agent_id.clone(), item: p.item_id.clone() }))
         }
+        if open { agent_editor(s, mut v, p, w) }
     }
 }
 

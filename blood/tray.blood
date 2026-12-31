@@ -37,11 +37,12 @@ namespace helm.tray
     pub thread: Option<str> = .None
     pub icons: Vec<Icon> = []
     pub buttons: Vec<Button> = []
-    /// "Why?" shows `body`; its label turns to "Less".
+    /// "Why?" opens it; its label turns to "Less".
     pub toggle: Option<Button> = .None
-    /// Under an opened row: Markdown, and the buttons its header left out.
+    /// The item is open: all of it, its options and the text field are under the row (`App.need`).
+    pub open: bool = false
+    /// Under an opened delivered task: Markdown.
     pub body: Vec<str> = []
-    pub footer: Vec<Button> = []
     pub sending: bool = false
     pub error: Option<str> = .None
     pub waited: Waited
@@ -57,9 +58,6 @@ namespace helm.tray
 const LONG_WAIT: i64 = 4 * 3600
 /// Up to two options with this many characters of labels together are all buttons; else only the recommended one is.
 const OPTION_CHARS: u64 = 36
-/// Options shown at most when a row is open.
-const OPTIONS: u64 = 4
-
 /// What a row shows of a command: its first four lines. All of it is what "Copy" copies.
 pub fn shown_command(c: str) -> str {
     let lines = c.trim_end().split("\n")
@@ -75,26 +73,53 @@ fn waited(since: Option<str>, now: i64) -> Waited {
 
 /// None when nothing waits.
 pub fn tray(a: helm.App) -> Option<Tray> {
-    let items = helm.needs.entries(a.digests).filter { n => !helm.needs.parked(n.item) }
+    // A parked one opened from its card is here until it is folded; it doesn't count.
+    let items = helm.needs.entries(a.digests).filter { n => !helm.needs.parked(n.item) || helm.needs.is_open(a, n.agent_id, n.item.id) }
+    let orphans = helm.needs.orphans(a)
+    let parked = items.count { n => helm.needs.parked(n.item) }
     let delivered = a.tasks.delivered(a.digests, a.artifacts.all())
-    if items.is_empty() && delivered.is_empty() { return .None }
+    if items.is_empty() && delivered.is_empty() && orphans.is_empty() { return .None }
     let merging = items.count { n => helm.needs.merging(n.item) }
     let answered = items.count { n => n.item.answer.is_some() } - merging
-    let open = items.len() - answered - merging + delivered.len()
+    let open = items.len() - answered - merging - parked + delivered.len()
     let title: Vec<str> = []
     if open > 0 { title.push(if open == 1 { "1 needs your call" } else { "$open need your call" }) }
     if merging > 0 { title.push("$merging merging") }
     if answered > 0 { title.push("$answered answered, waiting for the agent") }
+    if parked > 0 { title.push("$parked parked") }
+    if !orphans.is_empty() { title.push(if orphans.len() == 1 { "1 unsent answer" } else { "${orphans.len()} unsent answers" }) }
     // The open ones come first, the oldest at the top.
     let oldest: Option<Waited> = .None
-    if (items.find { n => n.item.answer.is_none() }) is .Some(first) && first.item.asked_at.is_some() {
+    if (items.find { n => n.item.answer.is_none() && !helm.needs.parked(n.item) }) is .Some(first) && first.item.asked_at.is_some() {
         let w = waited(first.item.asked_at, a.now)
         oldest = .Some(Waited { text: "oldest waiting ${w.text}", tone: w.tone })
     }
-    let rows = [item_row(a, n) for n in items]
+    let rows = [orphan_row(a, p) for p in orphans]
+    for n in items { rows.push(item_row(a, n)) }
     for d in delivered { rows.push(delivered_row(a, d)) }
     .Some(Tray { title: std.text.join(title, " · "), open: open > 0, oldest, rows })
 }
+
+/// The rows over the item that is open in the strip.
+pub fn over_open(a: helm.App) -> Vec<str> {
+    if a.need is .Some(p) && a.view == .Dispatch && tray(a) is .Some(t) { [r.key.clone() for r in t.rows[0..t.rows.find_index({ r => r.key == p.key() }) ?? 0]] } else { [] }
+}
+
+/// Words the user wrote for an item that its agent resolved meanwhile.
+fn orphan_row(a: helm.App, p: helm.needs.Panel) -> Row {
+    let (agent, item) = (p.agent_id.clone(), p.item_id.clone())
+    let row = Row {
+        key: p.key(), mark: "✓", tone: .Faint, agent_id: agent.clone(), agent_name: a.agent_name(agent), text: if p.asked.is_empty() { item.clone() } else { p.asked.clone() }
+        waited: Waited { text: "resolved" }, open: helm.needs.is_open(a, agent, item)
+    }
+    if row.open { row.toggle = .Some(less()) } else { row.buttons.push(Button { label: "Draft…", help: DRAFT_HELP, look: .Bare, msg: .Needs(.Open { agent: agent.clone(), item: item.clone() }) }) }
+    row.buttons.push(Button { label: "Discard", help: "Drop what you wrote", look: .Quiet, msg: .Needs(.Discard { agent, item }) })
+    row
+}
+
+const DRAFT_HELP: str = "What you wrote and have not sent"
+
+fn less() -> Button { Button { label: "Less", help: "Fold it. What you wrote stays (esc)", look: .Quiet, msg: .Needs(.Close) } }
 
 /// One needs-you item, as the strip and an agent's pane show it.
 pub fn item_row(a: helm.App, n: helm.needs.Need) -> Row {
@@ -107,7 +132,10 @@ pub fn item_row(a: helm.App, n: helm.needs.Need) -> Row {
         icons.push(Icon { glyph: .Conversation, label: "Open conversation", help: "Open the conversation at the turn that asked this", msg: .Needs(.Source { agent: agent.clone(), source: source.clone() }) })
     }
     let thread: Option<str> = if n.item.thread_id is .Some(t) && helm.feed.is_work_thread(t) { .Some(t.clone()) } else { .None }
+    let begun = helm.needs.panel_of(a, agent, item)
+    let (open, drafted) = (helm.needs.is_open(a, agent, item), begun is .Some(p) && p.has_words())
     let row = Row {
+        open, toggle: if open { .Some(less()) } else { .None }
         key: "$agent/$item", mark: "⚑", tone: if parked { .Faint } else { .Warning }, agent_id: agent.clone(), agent_name: n.agent_name.clone(), text: n.item.text.clone()
         thread, icons, waited: if parked { Waited { text: helm.needs.parked_label(n.item, a.now) } } else { waited(n.item.asked_at, a.now) }
     }
@@ -119,6 +147,7 @@ pub fn item_row(a: helm.App, n: helm.needs.Need) -> Row {
         let said = helm.needs.answer_text(n.item)
         row.mark = "✓"
         row.tone = .Success
+        if drafted && !open { row.toggle = .Some(Button { label: "Draft…", help: DRAFT_HELP, look: .Quiet, msg: .Needs(.Open { agent: agent.clone(), item: item.clone() }) }) }
         row.answered = .Some(if n.item.elicitation.is_some() { "✓ $said · ${helm.needs.WAITING_IN_BROWSER}" } else { "✓ $said · waiting for ${n.agent_name}" })
         row.waited = Waited { text: helm.needs.state_label(n.item, a.now) }
         if helm.needs.merge_state(n.item) is .Some(merge) {
@@ -131,13 +160,15 @@ pub fn item_row(a: helm.App, n: helm.needs.Need) -> Row {
                 row.mark = "⚑"
                 row.tone = .Warning
                 row.answered = .Some("waiting for ${n.agent_name}")
-                row.error = .Some(merge)
+                if !open { row.error = .Some(merge) }
             }
         }
         return row
     }
     if n.item.command is .Some(c) {
         row.mark = "$$"
+        // Its card, under the row, has the command and the buttons.
+        if open { row.buttons = [park]; return row }
         row.command = .Some(c.command.clone())
         row.buttons = command_buttons(a, agent, item)
         row.buttons.push(park)
@@ -146,9 +177,9 @@ pub fn item_row(a: helm.App, n: helm.needs.Need) -> Row {
     }
 
     // Picked before, but the branch had moved on: asked again, with what is new.
-    if n.item.merge is .Some(m) { row.error = m.note.clone() }
+    if n.item.merge is .Some(m) && !open { row.error = m.note.clone() }
     // An answer on its way from here, or one that failed, shows under the row.
-    if a.need is .Some(p) && p.quiet && p.agent_id == agent && p.item_id == item { row.sending = p.sending; if p.error.is_some() || p.sending { row.error = p.error.clone() } }
+    if begun is .Some(p) && !open { row.sending = p.sending; if p.error.is_some() || p.sending { row.error = p.error.clone() } }
     if helm.links.review(n.item.link ?? "") is .Some(review) {
         row.buttons.push(Button { label: "Review", help: "", msg: .OpenReview { thread: review, item: .Some(item.clone()) } })
     }
@@ -156,8 +187,8 @@ pub fn item_row(a: helm.App, n: helm.needs.Need) -> Row {
     let options = n.item.options
     let first = helm.needs.recommended(n.item) ?? 0
     let all = options.len() <= 2 && options.fold(0u64, { sum, o => sum + o.label.char_count() }) <= OPTION_CHARS
-    for i in 0..options.len() { if all || i == first { row.buttons.push(option(n, i, i == first, up && !row.sending)) } }
-    let more = if options.is_empty() { "Answer…" } else if !all { "More…" } else if helm.needs.allows_text(n.item) { "Other…" } else { "" }
+    for i in 0..options.len() { if !open && (all || i == first) { row.buttons.push(option(n, i, i == first, up && !row.sending)) } }
+    let more = if open { "" } else if drafted { "Draft…" } else if options.is_empty() { "Answer…" } else if !all { "More…" } else if helm.needs.allows_text(n.item) { "Other…" } else { "" }
     if !more.is_empty() { row.buttons.push(Button { label: more, look: .Bare, msg: .Needs(.Open { agent: agent.clone(), item: item.clone() }) }) }
     row.buttons.push(park)
     if helm.decide.item_artifact(item) is .Some(doc) {
@@ -166,24 +197,8 @@ pub fn item_row(a: helm.App, n: helm.needs.Need) -> Row {
             msg: .CancelPlan(.Ask { agent: agent.clone(), id: doc, title: helm.decide.item_title(n.item.text), version: .None })
         })
     }
-    if !helm.needs.has_details(n.item) { return row }
-
-    let expanded = a.needs_open.contains(row.key)
-    row.toggle = .Some(Button {
-        label: if expanded { "Less" } else { "Why?" }, help: if expanded { "Less" } else { "Why? The agent's context and what each option changes" }, look: .Quiet
-        msg: .Needs(.Expand { agent: agent.clone(), item: item.clone() })
-    })
-    if !expanded { return row }
-    if n.item.context is .Some(context) { row.body.push(context.clone()) }
-    if n.item.merge is .Some(m) { row.body.push("**${m.option}:** ${helm.needs.merge_line(m)}") }
-    let whys: Vec<str> = []
-    for i in 0..std.num.min(options.len(), OPTIONS) {
-        if options[i].description is .Some(d) { whys.push("- **${options[i].label}**${if options[i].recommended { " (recommended)" } else { "" }}: $d") }
-        if !all && i != first { row.footer.push(option(n, i, false, up && !row.sending)) }
-    }
-    if !whys.is_empty() { row.body.push(std.text.join(whys, "\n")) }
-    if n.item.source is .Some(source) {
-        row.footer.push(Button { label: "Open conversation", help: "The agent's conversation, at the turn that asked this", look: .Quiet, msg: .Needs(.Source { agent, source: source.clone() }) })
+    if !open && helm.needs.has_details(n.item) {
+        row.toggle = .Some(Button { label: "Why?", help: "Why? The agent's context and what each option changes", look: .Quiet, msg: .Needs(.Open { agent, item }) })
     }
     row
 }
