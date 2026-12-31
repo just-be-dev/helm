@@ -165,9 +165,9 @@ fn show(mut app: App, move desk: helm.desk.Desk, wires: helm.desk.Wires, images:
             if news { r.invalidate(.Main) }
         }
         if !snap { helm.view.rest(mut r, mut resting, mut app) }
+        helm.view.point(mut r, app)
         let changed = false
         let _ = r.with_window(.Main) { mut sh =>
-            let _ = sh.set_cursor(helm.view.pointer(app))
             changed = helm.window.clipboard(mut app, sh.host_handle())
             helm.typing.clipboard(mut app, sh.host_handle())
         }

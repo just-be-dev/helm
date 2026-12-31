@@ -40,6 +40,8 @@ says how it came from the Rust app it replaced, whose code is in git history (`g
   The main pane's pages (Settings, an agent's settings, Costs, Characters) are made of `page.blood`'s pieces;
   `helm.main --scene NAME` shows one of `helm.sample_settings.PAGES`. Their open dropdown is `App.dropdown`
   (`helm.dropdown`), their text areas `App.typing` (`helm.typing`).
+- `view/pointer.blood`: the pointer's shape, one for the window. A node of our own that is typed in says so with
+  `takes_typing` (`text_area` and a running terminal do) and gets the I-beam; `v.field` is known without it.
 - `mac/`: `namespace helm.mac`, what the Mac does that Blood's window doesn't: menu bar items, clicks on the Dock icon,
   drops, pinches, system questions, banners, playing videos. `mac/bridge.blood` turns them into messages after each turn; `mac/player.blood`
   hands the player what `helm.video` wants and takes its frames as textures. Tests use the `Quiet` layers. `helm.mac.tryout.main` is a window for trying it by hand on a Mac.

@@ -1,0 +1,46 @@
+/// The shape of the mouse pointer over the main window: one for the whole window, asked for on each turn of its loop.
+namespace helm.view
+
+/// What [takes_typing] marks a node with. No key sends it.
+const TEXT_BOX: ui.KeyIn = .Hotkey(0x7e87b0c5)
+
+/// Says that the node just drawn is typed in, so that the pointer over it is an I-beam. Only for what takes typing now:
+/// a disabled box is not one. `never` is not sent. Blood's own fields (`v.field`) are known without it.
+fn takes_typing<M>(mut v: ui.View<M>, move never: M) { v.on_key(TEXT_BOX, ui.Mods {}, move never) }
+
+/// Whether the pointer is over something to type in. Read from what is drawn and kept nowhere, so a box that closes
+/// can't leave its I-beam behind.
+fn over_text_box<M>(w: ui.Scene<M>) -> bool {
+    if !(w.eph.pointer is .Hovers) || w.eph.drag is .Some(_) { return false }
+    // A press keeps its shape until it is let go, wherever the pointer is by then.
+    let node = if w.eph.input_grip is .Some(g) { g.owner.key } else if w.eph.grip is .Some(p) { p.target.owner.key }
+        else if w.pick(.Control, w.eph.pointer_x, w.eph.pointer_y) is .Some(p) { p.target.owner.key } else { return false }
+    let d = w.slab.v.decl
+    if d.keys.any({ k => k.key == TEXT_BOX && k.owner.bits == node }) { return true }
+    let .Some(i) = d.find(ui.Id { bits: node }) else { return false }
+    d.marks.any({ m => m.node == i && m.field_label is .Some(_) })
+}
+
+/// The pointer the window `w` shows now: a hand over a link, in text and in a terminal, and an I-beam over what can be
+/// selected or typed in.
+pub fn pointer(w: ui.Scene<helm.Msg>, a: helm.App) -> ui.PointerCursor {
+    if a.markup.catching() { return if a.markup.capture { .Default } else { .Pointer } }
+    for key in a.terminals.keys() { if a.terminals.get(key) is .Some(t) && t.pane.hover is .Some(_) { return .Pointer } }
+    if over_text_box(w) { return .Text }
+    let read = a.artifacts.panel.is_some() || a.review.is_some()
+    let part: Option<helm.parts.Hit> = if a.images.open is .Some(o) { o.zoom.over } else if read && a.reader.zooms.lookup(a.reader.hovered) is .Some(z) { z.over } else { .None }
+    if part.is_some() { return .Pointer }
+    a.selection.cursor()
+}
+
+/// Gives the main window its [pointer], in the app's loop.
+pub fn point(mut r: ui.app.Runner<helm.visitor.stage.Win, helm.Msg>, a: helm.App) needs { ui.WindowHost } {
+    let .Some(ix) = r.find_slot(.Main) else { return }
+    let slot = r.take_slot(ix)
+    let shape: ui.PointerCursor = .Default
+    if move slot is .Some(s) {
+        shape = pointer(s.session.scene, a)
+        r.restore_slot(ix, move s)
+    }
+    let _ = r.with_window(.Main) { mut sh => let _ = sh.set_cursor(shape) }
+}

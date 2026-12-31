@@ -1,0 +1,13 @@
+# A box to type in has the I-beam and the button under it the arrow; a box that goes takes the I-beam with it (helm-142).
+start scene=dispatch size=1180x760
+hover field "Message"
+expect cursor text
+click field "Message"
+type "Ship it"
+hover button "Send"
+expect cursor arrow
+hover field "Message"
+expect cursor text
+key cmd+,
+expect no "Message: Ship it"
+expect cursor arrow
