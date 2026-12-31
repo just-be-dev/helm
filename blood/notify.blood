@@ -74,7 +74,7 @@ pub fn Kind.blurb(k: Kind) -> str {
     Dispatch
     /// One agent's pane.
     Agent(str)
-    /// A needs-you item's answer panel, in its agent's pane.
+    /// A needs-you item: Orchestrator, at its card, or the document it is about.
     Need { agent: str, item: str }
     /// A merge review (its thread).
     Review(str)
@@ -119,6 +119,8 @@ pub fn Target.from_info(info: Map<str, str>) -> Target {
     pub focused: bool = false
     /// The view is Orchestrator's feed.
     pub feed: bool = false
+    /// Orchestrator's strip of what waits for the user is in sight: nothing is open on the right, which could be over it.
+    pub strip: bool = false
     /// The view is this agent's pane.
     pub agent: Option<str> = .None
     /// The answer panel's agent and item.
@@ -127,13 +129,14 @@ pub fn Target.from_info(info: Map<str, str>) -> Target {
     pub review: Option<str> = .None
 }
 
-/// Whether the screen already shows what a banner for `t` would open.
+/// Whether the screen already shows what a banner for `t` would open. An open item is in Orchestrator's strip, whatever
+/// the feed is at, and in its agent's pane.
 pub fn Screen.shows(s: Screen, t: Target) -> bool {
     match t {
         .Focus => false
         .Dispatch => s.feed
         .Agent(agent) | .Thread { agent, .. } => s.agent == .Some(agent.clone())
-        .Need { agent, item } => s.agent == .Some(agent.clone()) || s.need == .Some((agent.clone(), item.clone()))
+        .Need { agent, item } => s.strip || s.agent == .Some(agent.clone()) || s.need == .Some((agent.clone(), item.clone()))
         .Review(thread) => s.review == .Some(thread.clone())
     }
 }

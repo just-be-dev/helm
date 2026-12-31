@@ -1132,6 +1132,28 @@ fn show_in(mut a: helm.App, key: str) {
     }
 }
 
+/// The feed at the card of a needs-you item, unfolded: its own, else the talk that raised it. When neither is loaded
+/// the feed stays as it is: the strip has every open item.
+pub fn show_need(mut a: helm.App, agent: str, item: str) {
+    if a.feed.stale { refresh(mut a) }
+    let raised = helm.needs.raised_by(a.digests)
+    let (card, talk): (Option<str>, Option<str>) = (.None, .None)
+    for i in a.feed.items {
+        match i {
+            .Needs(n) => if n.details.agent_id == agent && n.card.items.any({ x => x.id == item }) { card = .Some(i.key()) }
+            .Talk(t) => if t.raised(raised) is .Some(n) && n.agent_id == agent && n.item.id == item { talk = .Some(i.key()) }
+            _ => {}
+        }
+    }
+    if card is .Some(key) {
+        show_in(mut a, key)
+        // A needs-you card is one line until it is opened, on any day.
+        let _ = a.feed.open.insert(key)
+        return
+    }
+    if talk is .Some(key) { show_in(mut a, key) }
+}
+
 fn flip(mut s: Set<str>, key: str) { if !s.remove(key) { let _ = s.insert(key.clone()) } }
 
 /// Back to the bottom, following again.

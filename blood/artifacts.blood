@@ -650,24 +650,21 @@ pub fn item_document(a: helm.App, agent: str, item: str) -> Option<helm.links.Ar
     helm.links.artifact(a.need_item(agent, item)?.link ?? "")
 }
 
-/// A click on a visitor or a banner of a needs-you item: its agent's pane, and over that the document it is about, in
-/// the whole window. When the document can't be read, and for an item without one, the item's answer panel.
+/// A click on a visitor or a banner of a needs-you item: Orchestrator at the item, and over that the document it is
+/// about, in the whole window. Closing the document, or one that can't be read, leaves the user at the item.
 pub fn open_item(mut a: helm.App, agent: str, item: str) {
     let (panel, full, target) = (a.artifacts.panel.clone(), a.artifacts.full, item_document(a, agent, item))
     helm.review.set_aside(mut a)
-    a.select(.Agent(agent.clone()))
-    // Going there closes the panel. The document asked for is put back, as the user left it.
-    if a.artifacts.panel.is_none() && panel is .Some(p) {
+    helm.needs.show(mut a, agent, item)
+    // Going there closed the panel. The document asked for is put back, as the user left it.
+    if panel is .Some(p) {
         if target is .Some(t) && p.of(t) { a.artifacts.panel = .Some(p.clone()); a.artifacts.full = full } else { a.artifacts.set_aside(p) }
     }
-    let .Some(t) = target else { return answer(mut a, agent, item) }
+    let .Some(t) = target else { return }
     let why: For = .Item { target: t.clone(), agent: agent.clone(), item: item.clone() }
     a.artifacts.wanted = .Some(why.clone())
     a.ask(.Artifacts(why), get(t))
 }
-
-/// The item's answer panel, if the item is still there.
-fn answer(mut a: helm.App, agent: str, item: str) { if a.need_item(agent, item).is_some() { helm.needs.open(mut a, agent, item) } }
 
 fn item_replied(mut a: helm.App, why: For, reply: helm.Reply) {
     let .Item { target, agent, item } = why else { return }
@@ -675,11 +672,10 @@ fn item_replied(mut a: helm.App, why: For, reply: helm.Reply) {
     if a.artifacts.wanted != .Some(why.clone()) { return }
     a.artifacts.wanted = .None
     let got = reply.read<helm.protocol.ArtifactGetResult>() catch { e => {
-        if a.need_item(agent, item).is_none() { a.warn("Could not open the document: ${helm.error_text(e)}") }
-        return answer(mut a, agent, item)
+        a.warn("Could not open the document: ${helm.error_text(e)}")
+        return
     } }
-    // Its file is gone.
-    if !(got.version.kind is "image" | "video") && got.text.is_none() { return answer(mut a, agent, item) }
+    if !(got.version.kind is "image" | "video") && got.text.is_none() { a.warn("Could not open the document: its file is gone."); return }
     helm.needs.set_aside(mut a)
     a.images.open = .None
     a.visitors.opened(helm.visitor.lineup.key(agent, item))

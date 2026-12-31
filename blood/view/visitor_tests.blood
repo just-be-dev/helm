@@ -36,7 +36,7 @@ test "a click on the character wants Helm in front, on what it came about" {
     p.a.closed = true
     // The first click on a window of an app that isn't in front: no pointer movement before it.
     send(mut p, mut ui.Scene.open<helm.Msg>(512, helm.visitor.stage.SPRITE_W, helm.visitor.stage.SPRITE_H), [.Down { x: 32.0, y: 36.0 }, .Up { x: 32.0, y: 36.0 }])
-    assert p.a.front && !p.a.closed && p.a.view == .Agent("warp")
+    assert p.a.front && !p.a.closed && p.a.view == .Dispatch
 }
 
 test "the pointer on the character brings its bubble, and its × sends it off" {

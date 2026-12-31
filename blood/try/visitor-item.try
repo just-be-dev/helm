@@ -1,0 +1,22 @@
+# A click on a character goes to Orchestrator at its item, not to the agent, from another view and a minimised window (helm-146).
+start visitors=2 scene=needs size=1180x760
+expect window "Helm visitor 1" shown
+click "Settings"
+expect "Notifications"
+minimise
+background
+click "Docs needs you"
+expect window "Helm" front
+expect no "Notifications"
+expect "2 need your call"
+expect "Which name for the CLI section"
+expect "Answer"
+
+# With the agent's pane open, too.
+click "Board" #1
+expect no "2 need your call"
+background
+click "Board needs you"
+expect window "Helm" front
+expect "2 need your call"
+expect "Merge it"

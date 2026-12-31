@@ -38,7 +38,8 @@ pub fn Rig.draw(mut r: Rig) {
         if marked.shoot { helm.markup.on(mut r.app.a, .Shot(.Ok(r.shot.clone()))) }
         if marked.focus is .Some(id) { r.w.input(mut r.app, .Focus { id }) }
         let rested = r.resting.turn(mut r.w, mut r.app.a)
-        if helm.view.look_back(mut r.w, mut r.app.a) || rested || marked.changed || marked.shoot || marked.focus.is_some() { r.w.invalidate() } else if !due { break }
+        let brought = helm.view.show_need(mut r.w, mut r.app.a)
+        if helm.view.look_back(mut r.w, mut r.app.a) || brought || rested || marked.changed || marked.shoot || marked.focus.is_some() { r.w.invalidate() } else if !due { break }
     }
     let _ = r.w.step(r.app, mut r.sh, ui.OutlineText {})
     if r.app.a.reader.focus is .Some(f) && helm.view.drawn_as(r.w, helm.view.field_key(f)) is .Some(id) {

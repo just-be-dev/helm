@@ -72,6 +72,9 @@ test "what the user is looking at is suppressed only while the app is in front" 
         (there.clone(), there.clone(), false)
         (helm.notify.Screen { agent: .Some("board") }, helm.notify.Screen { agent: .Some("board") }, true)
         (helm.notify.Screen { focused: true, feed: true }, helm.notify.Screen { focused: true, feed: true }, true)
+        // Orchestrator's strip lists the item, unless something on the right could be over it.
+        (helm.notify.Screen { focused: true, feed: true, strip: true }, helm.notify.Screen { focused: true, feed: true, strip: true }, false)
+        (helm.notify.Screen { feed: true, strip: true }, helm.notify.Screen { feed: true, strip: true }, true)
         // Looking at it by the time the batch goes out drops it.
         (helm.notify.Screen { focused: true, feed: true }, there.clone(), false)
     ] {

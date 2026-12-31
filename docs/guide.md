@@ -2466,13 +2466,15 @@ System Settings → Notifications → Helm. It uses UNUserNotificationCenter.
 
 Not progress, not your own messages, and nothing you are looking at: a notification is dropped
 when the Helm window is in front **and** its view already shows the place the notification opens
-(that agent's pane, Orchestrator's feed, the review, the open answer panel); with the app in the
-background everything notifies. Several within three seconds become one, "3 things need you".
+(that agent's pane, Orchestrator's feed, the review, the open answer panel). A needs-you item counts
+as shown on Orchestrator too, whose strip over the composer lists every open item, unless a thread,
+document or review is open on the right, which could cover it. With the app in the background
+everything notifies. Several within three seconds become one, "3 things need you".
 Each item notifies once: items already open when the app starts, and those that return with a
 reconnect or helmd's live reload, stay quiet. Clicking a notification brings Helm forward and opens
-the item's answer panel, the agent, the review, the thread or Orchestrator's feed (a batch of
-different places only brings Helm forward). An item about a document opens the document instead
-of the answer panel, as a click on its visitor does ("Visitors on screen").
+the agent, the review, the thread or Orchestrator's feed (a batch of different places only brings
+Helm forward). One for a needs-you item opens Orchestrator at the item, or the document it is
+about, as a click on its visitor does ("Visitors on screen").
 
 **Settings → Notifications** has a master switch (default on) and one checkbox per kind. The choice
 is stored by helmd in `config.json` as `app.notificationsOff` (the kinds switched off, `all` for the
@@ -2488,16 +2490,19 @@ bottom-right corner (above the Dock) and waits: it breathes, looks to each side 
 then. It stays until the item is answered, parked or dismissed, then walks off.
 
 - Up to three sit in line; more show as a **+N** pill, which opens the oldest of them.
-- Hover: a bubble with the agent's name and the item. Click: Helm comes forward on the item (the
-  character stays until you answer): its answer panel, or, when it is about a document, the
-  document in the whole window. **×** or right-click: it walks off and that item does not
+- Hover: a bubble with the agent's name and the item. Click: Helm comes forward on Orchestrator
+  at that item, whatever it showed before (the character stays until you answer). The item's row in
+  the strip over the composer is open and in sight with its answers, and the feed goes to the item's
+  card, unfolded, leaving "only your messages" for it. When the feed has not loaded that card it
+  stays where it was; the strip has the item all the same. An item about a document opens the
+  document in the whole window; closing it leaves you on Orchestrator at the item. **×** or right-click: it walks off and that item does not
   come back.
 - An item is about a document when it is a document's open decisions or its link is a
   `helm://artifact/…` link (a review link opens the item). Open decisions open at the first one
-  without an answer; answer them there and Send. Any other item is answered in its agent's pane,
-  behind the document: close the document, then click the item there. An HTML page opens in the
-  browser. If the document can't be read, the item's answer panel opens. A comment or an answer you
-  had begun is there again when you go back to it.
+  without an answer; answer them there and Send. Any other item is answered on Orchestrator,
+  behind the document: close the document, and the item is there. An HTML page opens in the
+  browser. If the document can't be read, Helm says so on Orchestrator, at the item. A comment, an
+  answer, a purpose or an agent's settings you had begun are there again when you go back to them.
 - Items that arrive while Helm is in front wait; opened there, they never come. Parked items do
   not come. Items already open when the app starts stay quiet, as with notifications.
 - On every Space, but not over full-screen apps. macOS Focus is not read. With Reduce Motion they
