@@ -48,7 +48,7 @@ pub fn show(mut a: helm.App, name: str, data: helm.sample.Data) -> bool fails { 
         "avatars-letters" => a.settings.result = .Some(helm.protocol.SettingsGetResult { avatars: .Some("letters") })
         "agents-recent" => { a.order = helm.agent_order.AgentOrder { recent: true }; a.order.reorder(a.digests, false) }
         "usage-narrow" => a.window.sidebar = 200.0
-        "needs-context-narrow" => { a.sidebar_open = false; a.needs_open.insert("board/n-3") }
+        "needs-context-narrow" => { a.sidebar_open = false; helm.needs.open(mut a, "board", "n-3") }
         "needs-context-agent" => helm.needs.open(mut a, "board", "n-3")
         "needs-merge-panel" => { helm.needs.open(mut a, "board", "n1"); helm.needs.on(mut a, .Pick("Merge it")) }
         "needs-conversation" => helm.change(mut a.thread) { mut t => if t.read is .Some(r) && r.transcript is .Some(x) { t.anchor = helm.thread.anchor_key(x.items, "k6") } }

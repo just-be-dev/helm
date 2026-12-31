@@ -2360,11 +2360,14 @@ they are shown, without taking over the screen: nothing opens unless the user op
   answered. Answers already on items when Orchestrator starts are not shown again.
 - **App.** A needs-you strip above the composer (above the activity strip), a `⚑ N` badge on the
   sidebar's Orchestrator row, and clickable items in the strip, the transcript's needs-you cards and
-  the agent pane; a click opens the answer panel (a sheet): the item, its options as choices
-  with descriptions, a note field (absent for pick-one items), Send answer, and Go to the agent
-  or Open the linked thread (agent pane plus inspector). It calls `needsYou.answer` directly.
+  the agent pane; a click opens the item where it stands (a feed card leads to the strip's row): its
+  context, its options as choices with descriptions, a note field (absent for pick-one items),
+  Send answer, and Go to the agent or Open the linked thread (agent pane plus inspector). The
+  answer begun for each item is kept by its id (`App.need`, the open one; `App.needs_kept`), so
+  it survives folding, a change of view, a digest and ⌘R; with words in it, it outlives the item
+  until the user discards it (`helm.needs.settle`). It calls `needsYou.answer` directly.
   In the Orchestrator feed (the default view, `blood/feed.blood`, docs/proposals/dispatch-feed.md) the
-  strip is the pinned section: options are buttons that answer in one click (no sheet; *Other…*
+  strip is the pinned section: options are buttons that answer in one click (*Other…*
   opens it), and proposed commands not run yet show their command with Run, Open in terminal,
   Copy and Decline (a running one is in the command dock, "Proposed commands"). The toolbar's *Transcript* button switches back to the chat view.
 - **CLI.** `helm needs` lists open items with ids and options; `helm answer <id> [--option
@@ -2476,7 +2479,7 @@ Nothing runs without that click.
   while it runs, and the outcome (`✓ Ran · exit 0` with the output tail, `✗ Ran ·
   exit 2`, `Declined; it did not run`) after. The card appears in the Orchestrator transcript's
   needs-you card (titled `<agent> proposes a command`), the agent pane's Needs you list, and
-  the answer panel. The needs-you strip shows `running` for a running command. The TUI Orchestrator
+  the opened item. The needs-you strip shows `running` for a running command. The TUI Orchestrator
   lists command items like other needs-you items but cannot run them; answering one says to use
   the app.
 
@@ -3118,7 +3121,7 @@ responses and notifications to the window through `mailbox.blood`), and one wind
 - **Orchestrator pane:** the transcript (user messages, the Orchestrator model's answers as Markdown, routing
   lines, agent replies as Markdown cards, needs-you cards with each item's state now from
   `status` plus `needsYou.history` and each `digest.changed`'s `resolved` (`blood/needs.blood`
-  `card`), answer markers, notices), the needs-you strip and the answer panel (see "Answering
+  `card`), answer markers, notices), the needs-you strip, whose items are answered in place (see "Answering
   needs-you items"), the live stream of the
   Orchestrator model's turn, and a composer (Return sends, Shift-Return adds a line, Stop aborts).
   Images pasted (⌘V: a screenshot, or image files copied in Finder) or dropped on the composer

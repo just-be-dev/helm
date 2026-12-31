@@ -136,7 +136,7 @@ pub fn Markup.catching(m: Markup) -> bool { m.on && ((m.draft.picking && !m.thro
 
 /// A dialog, a sheet or an image is over the window: the questions' pins wait until it is gone.
 pub fn covered(a: helm.App) -> bool {
-    a.session.host.dialogs.any({ d => d.method != "select" }) || (a.need is .Some(p) && !p.quiet) || a.tasks.sheet.is_some() || a.cancel_plan.is_some() || a.archive.confirm.is_some() || a.images.open.is_some()
+    a.session.host.dialogs.any({ d => d.method != "select" }) || a.tasks.sheet.is_some() || a.cancel_plan.is_some() || a.archive.confirm.is_some() || a.images.open.is_some()
 }
 
 pub fn on(mut a: helm.App, move msg: Msg) {

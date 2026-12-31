@@ -275,7 +275,7 @@ fn status(items: str) -> str { "{|agents|:[{|agentId|:|board|,|name|:|Board|,|st
 fn tell_status(mut a: helm.App, items: str) { tell(mut a, .Helmd(.Reply { tag: .Helmd(.Status), reply: .Ok(status(items).replace("|", "\"")) })) }
 const DB: str = "{|id|:|db|,|text|:|Which migration?|,|options|:[{|label|:|Blue/green|}]}"
 
-test "an answer is sent from the panel, which closes once helmd took it" {
+test "an answer is sent from the open item, which folds once helmd took it" {
     let a = online()
     tell_status(mut a, DB)
     tell(mut a, .Needs(.Open { agent: "board", item: "db" }))
@@ -290,19 +290,71 @@ test "an option of the strip answers at once" {
     let a = online()
     tell_status(mut a, DB)
     tell(mut a, .Needs(.Quick { agent: "board", item: "db", option: "Blue/green" }))
-    assert a.need is .Some(p) && p.quiet && p.sending && methods(a).contains("needsYou.answer")
+    assert a.need.is_none() && helm.needs.panel_of(a, "board", "db") is .Some(p) && p.sending && methods(a).contains("needsYou.answer")
     refuse(mut a, "needsYou.answer", "no such item")
-    assert a.need is .Some(p) && !p.sending && p.error == .Some("no such item")
+    assert helm.needs.panel_of(a, "board", "db") is .Some(p) && !p.sending && p.error == .Some("no such item")
+}
+
+test "an option of the strip doesn't send, or lose, words written for the item" {
+    let a = online()
+    tell_status(mut a, DB)
+    tell(mut a, .Needs(.Open { agent: "board", item: "db" }))
+    tell(mut a, .Needs(.Type("after the release")))
+    tell(mut a, .Needs(.Close))
+    tell(mut a, .Needs(.Quick { agent: "board", item: "db", option: "Blue/green" }))
+    assert !methods(a).contains("needsYou.answer")
+    assert a.need is .Some(p) && p.text == "after the release" && p.option == .Some("Blue/green")
+}
+
+const TWO: str = "{|id|:|db|,|text|:|Which migration?|,|options|:[{|label|:|Blue/green|}]},{|id|:|ci|,|text|:|Which runner?|}"
+
+test "what was typed for an item stays with it: folded, with another open, in another view, after a reload" {
+    let a = online()
+    tell_status(mut a, TWO)
+    tell(mut a, .Needs(.Open { agent: "board", item: "db" }))
+    tell(mut a, .Needs(.Type("one")))
+    tell(mut a, .Needs(.Open { agent: "board", item: "ci" }))
+    assert a.need is .Some(p) && p.item_id == "ci" && p.text.is_empty()
+    tell(mut a, .Needs(.Type("two")))
+    a.select(.Agent("board"))
+    a.select(.Dispatch)
+    // The digest is read again, with the items the other way round.
+    tell_status(mut a, "{|id|:|ci|,|text|:|Which runner?|},{|id|:|db|,|text|:|Which migration?|}")
+    assert a.need is .Some(p) && p.item_id == "ci" && p.text == "two"
+    let saved = helm.reload.capture(a)
+    let b = helm.App.new()
+    helm.reload.restore(mut b, helm.reload.Taken { restore: saved, images: [] })
+    assert b.need is .Some(p) && p.item_id == "ci" && p.text == "two"
+    assert helm.needs.panel_of(b, "board", "db") is .Some(q) && q.text == "one"
 }
 
 test "an item its agent resolved meanwhile says so" {
     let a = online()
     tell_status(mut a, DB)
     tell(mut a, .Needs(.Open { agent: "board", item: "db" }))
+    // Nothing written: there is nothing to keep.
     tell_status(mut a, "")
-    tell(mut a, .Needs(.Pick("Blue/green")))
+    assert a.need.is_none() && a.needs_kept.is_empty() && helm.tray.tray(a).is_none()
+    tell(mut a, .Needs(.Open { agent: "board", item: "db" }))
+    assert a.notice is .Some(n) && n.text == "That item was resolved by its agent."
+}
+
+test "words for an item its agent resolved stay until they are discarded, and can't be sent" {
+    let a = online()
+    tell_status(mut a, DB)
+    tell(mut a, .Needs(.Open { agent: "board", item: "db" }))
+    tell(mut a, .Needs(.Type("after the release")))
+    tell_status(mut a, "")
+    assert a.need is .Some(p) && p.gone && p.text == "after the release" && p.asked == "Which migration?"
+    assert helm.tray.tray(a) is .Some(t) && t.title == "1 unsent answer" && t.rows[0].open && t.rows[0].text == "Which migration?"
     tell(mut a, .Needs(.Send))
-    assert a.need.is_none() && a.notice is .Some(n) && n.text == "That item was resolved by its agent."
+    assert !methods(a).contains("needsYou.answer")
+    // It comes back: the words are its answer again.
+    tell_status(mut a, DB)
+    assert a.need is .Some(p) && !p.gone && p.text == "after the release"
+    tell_status(mut a, "")
+    tell(mut a, .Needs(.Discard { agent: "board", item: "db" }))
+    assert a.need.is_none() && helm.tray.tray(a).is_none()
 }
 
 test "Open conversation opens the asking thread at its entry" {

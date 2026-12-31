@@ -167,14 +167,16 @@ test "the delivery menu picks how a message reaches a run" {
 
 // ---------------------------------------------------------------- what needs you
 
-test "a needs-you item is answered in its panel, by an option or in words" {
+test "a needs-you item is answered where it stands, by an option or in words" {
     provide { std.sys.Host } {
         let r = scene("needs-context")?
-        r.app.needs_open.clear()
-        r.send(.Activate { id: at("page/main/card/pinned/needs-at/needs/column/box/rows/in").child("board/n-3").child("row").child("b2").child("action") })
-        assert r.app.need is .Some(p) && !p.quiet
-        assert r.shows("need/room/panel/actions/send") && r.w.focused() == helm.view.field_id(r.app, .Need)
-        r.send(.Activate { id: at("need/room/panel").child("option").index(1) })
+        r.key(.Escape, ui.Mods {})
+        assert r.app.need is .None
+        let row = at("page/main/card/pinned/needs-at/needs/column/box/rows/in").child("board/n-3")
+        r.send(.Activate { id: row.child("row").child("b2").child("action") })
+        assert helm.needs.is_open(r.app, "board", "n-3") && !r.shows("need/room/panel")
+        assert r.w.focused() == helm.view.field_id(r.app, .Need)
+        r.send(.Activate { id: row.child("open").child("edit").child("about").child("in").child("option").index(1) })
         assert r.app.need is .Some(p) && p.option == .Some("Keep it")
         r.focus(.Need)
         r.word("but only after the release")
@@ -183,11 +185,50 @@ test "a needs-you item is answered in its panel, by an option or in words" {
     }
 }
 
-test "Escape closes a panel before anything under it" {
+test "Escape folds the item and keeps what was typed" {
     provide { std.sys.Host } {
         let r = scene("needs-panel-context")?
+        r.focus(.Need)
+        r.word("half a thought")
         r.key(.Escape, ui.Mods {})
         assert r.app.need is .None && r.app.sidebar_open
+        helm.needs.open(mut r.app, "board", "n-3")
+        assert r.app.need is .Some(p) && p.text == "half a thought"
+    }
+}
+
+/// The digest as helmd tells it, with Board's items changed.
+fn Rig.told(mut r: Rig, how: (mut Vec<helm.protocol.DigestItem>) -> ()) {
+    if r.app.status is .Some(st) {
+        let next = st.clone()
+        for i in 0..next.agents.len() { if next.agents[i].agent_id == "board" {
+            let d = next.agents[i].clone()
+            how(mut d.digest.needs_you)
+            next.agents[i] = d
+        } }
+        helm.helmd.apply_status(mut r.app, next)
+    }
+    r.draw()
+}
+
+test "typing goes on where it was when another item arrives, and when the item is resolved" {
+    provide { std.sys.Host } {
+        let r = scene("needs-context")?
+        r.focus(.Need)
+        r.word("half thought")
+        for _i in 0..7 { r.key(.Left, ui.Mods {}) }
+        r.told { mut items =>
+            let more: Vec<helm.protocol.DigestItem> = [helm.protocol.DigestItem { id: "new", text: "Another?" }]
+            for i in items { more.push(i.clone()) }
+            items = more
+        }
+        r.word("a")
+        assert r.w.focused() == helm.view.field_id(r.app, .Need)
+        assert r.app.need is .Some(p) && p.item_id == "n-3" && p.text == "half athought"
+        r.told { mut items => items.clear() }
+        r.word(" ")
+        assert r.w.focused() == helm.view.field_id(r.app, .Need)
+        assert r.app.need is .Some(q) && q.gone && q.text == "half a thought"
     }
 }
 

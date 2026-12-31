@@ -32,9 +32,10 @@ test "many or long options leave the recommended one, and the rest under Why?" {
     assert r.toggle is .Some(b) && b.label == "Why?"
     helm.update(mut a, if r.toggle is .Some(b) { b.msg.clone() } else { .Woken }, a.now)
     r = first(a)
-    // The header stays as it was.
-    assert labels(r) == ["Two", "More…", "Park"] && r.body == ["Because.", "- **Two** (recommended): safer"]
-    assert [b.label.clone() for b in r.footer] == ["One", "Three"]
+    // The options are under the row now, each with what it changes.
+    assert labels(r) == ["Park"] && r.open && r.toggle is .Some(b) && b.label == "Less"
+    helm.update(mut a, .Needs(.Close), a.now)
+    assert labels(first(a)) == ["Two", "More…", "Park"] && a.needs_kept.is_empty()
 }
 
 test "an answered item says what was answered, and parked ones leave the strip" {

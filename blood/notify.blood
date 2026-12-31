@@ -123,8 +123,6 @@ pub fn Target.from_info(info: Map<str, str>) -> Target {
     pub strip: bool = false
     /// The view is this agent's pane.
     pub agent: Option<str> = .None
-    /// The answer panel's agent and item.
-    pub need: Option<(str, str)> = .None
     /// The open review's thread.
     pub review: Option<str> = .None
 }
@@ -136,7 +134,7 @@ pub fn Screen.shows(s: Screen, t: Target) -> bool {
         .Focus => false
         .Dispatch => s.feed
         .Agent(agent) | .Thread { agent, .. } => s.agent == .Some(agent.clone())
-        .Need { agent, item } => s.strip || s.agent == .Some(agent.clone()) || s.need == .Some((agent.clone(), item.clone()))
+        .Need { agent, .. } => s.strip || s.agent == .Some(agent.clone())
         .Review(thread) => s.review == .Some(thread.clone())
     }
 }

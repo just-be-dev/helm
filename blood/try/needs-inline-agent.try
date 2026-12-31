@@ -1,0 +1,11 @@
+# On an agent's page, an item that is longer than the page opens at its text box (helm-147).
+start scene=needs-context-agent size=1180x760
+click "Less"
+expect no "Send answer"
+click "Answer"
+expect "Send answer"
+type "after the deploy"
+expect "after the deploy"
+key escape
+expect no "Send answer"
+expect "Draft"

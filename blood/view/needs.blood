@@ -1,9 +1,24 @@
 /// What waits for the user: the strip over the composer (`helm.tray`), the cards in the feed and the transcript, and a
-/// proposed command's card. The answer panel is with the dialogs (`view/sheets.blood`).
+/// proposed command's card. An item is
+/// answered in place: [need_editor] is under its row, in the strip and in its agent's pane.
 namespace helm.view
 
-/// The strip's rows scroll past this height, so an open one leaves the feed its room.
+/// The strip's rows scroll past this height, so that the feed keeps some room; more while an item is open.
 const ROWS_MAX: f32 = 340.0
+const ROWS_OPEN: f32 = 560.0
+
+/// What the bar, the strip's title and the composer take of the window, with a little of the feed.
+const ROWS_OUT: f32 = 270.0
+
+fn rows_max(vh: f32, open: bool) -> f32 { std.num.clamp(vh - ROWS_OUT, 120.0, if open { ROWS_OPEN } else { ROWS_MAX }) }
+
+/// How many lines the text field grows to, and the most that what is over it takes before it scrolls: the field and Send
+/// are in sight with the row.
+fn editor_room(vh: f32) -> (u64, f32) {
+    // In a low window that would leave a slit: there the strip alone scrolls, and starts at the field.
+    if vh < 700.0 { return (2, 100_000.0) }
+    (6, rows_max(vh, true) - 160.0 - 72.0)
+}
 
 fn needs(s: helm.App, mut v: ui.View<helm.Msg>, w: f32) {
     let .Some(t) = helm.tray.tray(s) else { return }
@@ -15,7 +30,7 @@ fn needs(s: helm.App, mut v: ui.View<helm.Msg>, w: f32) {
                 v.space()
                 if t.oldest is .Some(o) { let _ = tag(mut v, "oldest", o.text, 200.0, SMALL, tone(o.tone)) }
             }
-            v.scroll("rows", ui.Box { max_h: ROWS_MAX }) { mut v => v.col("in", ui.Box { gap: 6.0 }) { mut v => for r in t.rows { tray_row(s, mut v, r, inner - 24.0) } } }
+            v.scroll("rows", ui.Box { max_h: rows_max(v.vp().h, t.rows.any({ r => r.open })) }) { mut v => v.col("in", ui.Box { gap: 6.0 }) { mut v => for r in t.rows { tray_row(s, mut v, r, inner - 24.0) } } }
         }
     }
 }
@@ -52,7 +67,11 @@ fn tray_row(s: helm.App, mut v: ui.View<helm.Msg>, r: helm.tray.Row, w: f32) {
     let answers: f32 = if r.toggle.is_some() { 26.0 } else { 0.0 }
     if !under { for b in r.buttons { answers += button_width(mut v, b.label, tray_look(b)) + 6.0 } }
     // In a narrow pane the answers go under the question.
-    let wraps = !under && !r.buttons.is_empty() && w - answers - text_width(mut v, r.waited.text, SMALL) - 12.0 < QUESTION_MIN
+    let spare = w - answers - text_width(mut v, r.waited.text, SMALL) - 12.0
+    let head = 26.0 + std.num.min(text_width(mut v, r.agent_name, SMALL_MEDIUM), 110.0) + r.icons.len().to_f32() * 26.0
+    let wraps = !under && !r.buttons.is_empty() && (spare < QUESTION_MIN || spare - head < TEXT_MIN)
+    // Whether the row has room for all of the question.
+    let fits = false
     v.col(r.key, ui.Box { gap: 5.0 }) { mut v =>
         v.row("row", ui.Box { h: .Fixed(22.0), gap: 6.0, align: .Center }) { mut v =>
             let left = w - 6.0
@@ -65,11 +84,12 @@ fn tray_row(s: helm.App, mut v: ui.View<helm.Msg>, r: helm.tray.Row, w: f32) {
             // The thread's chip goes before the text gets too short.
             let ids: Vec<str> = if r.thread is .Some(id) && v.vp().w >= CHIP_FROM { [id.clone()] } else { [] }
             let chips = chips_width(mut v, ids, 6.0)
-            if left - chips < TEXT_MIN + (if r.answered.is_some() { 66.0 } else { 0.0 }) { ids = [] } else { left -= chips }
+            if left - chips - (if under || wraps { 0.0 } else { answers }) < TEXT_MIN + (if r.answered.is_some() { 66.0 } else { 0.0 }) { ids = [] } else { left -= chips }
             // The answer gives way before the row runs over.
-            let told = std.num.min(std.num.min(if r.answered is .Some(said) { text_width(mut v, said, SMALL) } else { 0.0 }, 300.0), std.num.max(left - TEXT_MIN - 6.0, 60.0))
+            let told = std.num.min(std.num.min(if r.answered is .Some(said) { text_width(mut v, said, SMALL) } else { 0.0 }, 300.0), std.num.max(left - TEXT_MIN - 6.0 - (if under || wraps { 0.0 } else { answers }), 60.0))
             if r.answered.is_some() { left -= told + 6.0 }
             if !under && !wraps { left -= answers }
+            fits = !r.text.contains("\n") && text_width(mut v, r.text, SMALL) <= std.num.max(left, TEXT_MIN)
             line(mut v, "text", r.text, std.num.max(left, TEXT_MIN), SMALL, if r.answered.is_some() { MUTED } else { TEXT })
             if click is .Some(msg) { v.on_click(msg.clone()) }
             v.describe(0, r.text)
@@ -92,18 +112,107 @@ fn tray_row(s: helm.App, mut v: ui.View<helm.Msg>, r: helm.tray.Row, w: f32) {
                 flow(mut v, "buttons", w - 20.0, 6.0, sizes) { mut v, i => tray_button(mut v, "b$i", r.buttons[i]) }
             }
         }
-        if !r.body.is_empty() || !r.footer.is_empty() || r.sending || r.error.is_some() {
+        if r.open && s.need is .Some(p) {
+            v.col("open", ui.Box { pad: ui.Insets { left: 20.0, right: 0.0, top: 0.0, bottom: 4.0 } }) { mut v => need_editor(s, mut v, p, !fits, .Some(editor_room(v.vp().h)), w - 20.0) }
+        }
+        if !r.body.is_empty() || r.sending || r.error.is_some() {
             v.col("more", ui.Box { pad: ui.Insets { left: 20.0, right: 0.0, top: 0.0, bottom: 4.0 }, gap: 6.0 }) { mut v =>
                 for i in 0..r.body.len() { text(s, mut v, "body$i", helm.documents.need(r.key, i), w - 20.0, if r.mark == "◆" { helm.layout.Look { shade: .Body, size: 12.0, lh: 17.0 } } else { helm.layout.COMPACT }) }
-                if !r.footer.is_empty() {
-                    let sizes = [button_width(mut v, b.label, tray_look(b)) for b in r.footer]
-                    flow(mut v, "footer", w - 20.0, 6.0, sizes) { mut v, i => tray_button(mut v, "b$i", r.footer[i]) }
-                }
                 if r.sending { line(mut v, "sending", "Sending…", w - 60.0, SMALL, MUTED) }
                 if r.error is .Some(why) { small(mut v, "error", why, DANGER) }
             }
         }
         if helm.tasks.at(s.tasks.changes, r.key[(r.key.rfind("/") ?? 0) + 1..]) && s.tasks.changes is .Some(place) { changes_form(s, mut v, place, w) }
+    }
+}
+
+// ---------------------------------------------------------------- answering
+
+/// The open item under its row: all of the question (`ask`, when the row had to cut it), its context, options, and the
+/// user's own words. `room`: how many lines the field grows to, and how high what is over it gets before it scrolls;
+/// none where the page scrolls.
+fn need_editor(s: helm.App, mut v: ui.View<helm.Msg>, p: helm.needs.Panel, ask: bool, room: Option<(u64, f32)>, w: f32) {
+    let name = s.agent_name(p.agent_id)
+    let (lines, high) = room ?? (8, 100_000.0)
+    // The field has one key whatever becomes of the item, so that the caret stays in it.
+    v.col("edit", ui.Box { w: .Fixed(w), gap: 8.0 }) { mut v =>
+        let .Some(item) = s.need_item(p.agent_id, p.item_id) else {
+            small(mut v, "gone", "$name resolved this meanwhile, so your answer was not sent. What you wrote is still here.", WARN)
+            need_field(s, mut v, "Your answer", lines, w)
+            if p.error is .Some(why) { small(mut v, "error", why, DANGER) }
+            actions(mut v) { mut v =>
+                button(mut v, "copy", "Copy text", Button { kind: .Outline, icon: .Some(.Copy) }, .Copy(p.text.clone()))
+                button(mut v, "agent", "Go to $name", QUIET, .GoTo { agent: p.agent_id.clone(), thread: .None })
+            }
+            return
+        }
+        if item.command is .Some(c) { command_card(s, mut v, "command", p.agent_id, name, item.id, item.text, c, .None, w); return }
+        v.scroll("about", ui.Box { max_h: high }) { mut v => v.col("in", ui.Box { gap: 8.0 }) { mut v => need_about(s, mut v, p, item, name, ask, w) } }
+        if helm.needs.allows_text(item) { need_field(s, mut v, if item.options.is_empty() { "Your answer" } else { "Add a note, or answer in your own words" }, lines, w) }
+        if p.merge_note(item) is .Some(what) { small(mut v, "merges", what, BODY) }
+        if p.error is .Some(why) { small(mut v, "error", why, DANGER) }
+        need_actions(s, mut v, p, item, name, w)
+    }
+}
+
+fn need_field(s: helm.App, mut v: ui.View<helm.Msg>, hint: str, lines: u64, w: f32) {
+    area(s, mut v, .Need, AreaLook { label: "Answer", hint: hint.clone(), w, min: 2, max: lines, send: .Return })
+    v.on_key(.Escape, ui.Mods {}, .Needs(.Close))
+}
+
+fn need_about(s: helm.App, mut v: ui.View<helm.Msg>, p: helm.needs.Panel, item: helm.protocol.DigestItem, name: str, ask: bool, w: f32) {
+    if ask { v.text_box("ask", item.text, .Fill, .Hug, txt(mut v, UI_MEDIUM, STRONG)) }
+    if !(item.context ?? "").trim().is_empty() { text(s, mut v, "context", helm.documents.NEED, w, helm.layout.COMPACT) }
+    let refs: Vec<str> = [item.id.clone()]
+    if item.thread_id is .Some(t) { refs.push("thread $t") }
+    if helm.text.said(item.link) is .Some(l) { refs.push(l) }
+    v.text_box("refs", std.text.join(refs, " · "), .Fill, .Hug, txt(mut v, Type { lh: 16.0, ..CODE_SMALL }, MUTED))
+    if helm.needs.merge_state(item) is .Some(merge) { small(mut v, "merge-state", merge, if helm.needs.merging(item) { BODY } else { DANGER }) }
+    else if item.merge is .Some(m) {
+        if m.note is .Some(why) { small(mut v, "merge-state", why, WARN) }
+        // Once it is picked, the line by Send says it, or that a note stops it.
+        if p.merge_note(item).is_none() { small(mut v, "merge", "${m.option}: ${helm.needs.merge_line(m)}", BODY) }
+    }
+    if item.answer.is_some() && !helm.needs.merging(item) {
+        let said = helm.needs.answer_text(item)
+        let then = if item.elicitation.is_some() { "Opened the link; ${helm.needs.WAITING_IN_BROWSER}" } else { "Waiting for $name to resolve it" }
+        small(mut v, "answered", "You answered: ${said.strip_suffix(".") catch { NotFound { .. } => said }}. $then; you can answer again.", GOOD)
+    }
+    for i in 0..item.options.len() { option_row(mut v, i, item.options[i], p.option == .Some(item.options[i].label.clone()), w) }
+}
+
+/// Where to look first, and Send. A narrow pane wraps them.
+fn need_actions(s: helm.App, mut v: ui.View<helm.Msg>, p: helm.needs.Panel, item: helm.protocol.DigestItem, name: str, w: f32) {
+    let links: Vec<(str, Button, helm.Msg)> = [("Go to $name", QUIET, .GoTo { agent: p.agent_id.clone(), thread: .None })]
+    if helm.links.review(item.link ?? "") is .Some(thread) && item.answer.is_some() { links.push(("Review", Button { kind: .Outline }, .OpenReview { thread, item: .Some(item.id.clone()) })) }
+    if item.source is .Some(source) { links.push(("Open conversation", Button { help: "The agent's conversation, at the turn that asked this", help_side: .Above, icon: .Some(.Open), ..QUIET }, .Needs(.Source { agent: p.agent_id.clone(), source: source.clone() }))) }
+    if item.thread_id is .Some(t) && !(item.source is .Some(from) && from.thread_id == t) { links.push(("Open thread", QUIET, .GoTo { agent: p.agent_id.clone(), thread: .Some(t.clone()) })) }
+    links.push((if p.sending { "Sending…" } else { "Send answer" }, Button { kind: .Submit, disabled: !p.ready(item) || !s.connected() }, .Needs(.Send)))
+    let sizes = [button_width(mut v, l.0, l.1) for l in links]
+    // Send stands at the end of the row when they all fit.
+    let spare = w - sizes.fold(0.0f32, { sum, x => sum + x }) - 6.0 * (links.len() - 1).to_f32()
+    let last = links.len() - 1
+    if spare > 0.0 { sizes[last] += spare }
+    flow(mut v, "actions", w, 6.0, sizes) { mut v, i =>
+        v.row(if i == last { "send" } else { "link$i" }, ui.Box { w: .Fixed(sizes[i]), justify: .End }) { mut v => button(mut v, "b", links[i].0, links[i].1.clone(), links[i].2.clone()) }
+    }
+}
+
+/// One option: a radio mark, its words, and what it means.
+fn option_row(mut v: ui.View<helm.Msg>, i: u64, o: helm.protocol.NeedsYouOption, on: bool, w: f32) {
+    let ground = ui.Style { radius: 8.0, border_w: 1.0, border: .Some(ink(v, if on { ACCENT } else { EDGE_SOFT })), bg: .Some(ink(v, if on { RAISED_HOVER } else { RAISED })), hover_bg: .Some(ink(v, RAISED_HOVER)) }
+    v.row_at("option", i, ui.Box { gap: 10.0, pad: ui.Insets.xy(12.0, 8.0), style: v.style(ground) }) { mut v =>
+        v.on_click(.Needs(.Pick(o.label.clone())))
+        v.describe(ui.SELECTABLE | (if on { ui.SELECTED } else { 0 }), "Pick ${o.label}")
+        let _ = tag(mut v, "mark", if on { "●" } else { "○" }, 16.0, UI, if on { ACCENT } else { MUTED })
+        v.col("words", ui.Box { w: .Fixed(w - 50.0), gap: 2.0 }) { mut v =>
+            v.row("label", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+                let room = w - 60.0 - (if o.recommended { 100.0 } else { 0.0 })
+                v.text_box("t", o.label, .Fixed(std.num.min(text_width(mut v, o.label, UI_MEDIUM), room)), .Hug, txt(mut v, UI_MEDIUM, TEXT))
+                if o.recommended { badge(mut v, "recommended", "Recommended", .Accent) }
+            }
+            if o.description is .Some(d) { small(mut v, "about", d, BODY) }
+        }
     }
 }
 
@@ -155,18 +264,26 @@ fn needs_item(s: helm.App, mut v: ui.View<helm.Msg>, d: helm.protocol.NeedsYouDe
     }
 }
 
-/// Scrolls the strip to the row the app asked for (`App.needs_at`), once it is laid out. Returns whether it is done.
+fn tray_rows_id() -> ui.Id { card_id().child("pinned").child("needs-at").child("needs").child("column").child("box").child("rows") }
+
+/// Scrolls the strip, or the agent's page, to the row the app asked for (`App.needs_at`), once it is laid out. Returns
+/// whether it is done.
 pub fn show_need(mut w: ui.Scene<helm.Msg>, mut a: helm.App) -> bool {
     let .Some(key) = a.needs_at.clone() else { return false }
-    if a.view != .Dispatch { a.needs_at = .None; return false }
+    let own = a.view is .Agent(_) && a.need is .Some(p) && p.key() == key
+    if a.view != .Dispatch && !own { a.needs_at = .None; a.needs_caret = false; return false }
     if w.pending is .Rebuild { .. } | .Relayout { return false }
-    let rows = card_id().child("pinned").child("needs-at").child("needs").child("column").child("box").child("rows")
+    let rows = if own { card_id().child("page") } else { tray_rows_id() }
     let (.Some(view), .Some(most)) = (w.rect_of(rows), end_of(w, rows)) else { return false }
+    let caret = a.needs_caret
     a.needs_at = .None
-    let .Some(row) = w.rect_of(rows.child("in").child(key)) else { return false }
+    a.needs_caret = false
+    let .Some(row) = w.rect_of(if own { need_id(a) } else { rows.child("in").child(key) }) else { return false }
     if row.y >= view.y && row.bottom() <= view.bottom() { return false }
-    let _ = w.eph.scroll_by(rows, row.y - view.y, most, w.now_ns)
+    // One that is too high shows its end, where the text field and Send are.
+    let _ = w.eph.scroll_by(rows, if row.h > view.h { row.bottom() - view.bottom() } else { row.y - view.y }, most, w.now_ns)
     w.pending = w.pending.join(.Paint)
+    if caret { a.effect(.Focus(.Need)) }
     true
 }
 

@@ -676,7 +676,6 @@ fn item_replied(mut a: helm.App, why: For, reply: helm.Reply) {
         return
     } }
     if !(got.version.kind is "image" | "video") && got.text.is_none() { a.warn("Could not open the document: its file is gone."); return }
-    helm.needs.set_aside(mut a)
     a.images.open = .None
     a.visitors.opened(helm.visitor.lineup.key(agent, item))
     if got.version.kind != "html" { helm.review.set_aside(mut a); helm.review.close(mut a) }

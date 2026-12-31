@@ -95,15 +95,18 @@ pub struct App {
     pub composer: helm.composer.Composer = helm.composer.Composer.new()
     pub quote: helm.quote.Quote = helm.quote.Quote {}
     pub peek: helm.peek.Peek = helm.peek.Peek.new()
-    /// The needs-you answer panel, and the items opened in the strip (`agent/item`).
+    /// The needs-you item that is open where it stands, with the answer begun in it.
     pub need: Option<helm.needs.Panel> = .None
-    /// One that a document took the place of, with an answer begun in it.
-    pub need_kept: Option<helm.needs.Panel> = .None
+    /// The answers begun for items that are folded.
+    pub needs_kept: Vec<helm.needs.Panel> = []
     /// A comment begun in a review that a document took the place of.
     pub review_begun: Option<helm.review.Begun> = .None
+    /// The delivered tasks opened in the strip (`agent/task`).
     pub needs_open: Set<str> = []
     /// The strip's row to bring into sight, once it is drawn.
     pub needs_at: Option<str> = .None
+    /// The user opened that item: its field takes the caret once it is in sight (one out of sight can't).
+    pub needs_caret: bool = false
     /// A purpose being edited in an agent's pane that a visitor or a banner led away from.
     pub purpose_kept: Option<helm.purpose.Edit> = .None
     pub commands: helm.command.Commands = helm.command.Commands.new()
@@ -751,7 +754,6 @@ pub fn App.offline(a: App) -> Option<helm.protocol.NetworkStatus> { if a.status 
 pub fn App.screen(a: App) -> helm.notify.Screen {
     helm.notify.Screen {
         focused: a.focused, feed: a.view == .Dispatch, strip: a.view == .Dispatch && !a.side_open(), agent: if a.view is .Agent(id) { .Some(id.clone()) } else { .None }
-        need: if a.need is .Some(p) { .Some((p.agent_id.clone(), p.item_id.clone())) } else { .None }
         review: if a.review is .Some(r) { .Some(r.thread_id.clone()) } else { .None }
     }
 }
@@ -811,8 +813,9 @@ priv fn App.escape(mut a: App) {
     if helm.markup.escape(mut a) { return }
     // A dialog is answered or cancelled in its own card; the purpose editor closes before any panel.
     if helm.images.escape(mut a) { return }
-    if !a.session.host.dialogs.is_empty() || a.archive.confirm.is_some() || a.cancel_plan.is_some() || (a.need is .Some(p) && !p.quiet) || a.tasks.sheet.is_some() { return }
+    if !a.session.host.dialogs.is_empty() || a.archive.confirm.is_some() || a.cancel_plan.is_some() || a.tasks.sheet.is_some() { return }
     if a.purpose.take().is_some() || a.quote.close() || helm.find.close(mut a) || helm.reader.escape(mut a) || a.leave_full() || a.close_panel() { return }
+    if a.need is .Some(p) && (a.view == .Dispatch || a.view == .Agent(p.agent_id.clone())) { helm.needs.close(mut a); return }
     if a.view is .Characters(_) { helm.characters.back(mut a) } else if a.view != .Dispatch { a.select(.Dispatch) } else { a.sidebar_open = false }
 }
 
@@ -869,7 +872,6 @@ pub fn App.open_review(mut a: App, thread: str, item: Option<str>) {
 
 /// "Go to" on a needs-you item: its agent's pane, with the linked thread, or the agent's own, beside it.
 pub fn App.go_to(mut a: App, agent: str, thread: Option<str>) {
-    a.need = .None
     a.select(.Agent(agent.clone()))
     helm.inspector.open(mut a, thread ?? helm.feed.own_thread_id(agent), .None)
 }
@@ -930,7 +932,7 @@ pub fn App.forget(mut a: App) {
     a.composer = old.composer
     a.session.dialog_text = old.session.dialog_text
     a.need = old.need
-    a.need_kept = old.need_kept
+    a.needs_kept = old.needs_kept
     a.purpose_kept = old.purpose_kept
     a.review_begun = old.review_begun
     a.compose = helm.thread_compose.Compose { drafts: old.compose.drafts }

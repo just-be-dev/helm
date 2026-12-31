@@ -15,7 +15,7 @@
 /// too.
 ///
 /// The drafts are saved regardless, so even a relaunch that goes ahead loses nothing: the Orchestrator composer (text,
-/// caret and selection, pasted images) and the needs-you answer panel. They go to `$HELM_HOME/run/app-restore.json`
+/// caret and selection, pasted images) and the answers begun for needs-you items. They go to `$HELM_HOME/run/app-restore.json`
 /// (0600, images beside it in `app-restore-images/`, 0700) with the view, on quit (the installer's, ⌘Q), before a
 /// relaunch, and `SAVE_DEBOUNCE` after they last changed (so a crash keeps them too). The next start reads the file and
 /// puts the drafts back in their fields, focused, **never sent**; the view only when the file is fresh, the drafts
@@ -98,8 +98,10 @@ pub fn start_new_build(exe: str, args: Vec<str>) needs { std.sys.Process } fails
     pub images: Vec<SavedImage> = []
     /// Dropped files' path pills (absolute paths).
     pub files: Vec<str> = []
-    /// The needs-you answer panel, when one was open.
+    /// The answer to the needs-you item that was open.
     pub need: Option<NeedDraft> = .None
+    /// What was begun for folded items.
+    @std.Json(omit_empty: true) pub needs: Vec<NeedDraft> = []
     pub sidebar_open: bool = true
     /// Orchestrator shows the chat transcript instead of the feed.
     pub transcript: bool = false
@@ -122,13 +124,16 @@ pub fn start_new_build(exe: str, args: Vec<str>) needs { std.sys.Process } fails
     pub size: Option<Vec<u32>> = .None
 }
 
-/// The needs-you answer panel's draft.
+/// An answer begun for a needs-you item.
 @derive(std.Json, Eq, Show) pub struct NeedDraft {
     @std.Json(rename_all: "camelCase") pub agent_id: str = ""
     pub item_id: str = ""
     pub option: Option<str> = .None
     pub text: str = ""
+    /// Earlier versions: sent from the strip, without the item open.
     pub quiet: bool = false
+    /// The question, for when the item is gone.
+    @std.Json(omit_empty: true) pub asked: Option<str> = .None
 }
 
 /// The open artifact panel.
@@ -165,7 +170,7 @@ pub fn Restore.stale(r: Restore, agents: Vec<helm.protocol.AgentDigest>) -> bool
 
 /// Whether the drafts hold anything worth keeping.
 pub fn Restore.has_draft(r: Restore) -> bool {
-    !r.draft.trim().is_empty() || !r.images.is_empty() || !r.files.is_empty() || (r.need is .Some(n) && !n.text.trim().is_empty())
+    !r.draft.trim().is_empty() || !r.images.is_empty() || !r.files.is_empty() || (r.need is .Some(n) && !n.text.trim().is_empty()) || r.needs.any({ n => !n.text.trim().is_empty() })
 }
 
 /// Changes whenever a draft, the view or a panel does.
@@ -223,7 +228,7 @@ pub fn read(path: str, now: i64) -> Option<Taken> needs { std.sys.Fs } {
     }
     r.images = kept
     if now / 1000 - r.written > RESTORE_MAX_AGE / 1000 {
-        r = Restore { draft: r.draft, anchor: r.anchor, focus: r.focus, images: r.images, files: r.files, need: r.need }
+        r = Restore { draft: r.draft, anchor: r.anchor, focus: r.focus, images: r.images, files: r.files, need: r.need, needs: r.needs }
     }
     .Some(Taken { restore: r, images })
 }
@@ -357,6 +362,9 @@ pub fn view_of(name: str, agent: Option<str>) -> helm.View {
     match name { "settings" => .Settings, "costs" => .Costs, "agent" => .Agent(id), "agent-settings" => .AgentSettings(id), "characters" => .Characters(id), _ => .Dispatch }
 }
 
+fn need_draft(p: helm.needs.Panel) -> NeedDraft { NeedDraft { agent_id: p.agent_id.clone(), item_id: p.item_id.clone(), option: p.option.clone(), text: p.text.clone(), asked: helm.text.said(.Some(p.asked.clone())) } }
+fn need_panel(n: NeedDraft) -> helm.needs.Panel { helm.needs.Panel { agent_id: n.agent_id.clone(), item_id: n.item_id.clone(), option: n.option.clone(), text: n.text.clone(), asked: helm.text.said(n.asked).unwrap_or("").clone() } }
+
 /// The drafts and the view, as they are saved.
 pub fn capture(a: helm.App) -> Restore {
     let (view, agent) = name_of(a.view)
@@ -365,7 +373,7 @@ pub fn capture(a: helm.App) -> Restore {
         view, agent, thread: if a.thread is .Some(t) { .Some(t.id.clone()) } else { .None }
         draft: c.draft.text.clone(), anchor: c.draft.anchor, focus: c.draft.focus, files: c.files.clone()
         images: [SavedImage { name: i.name.clone(), file: image_file(i), size: if i.size is .Some(s) { .Some([s.0, s.1]) } else { .None } } for i in c.images.items]
-        need: if a.need is .Some(p) { .Some(NeedDraft { agent_id: p.agent_id.clone(), item_id: p.item_id.clone(), option: p.option.clone(), text: p.text.clone(), quiet: p.quiet }) } else { .None }
+        need: if a.need is .Some(p) { .Some(need_draft(p)) } else { .None }, needs: [need_draft(p) for p in a.needs_kept]
         sidebar_open: a.sidebar_open, transcript: a.feed.transcript, mine: a.feed.mine
         artifact: if a.artifacts.panel is .Some(p) && p.target is .Some(t) {
             .Some(SavedArtifact { agent_id: t.agent_id.clone(), id: t.id.clone(), version: t.version, expanded: a.artifacts.full, source: p.show_source })
@@ -401,9 +409,12 @@ pub fn restore(mut a: helm.App, move t: Taken) {
     }
     for i in 0..std.num.min(r.images.len(), t.images.len()) { let _ = a.composer.images.add(r.images[i].name, t.images[i].clone()) }
     for f in r.files { if !a.composer.files.contains(f) { a.composer.files.push(f.clone()) } }
+    for n in r.needs { a.needs_kept.push(need_panel(n)) }
     if r.need is .Some(n) && a.need.is_none() {
-        a.need = .Some(helm.needs.Panel { agent_id: n.agent_id.clone(), item_id: n.item_id.clone(), option: n.option.clone(), text: n.text.clone(), quiet: n.quiet })
-        if !drafted { a.effect(.Focus(.Need)) }
+        if n.quiet { a.needs_kept.push(need_panel(n)) } else {
+            a.need = .Some(need_panel(n))
+            if !drafted { a.effect(.Focus(.Need)) }
+        }
     }
     a.sidebar_open = r.sidebar_open
     a.feed.transcript = r.transcript

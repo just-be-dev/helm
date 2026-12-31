@@ -262,6 +262,7 @@ pub fn replied(mut a: helm.App, move tag: Tag, reply: helm.Reply) {
 }
 
 pub fn apply_status(mut a: helm.App, move s: helm.protocol.StatusResult) {
+    let before = helm.tray.over_open(a)
     a.digests = std.mem.take(mut s.agents)
     a.status = .Some(s)
     a.feed.stale = true
@@ -274,6 +275,9 @@ pub fn apply_status(mut a: helm.App, move s: helm.protocol.StatusResult) {
     a.notifier.status(a.digests, a.screen(), a.now)
     see_visitors(mut a)
     helm.terminal.attach_runs(mut a)
+    helm.needs.settle(mut a)
+    // Rows came or went over the item being answered: it stays in sight.
+    if a.need is .Some(p) && helm.tray.over_open(a) != before { a.needs_at = .Some(p.key()) }
 
     if a.feed.mine { helm.mine.read_tasks(mut a) }
     // Delivered tasks show in the pinned strip: read the lists of the agents whose count changed.

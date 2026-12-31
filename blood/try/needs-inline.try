@@ -1,0 +1,25 @@
+# Answer… and More… open the item where it stands in Orchestrator's strip: read, pick, type and send there (helm-147).
+start scene=needs size=1180x760
+expect no "Send answer"
+click "More"
+expect "squash into main"
+expect "Wait for the release"
+type "after the deploy"
+expect "after the deploy"
+
+# Escape folds it; the words are there when it is opened again, also from another view.
+key escape
+expect no "Send answer"
+click "Draft"
+expect "after the deploy"
+click "Docs" #1
+expect no "Send answer"
+click "Orchestrator"
+expect "after the deploy"
+
+# An option and the words, sent with Return.
+click "Wait for the release"
+key return
+# Sample data has no helmd: it says so, and nothing is lost.
+expect "not connected to helmd"
+expect "after the deploy"
