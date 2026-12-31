@@ -170,7 +170,8 @@ fn need_about(s: helm.App, mut v: ui.View<helm.Msg>, p: helm.needs.Panel, item: 
     if helm.needs.merge_state(item) is .Some(merge) { small(mut v, "merge-state", merge, if helm.needs.merging(item) { BODY } else { DANGER }) }
     else if item.merge is .Some(m) {
         if m.note is .Some(why) { small(mut v, "merge-state", why, WARN) }
-        small(mut v, "merge", "${m.option}: ${helm.needs.merge_line(m)}", BODY)
+        // Once it is picked, the line by Send says it, or that a note stops it.
+        if p.merge_note(item).is_none() { small(mut v, "merge", "${m.option}: ${helm.needs.merge_line(m)}", BODY) }
     }
     if item.answer.is_some() && !helm.needs.merging(item) {
         let said = helm.needs.answer_text(item)
