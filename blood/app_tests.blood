@@ -197,6 +197,41 @@ test "Escape folds the item and keeps what was typed" {
     }
 }
 
+/// The digest as helmd tells it, with Board's items changed.
+fn Rig.told(mut r: Rig, how: (mut Vec<helm.protocol.DigestItem>) -> ()) {
+    if r.app.status is .Some(st) {
+        let next = st.clone()
+        for i in 0..next.agents.len() { if next.agents[i].agent_id == "board" {
+            let d = next.agents[i].clone()
+            how(mut d.digest.needs_you)
+            next.agents[i] = d
+        } }
+        helm.helmd.apply_status(mut r.app, next)
+    }
+    r.draw()
+}
+
+test "typing goes on where it was when another item arrives, and when the item is resolved" {
+    provide { std.sys.Host } {
+        let r = scene("needs-context")?
+        r.focus(.Need)
+        r.word("half thought")
+        for _i in 0..7 { r.key(.Left, ui.Mods {}) }
+        r.told { mut items =>
+            let more: Vec<helm.protocol.DigestItem> = [helm.protocol.DigestItem { id: "new", text: "Another?" }]
+            for i in items { more.push(i.clone()) }
+            items = more
+        }
+        r.word("a")
+        assert r.w.focused() == helm.view.field_id(r.app, .Need)
+        assert r.app.need is .Some(p) && p.item_id == "n-3" && p.text == "half athought"
+        r.told { mut items => items.clear() }
+        r.word(" ")
+        assert r.w.focused() == helm.view.field_id(r.app, .Need)
+        assert r.app.need is .Some(q) && q.gone && q.text == "half a thought"
+    }
+}
+
 test "Orchestrator's question is answered in its dialog" {
     provide { std.sys.Host } {
         let r = scene("dialog")?
