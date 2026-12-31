@@ -265,19 +265,24 @@ fn needs_item(s: helm.App, mut v: ui.View<helm.Msg>, d: helm.protocol.NeedsYouDe
 
 fn tray_rows_id() -> ui.Id { card_id().child("pinned").child("needs-at").child("needs").child("column").child("box").child("rows") }
 
-/// Scrolls the strip to the row the app asked for (`App.needs_at`), once it is laid out. Returns whether it is done.
+/// Scrolls the strip, or the agent's page, to the row the app asked for (`App.needs_at`), once it is laid out. Returns
+/// whether it is done.
 pub fn show_need(mut w: ui.Scene<helm.Msg>, mut a: helm.App) -> bool {
     let .Some(key) = a.needs_at.clone() else { return false }
-    if a.view != .Dispatch { a.needs_at = .None; return false }
+    let own = a.view is .Agent(_) && a.need is .Some(p) && p.key() == key
+    if a.view != .Dispatch && !own { a.needs_at = .None; a.needs_caret = false; return false }
     if w.pending is .Rebuild { .. } | .Relayout { return false }
-    let rows = tray_rows_id()
+    let rows = if own { card_id().child("page") } else { tray_rows_id() }
     let (.Some(view), .Some(most)) = (w.rect_of(rows), end_of(w, rows)) else { return false }
+    let caret = a.needs_caret
     a.needs_at = .None
-    let .Some(row) = w.rect_of(rows.child("in").child(key)) else { return false }
+    a.needs_caret = false
+    let .Some(row) = w.rect_of(if own { need_id(a) } else { rows.child("in").child(key) }) else { return false }
     if row.y >= view.y && row.bottom() <= view.bottom() { return false }
     // One that is too high shows its end, where the text field and Send are.
     let _ = w.eph.scroll_by(rows, if row.h > view.h { row.bottom() - view.bottom() } else { row.y - view.y }, most, w.now_ns)
     w.pending = w.pending.join(.Paint)
+    if caret { a.effect(.Focus(.Need)) }
     true
 }
 

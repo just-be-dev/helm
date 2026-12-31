@@ -105,6 +105,8 @@ pub struct App {
     pub needs_open: Set<str> = []
     /// The strip's row to bring into sight, once it is drawn.
     pub needs_at: Option<str> = .None
+    /// The user opened that item: its field takes the caret once it is in sight (one out of sight can't).
+    pub needs_caret: bool = false
     /// A purpose being edited in an agent's pane that a visitor or a banner led away from.
     pub purpose_kept: Option<helm.purpose.Edit> = .None
     pub commands: helm.command.Commands = helm.command.Commands.new()

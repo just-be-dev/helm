@@ -177,6 +177,20 @@ test "the pill and a banner go to Orchestrator at their item, which scrolls into
     }
 }
 
+test "an item opened far down its agent's page scrolls into sight and asks for the caret; a new digest asks for neither" {
+    provide { std.sys.Host } {
+        let a = waiting("saved", [item("q$i", .None) for i in 0..30])?
+        a.select(.Agent("board"))
+        helm.needs.open(mut a, "board", "q29")
+        assert a.view == .Agent("board") && a.needs_at == .Some("board/q29") && a.needs_caret
+        a.effects.clear()
+        let r = helm.view.rig.Rig.of(move a)
+        assert r.app.a.needs_at.is_none() && !r.app.a.needs_caret && r.app.a.effects.contains(.Focus(.Need))
+        if r.app.a.status is .Some(st) { helm.helmd.apply_status(mut r.app.a, st.clone()) }
+        assert r.app.a.needs_at.is_none() && !r.app.a.needs_caret
+    }
+}
+
 test "the feed goes to the item's card and unfolds it; without the card the strip has the item" {
     provide { std.sys.Host } {
         let a = waiting("saved", [item("question", .None), item("older", .None)])?

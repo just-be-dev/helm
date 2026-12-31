@@ -444,6 +444,7 @@ fn unfold(mut a: helm.App, agent: str, item: str) {
         a.need = .Some(p)
     }
     a.needs_at = .Some("$agent/$item")
+    a.needs_caret = true
     a.visitors.opened(helm.visitor.lineup.key(agent, item))
     a.effect(.Focus(.Need))
 }
