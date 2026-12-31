@@ -3,7 +3,26 @@
 ///
 /// An image is never drawn past its own size when it fits; a double-click shows it at 100%, or fits it again. Drawn by
 /// `view/lightbox.blood`.
+///
+/// One of several (`Open.among`: a document's images, a review section's screenshots, a message's pictures) goes to the
+/// one before and after it with ← and →. The next one of the same proportions is seen at the same place and as close, so
+/// that a before and an after can be compared; another starts fitted.
 namespace helm.lightbox
+
+/// One of the pictures there are to go through, in reading order. The same picture twice is two places.
+@derive(Eq, Show) pub struct Place {
+    /// The document and block it is, or the gallery and its picture; no document for a message's.
+    pub doc: str = ""
+    pub block: u64 = 0
+    /// Its address there, and its file once that is known.
+    pub src: str = ""
+    pub file: str = ""
+    /// Its caption, alt text or file name.
+    pub name: Option<str> = .None
+    pub shot: Option<helm.review.shot.Shot> = .None
+}
+
+pub fn Place.is_at(p: Place, doc: str, block: u64) -> bool { p.doc == doc && p.block == block }
 
 /// What it shows: the image at `file`, the SVG there, or a diagram by its document and block.
 @derive(Eq, Show) pub enum What { Image, Svg, Diagram { doc: str, block: u64 } }
@@ -16,7 +35,69 @@ namespace helm.lightbox
     pub zoom: helm.diagram.Zoom = helm.diagram.Zoom {}
     /// A screenshot of the open review, which takes comments.
     pub shot: Option<helm.review.shot.Shot> = .None
+    /// The pictures it is one of, and which; none when it is alone.
+    pub among: Vec<Place> = []
+    pub at: u64 = 0
+    /// Where it was opened: a document and a block.
+    pub opened: Option<(str, u64)> = .None
+    /// The size of the picture `zoom` is of, and of the window when it was left.
+    shape: Option<(u32, u32)> = .None
+    window: ui.Size = ui.Size { w: 0.0, h: 0.0 }
 }
+
+/// Makes it the one at `at` of `among`, unless that is all there is.
+pub fn Open.join(mut o: Open, move among: Vec<Place>, at: u64) {
+    if among.len() < 2 || at >= among.len() { return }
+    if o.opened.is_none() { o.opened = .Some((among[at].doc.clone(), among[at].block)) }
+    o.at = at
+    o.among = among
+}
+
+/// Goes `by` places on, in a window of this size; false at the ends.
+pub fn Open.go(mut o: Open, by: i64, window: ui.Size) -> bool {
+    let to = o.at.to_i64() + by
+    if to < 0 || to >= o.among.len().to_i64() { return false }
+    o.at = to.to_u64()
+    let p = o.among[o.at].clone()
+    o.file = p.file.clone()
+    o.shot = p.shot.clone()
+    o.title = helm.attach.describe(p.name, .None)
+    // What the pointer held or was over was the other one's.
+    o.zoom = helm.diagram.Zoom { scale: o.zoom.scale, x: o.zoom.x, y: o.zoom.y }
+    o.window = window
+    true
+}
+
+/// Its picture is here, `w` by `h`: the zoom of the one before stays when the proportions do, about the same place.
+pub fn Open.fits(mut o: Open, w: u32, h: u32) {
+    let was = o.shape
+    o.shape = .Some((w, h))
+    let .Some((pw, ph)) = was else { return }
+    if (pw, ph) == (w, h) || !o.zoom.zoomed() { return }
+    if !alike(pw, ph, w, h) || o.window.w <= 0.0 { o.zoom = helm.diagram.Zoom {}; return }
+    let stage = o.stage(o.window)
+    let k = w.to_f32() * fit(w.to_f32(), h.to_f32(), stage) / (pw.to_f32() * fit(pw.to_f32(), ph.to_f32(), stage))
+    o.zoom = helm.diagram.Zoom { scale: o.zoom.scale, x: o.zoom.x * k, y: o.zoom.y * k }
+}
+
+/// Whether two pictures have the same proportions, to the pixel that rounding takes.
+pub fn alike(w: u32, h: u32, w2: u32, h2: u32) -> bool {
+    let (a, b) = (w.to_u64() * h2.to_u64(), w2.to_u64() * h.to_u64())
+    std.num.max(a, b) - std.num.min(a, b) <= std.num.max(std.num.max(w, w2), std.num.max(h, h2)).to_u64()
+}
+
+/// The place shown when it isn't the one that was opened.
+pub fn Open.moved(o: Open) -> Option<Place> {
+    if o.at >= o.among.len() { return .None }
+    let p = o.among[o.at].clone()
+    if p.doc.is_empty() || (o.opened is .Some((doc, block)) && p.is_at(doc, block)) { .None } else { .Some(p) }
+}
+
+/// "2 of 6"
+pub fn Open.position(o: Open) -> str { "${o.at + 1} of ${o.among.len()}" }
+
+/// In place of its hint, while a comment is being written on it.
+pub const WRITING: str = "Save or cancel the comment to go to another image"
 
 /// The hover of every image that opens here, and the line under its name.
 pub const ENLARGE: str = "Click to enlarge"

@@ -298,7 +298,7 @@ fn call(s: helm.App, mut v: ui.View<helm.Msg>, t: helm.inspector.OpenThread, c: 
             if !d.diff.is_empty() { text(s, mut v, "diff", helm.documents.diff(c), w - 8.0, helm.layout.OUTPUT) }
             for i in 0..d.boxes.len() { output(s, mut v, "box$i", helm.documents.output(c, i), d.boxes[i].title, w - 8.0, if d.boxes[i].error { .Danger } else { .Strong }) }
             if d.more is .Some(more) { button(mut v, "all", more, QUIET, .Inspector(.Toggle(helm.thread.all_key(c)))) }
-            for i in 0..d.images.len() { picture_button(s, mut v, "image$i", viewing(s, d.images[i]), room_for(d.images[i], w - 8.0, 320.0), "Click to enlarge") }
+            for i in 0..d.images.len() { picture_button(s, mut v, "image$i", viewing_one(s, d.images, i), room_for(d.images[i], w - 8.0, 320.0), "Click to enlarge") }
         }
     }
 }

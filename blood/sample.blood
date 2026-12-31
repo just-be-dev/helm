@@ -19,7 +19,7 @@ namespace helm.sample
 }
 
 /// The scenes [open] knows (`--list-scenes`).
-pub const SCENES: [str; 310] = [
+pub const SCENES: [str; 313] = [
     "artifact-sequence-hover", "artifact-sequence-comment", "artifact-sequence-draft", "artifact-edge-comment"
     "dispatch", "mention", "composer-markdown", "pick-agent", "pick-agent-done", "mention-ambiguous", "reply", "stream", "dispatch-thinking"
     "avatars-pixel", "avatars-letters", "characters", "characters-creator", "agent-settings-character", "agent-settings-character-phone"
@@ -45,7 +45,7 @@ pub const SCENES: [str; 310] = [
     "artifact-comments", "artifact-video", "artifact-video-full", "artifact-video-hover", "artifact-video-full-wide", "artifact-video-full-tall"
     "artifact-video-chat", "artifact-video-full-notes", "artifact-video-transcript", "artifact-video-transcript-full", "artifact-video-transcript-tall"
     "artifact-video-transcript-comments", "artifact-video-transcript-comments-short", "artifact-video-transcript-comment"
-    "artifact-video-transcript-edit", "artifact-video-transcript-drafts", "artifact-link-missing", "artifact-images", "artifact-images-loading"
+    "artifact-video-transcript-edit", "artifact-video-transcript-drafts", "artifact-link-missing", "artifact-images", "artifact-images-loading", "artifact-shots", "artifact-shots-first", "artifact-shots-middle"
     "artifact-saved", "artifact-saved-images", "artifact-saved-full", "artifact-doc-comment", "artifact-margin", "artifact-node-comment"
     "artifact-mermaid-diff", "artifact-services", "artifact-callstack", "artifact-edit", "artifact-decisions", "artifact-decision-ask"
     "artifact-decisions-scrolled", "artifact-decisions-scrolled-narrow"

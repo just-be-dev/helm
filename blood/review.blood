@@ -1262,7 +1262,12 @@ pub fn on(mut a: helm.App, move msg: Msg) {
         .Pin(id) => {
             r.pin = .Some(id.clone())
             // From under the small picture, or a small pin: it opens.
-            if a.images.open is .None && helm.review.shot.open_at(a, r, id) is .Some(o) { a.peek.close(); a.images.open = .Some(o) }
+            if a.images.open is .None && helm.review.shot.open_at(a, r, id) is .Some(o) {
+                let all = helm.review.gallery.places(a.docs, r)
+                if o.shot is .Some(on) && all.find_index({ p => p.shot is .Some(s) && s.src == on.src }) is .Some(i) { o.join(all, i) }
+                a.peek.close()
+                a.images.open = .Some(o)
+            }
         }
         .Edit(id) => { r.edit_comment(id); writes = true }
         .Delete(id) => r.delete_comment(id)
