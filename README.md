@@ -18,7 +18,7 @@ you ─► Orchestrator (Pi) ─► router ─► agent ─► thread ─► thr
         └──────────── helmd: owns every thread, keeps running when Orchestrator closes
 ```
 
-Status: 0.1.0, tested on macOS with Pi 1.5.2–1.8.0 and Anthropic models only.
+Status: 0.1.0, tested on macOS with Pi 1.5.2–1.12.0 and Anthropic models only.
 
 ## Install
 

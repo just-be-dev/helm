@@ -14,7 +14,7 @@
  *   (carried to the next run), or in `inflight` (queued in Pi; re-sent after a helmd crash).
  * - No failure of one thread throws out of a listener or timer; errors are logged.
  *
- * Pi behavior this relies on (verified against Pi 1.5.2, and again against 1.8.0, in
+ * Pi behavior this relies on (verified against Pi 1.5.2, 1.8.0 and 1.12.0, in
  * test/live/pi-rpc-semantics.live.ts): `prompt` with `streamingBehavior` starts a run on an idle
  * session and queues into a running one; raw `steer`/`follow_up` on an idle session only queue (so
  * helmd never uses them); `agent_settled` arrives before the `abort` response; `abort` keeps queued

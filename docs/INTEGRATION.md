@@ -20,7 +20,10 @@ settled, and delete the file when it is empty.
   An agent passing a thread question on to the user (`ask_agent` → needs-you) was not run on
   Opus.
 - **Pi versions.** Developed against Pi 1.5.2; the WP9 live tests and end-to-end run used Pi
-  1.6.0 (the version on the machine's `PATH`). Nothing else was tried.
+  1.6.0 (the version on the machine's `PATH`). Pi 1.12.0 (the release binary) passed the live
+  tests for RPC semantics, compaction, MCP elicitation, tool pairing and resuming in another
+  directory against a fake model server, not a paid model. A sign-in, a token refresh and
+  Anthropic's own answers on 1.12.0 are not verified.
 
 - **The Helm app (WP10) on platforms other than macOS.** Built and run on macOS (Apple
   silicon, Rune's Metal backend) only. Verified there: helmd's Orchestrator host with the real `pi` 1.6.0
