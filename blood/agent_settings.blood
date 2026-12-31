@@ -36,6 +36,8 @@ pub struct AgentSettings {
     /// `agent.mcp` (none while loading).
     pub mcp: Option<Result<helm.protocol.AgentMcpResult, str>> = .None
     pub mcp_list: helm.mcp_list.List = helm.mcp_list.List {}
+    /// A visitor or a banner led away from it: what is typed is there when it is opened again.
+    pub kept: bool = false
 }
 
 /// Opens an agent's page: nothing typed or said on another's shows on it. `agent`: when it is loaded.
@@ -235,9 +237,20 @@ pub fn read_recent(mut a: helm.App, id: str) {
     a.ask_if(.AgentPage(.Recent(id.clone())), request)
 }
 
+/// Keeps what is typed on the page, or in the purpose's editor of an agent's pane, for when the user comes back.
+pub fn set_aside(mut a: helm.App) {
+    if a.view is .AgentSettings(_) { a.agent_page.kept = true }
+    if a.purpose is .Some(_) { a.purpose_kept = a.purpose.take() }
+}
+
 pub fn open_page(mut a: helm.App, id: str) {
     let known: Option<helm.protocol.Agent> = if a.agents.get_view(id) is .Some(got) { .Some(got.agent.clone()) } else { .None }
+    let was = a.agent_page.clone()
     a.agent_page = open(id, known)
+    if was.kept && was.id == id {
+        a.agent_page = AgentSettings { name: was.name, alias: was.alias, purpose: was.purpose, saved_name: was.saved_name, saved_alias: was.saved_alias, saved_purpose: was.saved_purpose, ..open(id, .None) }
+        if known is .Some(got) { a.agent_page.fill(got) }
+    }
     helm.helmd.read_agent(mut a, id)
     a.ask(.AgentPage(.Models(id.clone())), a.agent_page.load_models())
     change(mut a, .Some(a.agent_page.load_mcp()), true)

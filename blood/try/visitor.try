@@ -4,7 +4,7 @@ expect window "Helm visitor 1" shown
 minimise
 background
 expect window "Helm" minimised
-click "warp needs you"
+click "Board needs you"
 expect window "Helm" front
 
 # The bubble, and sending one off.

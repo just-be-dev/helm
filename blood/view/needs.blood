@@ -154,3 +154,33 @@ fn needs_item(s: helm.App, mut v: ui.View<helm.Msg>, d: helm.protocol.NeedsYouDe
         }
     }
 }
+
+/// Scrolls the strip to the row the app asked for (`App.needs_at`), once it is laid out. Returns whether it is done.
+pub fn show_need(mut w: ui.Scene<helm.Msg>, mut a: helm.App) -> bool {
+    let .Some(key) = a.needs_at.clone() else { return false }
+    if a.view != .Dispatch { a.needs_at = .None; return false }
+    if w.pending is .Rebuild { .. } | .Relayout { return false }
+    let rows = card_id().child("pinned").child("needs-at").child("needs").child("column").child("box").child("rows")
+    let (.Some(view), .Some(most)) = (w.rect_of(rows), end_of(w, rows)) else { return false }
+    a.needs_at = .None
+    let .Some(row) = w.rect_of(rows.child("in").child(key)) else { return false }
+    if row.y >= view.y && row.bottom() <= view.bottom() { return false }
+    let _ = w.eph.scroll_by(rows, row.y - view.y, most, w.now_ns)
+    w.pending = w.pending.join(.Paint)
+    true
+}
+
+/// [show_need] on the main window, in the app's loop.
+pub fn follow_need(mut r: ui.app.Runner<helm.visitor.stage.Win, helm.Msg>, mut a: helm.App) {
+    if a.needs_at.is_none() { return }
+    let .Some(ix) = r.find_slot(.Main) else { return }
+    let slot = r.take_slot(ix)
+    let (moved, soon) = (false, false)
+    if move slot is .Some(s) {
+        soon = s.session.scene.pending is .Rebuild { .. } | .Relayout
+        moved = show_need(mut s.session.scene, mut a)
+        r.restore_slot(ix, move s)
+    }
+    if moved { r.invalidate(.Main) }
+    if moved || soon { r.wake_now() }
+}

@@ -102,6 +102,10 @@ pub struct App {
     /// A comment begun in a review that a document took the place of.
     pub review_begun: Option<helm.review.Begun> = .None
     pub needs_open: Set<str> = []
+    /// The strip's row to bring into sight, once it is drawn.
+    pub needs_at: Option<str> = .None
+    /// A purpose being edited in an agent's pane that a visitor or a banner led away from.
+    pub purpose_kept: Option<helm.purpose.Edit> = .None
     pub commands: helm.command.Commands = helm.command.Commands.new()
     /// The screens of the commands the app runs itself.
     pub terminals: helm.terminal.Terminals = helm.terminal.Terminals.new()
@@ -746,7 +750,7 @@ pub fn App.offline(a: App) -> Option<helm.protocol.NetworkStatus> { if a.status 
 /// What the user sees now, so nothing on screen gets a banner.
 pub fn App.screen(a: App) -> helm.notify.Screen {
     helm.notify.Screen {
-        focused: a.focused, feed: a.view == .Dispatch, agent: if a.view is .Agent(id) { .Some(id.clone()) } else { .None }
+        focused: a.focused, feed: a.view == .Dispatch, strip: a.view == .Dispatch && !a.side_open(), agent: if a.view is .Agent(id) { .Some(id.clone()) } else { .None }
         need: if a.need is .Some(p) { .Some((p.agent_id.clone(), p.item_id.clone())) } else { .None }
         review: if a.review is .Some(r) { .Some(r.thread_id.clone()) } else { .None }
     }
@@ -776,6 +780,7 @@ pub fn App.select(mut a: App, view: View) {
         a.close_side()
     } else if a.side_fills() { a.close_side() }
     a.view = view.clone()
+    if view is .Agent(id) && a.purpose_kept is .Some(e) && e.agent_id == id { a.purpose = a.purpose_kept.take() }
 }
 
 /// The side panel covers the main pane.
@@ -926,6 +931,7 @@ pub fn App.forget(mut a: App) {
     a.session.dialog_text = old.session.dialog_text
     a.need = old.need
     a.need_kept = old.need_kept
+    a.purpose_kept = old.purpose_kept
     a.review_begun = old.review_begun
     a.compose = helm.thread_compose.Compose { drafts: old.compose.drafts }
     a.settings = old.settings

@@ -382,6 +382,24 @@ pub fn open(mut a: helm.App, agent: str, item: str) {
     a.acted()
 }
 
+/// Orchestrator, at an item: its row in the strip over the composer is open there and in sight, with its answers, and
+/// the feed is at its card when that is loaded. What was being written anywhere is kept.
+pub fn show(mut a: helm.App, agent: str, item: str) {
+    set_aside(mut a)
+    a.images.open = .None
+    a.tasks.sheet = .None
+    helm.agent_settings.set_aside(mut a)
+    a.select(.Dispatch)
+    // Whatever is on the right could be over the feed; how wide the window is, isn't known here.
+    a.close_side()
+    if a.need_item(agent, item).is_none() { return }
+    let key = "$agent/$item"
+    let _ = a.needs_open.insert(key.clone())
+    a.needs_at = .Some(key)
+    a.visitors.opened(helm.visitor.lineup.key(agent, item))
+    helm.feed.show_need(mut a, agent, item)
+}
+
 /// Whether it answers this item, with nothing sent quietly.
 fn Panel.is_for(p: Panel, agent: str, item: str) -> bool { p.agent_id == agent && p.item_id == item && !p.quiet }
 

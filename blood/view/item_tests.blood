@@ -86,8 +86,8 @@ test "a visitor about a plan's decisions opens the plan at the first one without
         a.close_side()
         a.closed = true
         a = click(move a, PLAN)
-        // The window comes first, on the agent.
-        assert a.front && !a.closed && a.view == .Agent("board") && a.artifacts.panel.is_none()
+        // The window comes first, on Orchestrator at the item.
+        assert a.front && !a.closed && there(a, PLAN) && a.artifacts.panel.is_none()
         let blocks: Vec<helm.protocol.DecisionBlock> = if p.got is .Some(g) { g.version.decisions.clone() } else { [] }
         answer(mut a, 3, "markdown", p.text, blocks)
         assert shown(a) == "checkout-flake" && a.artifacts.full && a.need.is_none()
@@ -110,6 +110,10 @@ test "an item that links a document opens it, from its top; the pill and a banne
         let a = click(waiting("saved", [item("n9", link.clone())])?, "n9")
         answer(mut a, 1, "markdown", .Some("# The plan"))
         assert shown(a) == "checkout-flake" && a.need.is_none() && a.artifacts.panel is .Some(p) && !p.to_open
+        // Closing it leaves the user on Orchestrator, at the item.
+        let back = helm.view.rig.Rig.of(a.clone())
+        back.key(.Escape, ui.Mods {})
+        assert back.app.a.artifacts.panel.is_none() && there(back.app.a, "n9") && in_sight(back, "n9")
         let m = waiting("saved", [item("q1", .None), item("q2", .None), item("q3", .None), item("n9", link.clone())])?
         assert m.stage.more == 1
         m = press(move m, .None, helm.visitor.stage.PILL_W / 2.0, helm.visitor.stage.PILL_H / 2.0)
@@ -122,40 +126,116 @@ test "an item that links a document opens it, from its top; the pill and a banne
     }
 }
 
-test "a merge, a command and a question open the item, as before" {
+/// On Orchestrator, with the item's row open in the strip and nothing over it.
+fn there(a: helm.App, id: str) -> bool { a.view == .Dispatch && a.need.is_none() && a.thread.is_none() && a.review.is_none() && a.needs_open.contains("board/$id") }
+
+/// The item's row is inside what the strip shows.
+fn in_sight(r: helm.view.rig.Rig, id: str) -> bool {
+    let (row, strip) = (r.at("board/$id"), r.at("needs"))
+    row.h > 0.0 && row.y >= strip.y && row.bottom() <= strip.bottom()
+}
+
+test "a merge, a command and a question open Orchestrator at the item, from any view" {
     provide { std.sys.Host } {
         let run = item("run", .None)
         run.command = .Some(helm.protocol.CommandProposal { command: "ls" })
+        let views: Vec<helm.View> = [.Dispatch, .Agent("docs"), .AgentSettings("docs"), .Characters("docs"), .Settings, .Costs]
         for it in [item("merge", .Some("helm://review/board-3")), run, item("question", .None)] {
-            let a = click(waiting("saved", [it.clone()])?, it.id)
-            assert a.front && a.need is .Some(n) && n.item_id == it.id
-            assert !a.calls.any({ c => c.tag is .Artifacts(.Item { .. }) })
+            for from in views {
+                let a = waiting("saved", [it.clone()])?
+                a.select(from)
+                a = click(move a, it.id)
+                assert a.front && there(a, it.id) && a.artifacts.panel.is_none()
+                assert !a.calls.any({ c => c.tag is .Artifacts(.Item { .. }) })
+                // The character stays until it is answered.
+                assert a.visitors.shown().slots.len() == 1
+            }
+        }
+        // Over a review and a document, too.
+        for page in ["review-comment", "saved"] {
+            let a = click(waiting(page, [item("question", .None)])?, "question")
+            assert there(a, "question") && a.artifacts.panel.is_none()
         }
     }
 }
 
-test "a document that can't be read leaves the item" {
+test "the pill and a banner go to Orchestrator at their item, which scrolls into sight in a long strip" {
+    provide { std.sys.Host } {
+        let many = [item("q$i", .None) for i in 0..20]
+        let m = waiting("saved", many)?
+        let oldest = m.stage.here.len()
+        m = press(move m, .None, helm.visitor.stage.PILL_W / 2.0, helm.visitor.stage.PILL_H / 2.0)
+        assert m.front && there(m, "q$oldest")
+        let b = waiting("saved", many)?
+        helm.update(mut b, .Banner(.Need { agent: "board", item: "q19" }), b.now)
+        assert there(b, "q19") && b.needs_at == .Some("board/q19")
+        let r = helm.view.rig.Rig.of(move b)
+        assert in_sight(r, "q19") && r.app.a.needs_at.is_none() && !in_sight(r, "q0")
+        // An item that is gone meanwhile: Orchestrator, and nothing to answer.
+        helm.update(mut r.app.a, .Banner(.Need { agent: "board", item: "gone" }), r.app.a.now)
+        assert r.app.a.view == .Dispatch && r.app.a.needs_at.is_none() && r.app.a.need.is_none()
+    }
+}
+
+test "the feed goes to the item's card and unfolds it; without the card the strip has the item" {
+    provide { std.sys.Host } {
+        let a = waiting("saved", [item("question", .None), item("older", .None)])?
+        let details = helm.protocol.NeedsYouDetails { agent_id: "board", agent_name: "Board", items: [item("question", .None)] }
+        let card = helm.needs.Card { state: .Open, title: "Board needs you", items: [helm.needs.CardItem { id: "question", text: "About question", state: .Open, fresh: .None, options: 0, status: .None }] }
+        a.feed.items = [.Needs(helm.feed.NeedsItem { id: "e-need", time: "2026-12-02T17:39:00Z", details, card })]
+        a.feed.rows = helm.feed.rows(a)
+        a.feed.stale = false
+        a.feed.mine = true
+        let b = a.clone()
+        a = click(move a, "question")
+        assert there(a, "question") && !a.feed.mine && a.feed.open.contains("e-need")
+        assert a.effects.contains(.ScrollTo { pane: .Feed, key: "e-need" })
+        // Again: it stays unfolded.
+        a = click(move a, "question")
+        assert a.feed.open.contains("e-need")
+        b = click(move b, "older")
+        assert there(b, "older") && !b.effects.any({ e => e is .ScrollTo { .. } })
+        assert in_sight(helm.view.rig.Rig.of(move b), "older")
+    }
+}
+
+test "a document that can't be read leaves the user at the item" {
     provide { std.sys.Host } {
         let gone = waiting("saved", [item(PLAN, .None)])?
         gone.close_side()
         let a = click(move gone, PLAN)
         answer(mut a, 1, "markdown", .None)
-        assert a.artifacts.panel.is_none() && a.need is .Some(n) && n.item_id == PLAN
-        // Over a document that fills the window, the answer panel is still what is seen.
-        let f = waiting("saved", [item(PLAN, .None)])?
-        f.artifacts.full = true
-        f = click(move f, PLAN)
-        answer(mut f, 1, "markdown", .None)
-        assert f.artifacts.full && f.need.is_some()
-        let r = helm.view.rig.Rig.of(move f)
-        r.send(.Commit { text: "Go" })
-        r.key(.Escape, ui.Mods {})
-        assert r.app.a.need.is_none() && r.app.a.artifacts.panel.is_some()
-        // Gone back to the Orchestrator before helmd answered: nothing opens there.
+        assert a.artifacts.panel.is_none() && there(a, PLAN) && a.notice is .Some(n) && n.text.contains("Could not open the document")
+        // Closed before helmd answered: nothing opens there.
         let b = click(waiting("saved", [item(PLAN, .None)])?, PLAN)
         b.close_side()
         answer(mut b, 1, "markdown", .Some("# The plan"))
         assert b.artifacts.panel.is_none() && b.need.is_none()
+    }
+}
+
+test "a purpose and an agent's settings being written are there when the user goes back" {
+    provide { std.sys.Host } {
+        let a = waiting("saved", [item("question", .None)])?
+        a.select(.Agent("docs"))
+        a.purpose = .Some(helm.purpose.Edit { agent_id: "docs", text: "Half a purp" })
+        a = click(move a, "question")
+        assert a.purpose.is_none()
+        a.select(.Agent("board"))
+        assert a.purpose.is_none()
+        a.select(.Agent("docs"))
+        assert a.purpose is .Some(e) && e.text == "Half a purp"
+
+        let s = waiting("saved", [item("question", .None)])?
+        s.select(.AgentSettings("docs"))
+        s.agent_page.name = "Half a na"
+        s = click(move s, "question")
+        s.select(.AgentSettings("docs"))
+        assert s.agent_page.name == "Half a na" && !s.agent_page.kept
+        // Leaving it oneself drops it, as before.
+        s.select(.Dispatch)
+        s.select(.AgentSettings("docs"))
+        assert s.agent_page.name != "Half a na"
     }
 }
 
@@ -195,6 +275,8 @@ test "what is being written stays: in the same document, in another, in a review
         answer(mut n, 1, "markdown", .Some("# The plan"))
         assert n.need.is_none()
         n = click(move n, "question")
+        assert there(n, "question")
+        helm.needs.open(mut n, "board", "question")
         assert n.need is .Some(p) && p.text == "Perhaps"
     }
 }
