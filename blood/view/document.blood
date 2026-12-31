@@ -387,7 +387,7 @@ fn inside<M: std.Clone + std.Storable>(mut v: ui.View<M>, d: helm.doc.Doc, b: he
                 if part.picture is .Some(p) {
                     v.image("i", ui.Size { w: f.w, h: f.h }, p.image)
                     v.describe(0, "Enlarge image $alt")
-                    v.on_click(send(helm.selection.Event { act: .Picture { src: p.src.clone(), alt: alt.clone() } }))
+                    v.on_click(send(helm.selection.Event { act: .Picture { doc: d.id.clone(), block: i, src: p.src.clone(), alt: alt.clone() } }))
                 } else {
                     v.row("words", ui.Box { h: .Fixed(f.h), align: .Center, justify: .Center, gap: 8.0 }) { mut v =>
                         glyph(mut v, "g", .Image, 16.0, MUTED)

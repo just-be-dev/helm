@@ -37,11 +37,18 @@ fn viewing(s: helm.App, r: helm.protocol.ImageRef) -> helm.lightbox.Open {
     helm.lightbox.Open { file: s.images.stored(r), title: helm.attach.describe(r.name, size) }
 }
 
+/// The one at `i` of a message's images, among the others.
+fn viewing_one(s: helm.App, images: Vec<helm.protocol.ImageRef>, i: u64) -> helm.lightbox.Open {
+    let o = viewing(s, images[i])
+    o.join([helm.lightbox.Place { block: n, file: s.images.stored(images[n]), name: images[n].name.clone() } for n in 0..images.len()], i)
+    o
+}
+
 /// A message's images in a row that wraps.
 fn pictures(s: helm.App, mut v: ui.View<helm.Msg>, key: str, images: Vec<helm.protocol.ImageRef>, w: f32, side: f32) {
     if images.is_empty() { return }
     let sizes = [room_for(i, std.num.min(w, side), side) for i in images]
-    flow(mut v, key, w, 8.0, [z.w for z in sizes]) { mut v, i => picture_button(s, mut v, "i$i", viewing(s, images[i]), sizes[i], "Click to enlarge") }
+    flow(mut v, key, w, 8.0, [z.w for z in sizes]) { mut v, i => picture_button(s, mut v, "i$i", viewing_one(s, images, i), sizes[i], "Click to enlarge") }
 }
 
 /// The icon and count that stand for a message's images; the pointer resting on it shows them.
@@ -51,7 +58,7 @@ fn image_icon(s: helm.App, mut v: ui.View<helm.Msg>, key: str, anchor: str, imag
         glyph(mut v, "i", .Image, 12.0, role)
         let _ = tag(mut v, "n", "$n", 30.0, SMALL, role)
     }
-    v.on_click(.Images(.Enlarge(viewing(s, images[0]))))
+    v.on_click(.Images(.Enlarge(viewing_one(s, images, 0))))
     v.describe(0, helm.peek.label(n))
     v.on_input(|move e| match e.kind {
         .Move => .Send(.PeekEnter { anchor: anchor.clone(), at: Popup { at: e.rect }, images: images.clone() })
@@ -74,7 +81,7 @@ fn peek(s: helm.App, mut v: ui.View<helm.Msg>) {
     let y = if p.up { p.bottom - full } else { p.top }
     v.col("peek", ui.Box { w: .Fixed(p.x + w), h: .Fixed(y + full), pad: ui.Insets { left: p.x, top: y, right: 0.0, bottom: 0.0 }, style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { mut v =>
         v.col("card", ui.Box { w: .Fixed(w), h: .Fixed(full), pad: ui.Insets.all(helm.peek.PAD), style: v.style(panel(v, 8.0)) }) { mut v =>
-            v.row("images", ui.Box { gap: helm.peek.GAP, align: .Center, h: .Fixed(h) }) { mut v => for i in 0..shown { picture_button(s, mut v, "i$i", viewing(s, images[i]), sizes[i], "") } }
+            v.row("images", ui.Box { gap: helm.peek.GAP, align: .Center, h: .Fixed(h) }) { mut v => for i in 0..shown { picture_button(s, mut v, "i$i", viewing_one(s, images, i), sizes[i], "") } }
             v.row("caption", ui.Box { h: .Fixed(helm.peek.CAPTION), align: .End, gap: 8.0 }) { mut v =>
                 line(mut v, "t", if images.len() > shown { "+${images.len() - shown} more" } else { viewing(s, images[0]).title }, w - 100.0, SMALL, BODY)
                 v.space()

@@ -215,6 +215,10 @@ pub fn wanted(a: helm.App) -> Vec<str> {
         // It may be drawn at twice its size there.
         if o.what == .Svg { out.push(sharp(o.file, o.zoom.scale * 2.0)) }
     }
+    // Those beside it, so that ← and → show them at once.
+    if a.images.open is .Some(o) {
+        for i in 0..o.among.len() { if (i + 1 == o.at || i == o.at + 1) && !has_bytes(o.among[i].file) && !out.contains(o.among[i].file) { out.push(o.among[i].file.clone()) } }
+    }
     if a.review is .Some(r) {
         out.append_cloned(helm.review.gallery.shown(r))
         for i in r.kept_images() { if !a.images.sample.contains(i.id) { out.push(a.images.stored(i)) } }
@@ -287,6 +291,7 @@ pub fn card_picture(a: helm.App, c: helm.artifacts.say.Card) -> Option<str> {
 
 /// After every change: loads what is shown and is not there yet.
 pub fn look(mut a: helm.App) {
+    arrived(mut a)
     let files = wanted(a)
     let shot = helm.review.shot.needed(a)
     let keep: str = if shot is .Some(file) { file.clone() } else if a.artifacts.panel is .Some(p) && p.kind == "image" && p.got.is_some() { p.path() } else { "" }
@@ -315,6 +320,8 @@ pub fn look(mut a: helm.App) {
     /// A picture pressed, by the address the document has for it.
     Enlarge(helm.lightbox.Open)
     Close
+    /// ← and →: to another of the pictures it is among, in a window of this size.
+    Go { by: i64, window: ui.Size }
     Zoom(helm.diagram.Zoom)
     /// A part of the diagram was pressed.
     Part(helm.parts.Press)
@@ -334,8 +341,22 @@ pub fn look(mut a: helm.App) {
 pub fn on(mut a: helm.App, move msg: Msg) {
     match move msg {
         .Nothing => {}
-        .Enlarge(open) => { a.peek.close(); a.reader.drag = .None; a.images.open = .Some(open) }
-        .Close => a.images.open = .None
+        .Enlarge(open) => {
+            a.peek.close()
+            a.reader.drag = .None
+            // Pressed in a document or a gallery: it is among the others there.
+            if open.among.is_empty() && open.opened is .Some((doc, block)) {
+                let all = places(a)
+                if all.find_index({ p => p.is_at(doc, block) }) is .Some(i) { open.join(all, i) }
+            }
+            a.images.open = .Some(open)
+            arrived(mut a)
+        }
+        .Close => close(mut a)
+        .Go { by, window } => if can_go(a) {
+            helm.change(mut a.images.open) { mut o => { let _ = o.go(by, window) } }
+            arrived(mut a)
+        }
         .Zoom(zoom) => helm.change(mut a.images.open) { mut o => o.zoom = zoom }
         .Part(press) => {
             helm.change(mut a.images.open) { mut o => o.zoom = press.zoom }
@@ -368,15 +389,84 @@ pub fn file_of(a: helm.App, src: str) -> Option<str> {
     if a.artifacts.panel is .Some(p) { p.images.files.lookup(src) } else { .None }
 }
 
-/// A picture in a document was pressed: it opens over the window.
-pub fn press(mut a: helm.App, src: str, alt: str) {
+/// The picture that is block `block` of the document `doc` was pressed: it opens over the window.
+pub fn press(mut a: helm.App, doc: str, block: u64, src: str, alt: str) {
     let .Some(file) = file_of(a, src) else { return }
-    if a.images.of(file) is .Some(s) { a.images.open = .Some(helm.lightbox.Open { title: helm.attach.describe(.Some(if alt.is_empty() { "Image" } else { alt.clone() }), .Some((s.w, s.h))), file }) }
+    if a.images.of(file) is .Some(s) { on(mut a, .Enlarge(helm.lightbox.Open { title: helm.attach.describe(.Some(words(alt.clone())), .Some((s.w, s.h))), file, opened: .Some((doc.clone(), block)) })) }
+}
+
+fn words(move alt: str) -> str { if alt.trim().is_empty() { "Image" } else { alt } }
+
+/// The pictures of what is open on the right, in reading order: the document's, or those of the review's section.
+/// Diagrams aren't among them: they are drawn, zoomed and commented on in a view of their own.
+pub fn places(a: helm.App) -> Vec<helm.lightbox.Place> {
+    if a.review is .Some(r) { return helm.review.gallery.places(a.docs, r) }
+    let out: Vec<helm.lightbox.Place> = []
+    let .Some(p) = a.artifacts.panel else { return out }
+    for x in helm.documents.pieces(p) { if x.is_text() { out.append_cloned(in_doc(a.docs, x.id, p.images.files)) } }
+    out
+}
+
+/// The pictures that are blocks of the document `doc`; `files` has those that are found.
+pub fn in_doc(docs: helm.doc.Docs, doc: str, files: Map<str, str>) -> Vec<helm.lightbox.Place> {
+    let out: Vec<helm.lightbox.Place> = []
+    let d = docs.of(doc)
+    for i in 0..d.blocks.len() {
+        if d.blocks[i].kind is .Image { src, alt } { out.push(helm.lightbox.Place { doc: doc.clone(), block: i, src: src.clone(), file: files.lookup(src) ?? "", name: .Some(words(alt.clone())) }) }
+    }
+    out
+}
+
+/// Brings the open one up to date with what came: its file, its size, and with that its zoom.
+fn arrived(mut a: helm.App) {
+    let .Some(o) = a.images.open.clone() else { return }
+    if o.at >= o.among.len() { return }
+    let was = o.clone()
+    for i in 0..o.among.len() {
+        if o.among[i].file.is_empty() && !o.among[i].src.is_empty() && file_of(a, o.among[i].src) is .Some(file) { o.among[i].file = file }
+    }
+    o.file = o.among[o.at].file.clone()
+    if a.images.of(o.file) is .Some(s) {
+        o.title = helm.attach.describe(o.among[o.at].name, .Some((s.w, s.h)))
+        o.fits(s.w, s.h)
+    }
+    if o != was { a.images.open = .Some(o) }
+}
+
+/// Whether a comment is being written on the open screenshot, where it shows.
+pub fn commenting(a: helm.App) -> bool {
+    let .Some(o) = a.images.open else { return false }
+    let .Some(r) = a.review else { return false }
+    let .Some(on) = o.shot else { return false }
+    let here = [c.id.clone() for c in helm.review.shot.pinned(r, on.src)]
+    if r.follow_up is .Some(f) && here.contains(f.id) { return true }
+    let .Some(c) = r.composer else { return false }
+    if c.editing is .Some(id) { here.contains(id) } else { c.anchor.image is .Some(m) && m.src == on.src }
+}
+
+/// Whether ← and → go to another one: not from a comment or a mark on this one, nor under what is over it.
+pub fn can_go(a: helm.App) -> bool {
+    a.images.open is .Some(o) && !o.among.is_empty() && a.reader.drag.is_none() && !commenting(a) && a.window.menu.is_none() && !a.markup.on
+}
+
+/// Why the open one isn't shown.
+pub fn missing(a: helm.App, o: helm.lightbox.Open) -> str {
+    if a.images.failed(o.file) is .Some(why) { return why }
+    if !o.file.is_empty() { return "Loading…" }
+    if o.at < o.among.len() && a.review.is_none() && a.artifacts.panel is .Some(p) && p.images.loading.contains(o.among[o.at].src) { "Loading…" } else { helm.peek.NOT_FOUND }
+}
+
+/// Closes it. What it was opened from then shows the one it went to.
+fn close(mut a: helm.App) {
+    if a.images.open is .Some(o) && o.moved() is .Some(p) { a.reader.go.push(.Picture { doc: p.doc.clone(), block: p.block }) }
+    a.images.open = .None
 }
 
 /// Escape: a zoomed one is fitted first, then it closes. False when none is open.
-pub fn Images.escape(mut i: Images) -> bool {
-    let .Some(o) = i.open.clone() else { return false }
-    i.open = if o.zoom.zoomed() { .Some(helm.lightbox.Open { zoom: helm.diagram.Zoom {}, ..o }) } else { .None }
+pub fn escape(mut a: helm.App) -> bool {
+    let .Some(o) = a.images.open.clone() else { return false }
+    // One that isn't there keeps the zoom of the one before, which can't be seen.
+    let seen = o.what != .Image || a.images.of(o.file).is_some()
+    if o.zoom.zoomed() && seen { a.images.open = .Some(helm.lightbox.Open { zoom: helm.diagram.Zoom {}, ..o }) } else { close(mut a) }
     true
 }

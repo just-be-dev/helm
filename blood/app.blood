@@ -558,7 +558,7 @@ priv fn App.text(mut a: App, e: helm.selection.Event) {
         .Zoom { doc, block, zoom } => helm.reader.on(mut a, .Zoom { key: "$doc/$block", zoom })
         .Pan { doc, block, to } => a.docs.pan(doc, block, to)
         .Alone { doc, block } => a.images.open = .Some(helm.lightbox.Open { title: if a.review is .Some(r) { r.guide().title } else if a.artifacts.panel is .Some(p) { p.title() } else { "Diagram" }, what: .Diagram { doc: doc.clone(), block } })
-        .Picture { src, alt } => helm.images.press(mut a, src, alt)
+        .Picture { doc, block, src, alt } => helm.images.press(mut a, doc, block, src, alt)
         .PictureMenu { src, at } => if helm.images.file_of(a, src) is .Some(file) { helm.window.on(mut a, .Menu { menu: .Image { file, at: at.clone() }, msg: .Open(at.at) }) }
         .Part { doc, block, press } => {
             helm.reader.on(mut a, .Zoom { key: "$doc/$block", zoom: press.zoom })
@@ -805,7 +805,7 @@ pub fn App.close_panel(mut a: App) -> bool {
 priv fn App.escape(mut a: App) {
     if helm.markup.escape(mut a) { return }
     // A dialog is answered or cancelled in its own card; the purpose editor closes before any panel.
-    if a.images.escape() { return }
+    if helm.images.escape(mut a) { return }
     if !a.session.host.dialogs.is_empty() || a.archive.confirm.is_some() || a.cancel_plan.is_some() || (a.need is .Some(p) && !p.quiet) || a.tasks.sheet.is_some() { return }
     if a.purpose.take().is_some() || a.quote.close() || helm.find.close(mut a) || helm.reader.escape(mut a) || a.leave_full() || a.close_panel() { return }
     if a.view is .Characters(_) { helm.characters.back(mut a) } else if a.view != .Dispatch { a.select(.Dispatch) } else { a.sidebar_open = false }

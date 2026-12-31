@@ -25,6 +25,8 @@ namespace helm.reader
     Line(u64)
     /// A hunk's card, or a line of it.
     Hunk { id: str, line: Option<u64> }
+    /// A picture: the block of a document, or the one of a gallery.
+    Picture { doc: str, block: u64 }
 }
 
 /// A text area of the readers, by what it edits.

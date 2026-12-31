@@ -23,12 +23,12 @@ namespace helm.sample_docs
 fn Samples.doc(s: Samples, id: str) -> str { s.docs.lookup(id) ?? "" }
 
 /// Every page there is.
-pub const PAGES: [str; 119] = [
+pub const PAGES: [str; 122] = [
     "sequence-hover", "sequence-comment", "sequence-draft", "edge-comment"
     "answer-earlier", "answer-earlier-full", "answer-earlier-open-full"
     "answer", "answer-full", "answer-open", "answer-open-full"
     "artifact", "saved", "link-missing", "comments", "full", "general", "edit", "question", "accepted", "decisions", "decision-ask", "decision-list", "cancelled"
-    "find", "find-full", "tables", "nodes", "diagram", "diagram-full", "wide", "alone", "images", "image", "zoom", "image-comments", "image-full", "page", "cards", "services", "callstack"
+    "find", "find-full", "tables", "nodes", "diagram", "diagram-full", "wide", "alone", "images", "shots", "shots-first", "shots-middle", "image", "zoom", "image-comments", "image-full", "page", "cards", "services", "callstack"
     "review", "review-callstack", "review-services", "review-refs", "review-gallery", "review-shots", "review-shot", "review-group", "review-diagram", "review-diagram-group", "review-mermaid-diff", "review-mermaid-diff-group"
     "review-find", "review-marks", "review-full", "review-docked", "review-range", "review-comment", "review-follow-up", "review-ask", "review-collapsed", "review-mechanical", "review-gate", "review-flat"
     "review-sticky", "review-syntax", "review-done", "review-working", "review-newer", "review-v2",
@@ -48,6 +48,7 @@ const FLAKE: helm.links.Artifact = helm.links.Artifact { agent_id: "board", id: 
 fn base(name: str) -> str {
     match name {
         "images-loading" | "saved-images" => "images"
+        "shots-first" | "shots-middle" => "shots"
         "saved-full" => "saved"
         "doc-comment" => "general"
         "margin" => "comments"
@@ -143,6 +144,12 @@ pub fn show(mut a: helm.App, json: str, scene: str) fails { std.json.Bad } {
             open(mut a, flake, s.doc("images"), [])
             helm.change(mut a.artifacts.panel) { mut p => p.images.files.insert("helm://artifact/board/feed-before", "sample/feed.svg") }
         }
+        "shots" => {
+            open(mut a, flake, s.doc("shots"), [])
+            for (src, file) in [("helm://artifact/board/feed-before", "sample/feed.svg"), ("helm://artifact/board/feed-after", "sample/feed-after.svg"), ("helm://artifact/board/pricing", "sample/page.svg"), ("shots/checkout.png", "sample/shot.svg")] {
+                helm.change(mut a.artifacts.panel) { mut p => p.images.files.insert(src.clone(), file.clone()) }
+            }
+        }
         "page" => {
             let page = made("pricing-table", "Pricing table mock", "html", 2, s)
             page.versions[1].preview = .Some("sample/page.svg")
@@ -222,6 +229,12 @@ fn then(mut a: helm.App, name: str, s: Samples) {
 /// What a scene changes of the page it starts from.
 fn more(mut a: helm.App, name: str, s: Samples) {
     match name {
+        "shots-first" | "shots-middle" => {
+            helm.documents.read(mut a)
+            let n: u64 = if name == "shots-first" { 0 } else { 1 }
+            let p = helm.images.places(a)[n]
+            helm.images.on(mut a, .Enlarge(helm.lightbox.Open { title: "", file: p.file.clone(), opened: .Some((p.doc.clone(), p.block)) }))
+        }
         "decisions-scrolled" | "decisions-scrolled-narrow" => { a.artifacts.full = name == "decisions-scrolled"; a.reader.go.push(.To { pane: .Artifact, y: 340.0 }) }
         "images-loading" => helm.change(mut a.artifacts.panel) { mut p => { let _ = p.images.loading.insert("helm://artifact/board/feed-after") } }
         "saved-images" => helm.change(mut a.artifacts.panel) { mut p => p.saved = .Some(.File { path: "/Users/me/Downloads/why-checkout-flakes-v3 (2).md", with_images: false }) }

@@ -1970,6 +1970,12 @@ its comments beside it; there a click marks a point and a drag a region. The num
 show on the small picture, with their comments under it. The thread gets the place in words and
 the part of the picture cut out. A later version shows the mark only while its picture is the same.
 
+While an image is enlarged, **←** and **→** go to the one before and after it: in a document, a
+section of a review guide, or a message with several images. The bar under it says which one it is
+("2 of 6"). Zoom and place stay when the next image has the same proportions, so a before and an
+after can be compared. **Esc** closes it, and the document shows the image you saw last. While you
+write a comment on a screenshot, the arrows move the caret; diagrams are not among the images.
+
 The field for the whole review takes images: paste with **⌘V** (dropping files there is not
 supported). They wait under the field as thumbnails, are kept as a draft, and go with **Send**,
 **Request changes** or **Approve**, with or without words. An approval with an image goes to the

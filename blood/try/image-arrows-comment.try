@@ -1,0 +1,17 @@
+# While a comment is being written on an enlarged screenshot, ← moves the caret and the picture stays (helm-143).
+start scene=review-gallery size=1600x1000
+click "Enlarge image Before: Pay stays pressed"
+expect "1 of 3"
+click 500,300
+type "ac"
+key left
+type "b"
+expect "abc"
+expect "1 of 3"
+expect "Save or cancel the comment to go to another image"
+key escape
+expect no "abc"
+key right
+expect "2 of 3"
+key escape
+expect no "2 of 3"

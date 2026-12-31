@@ -59,10 +59,42 @@ pub fn missing(item: Item, assets: Map<str, str>, failed: Option<str>) -> str {
     failed.clone() ?? (if assets.contains(item.src) { "Loading…" } else { "Screenshot missing" })
 }
 
+/// The words of the section on screen, by the name `helm.documents.guide` has for them.
+fn section(r: helm.review.Review) -> (str, str) {
+    let .Some(g) = r.got else { return ("", "") }
+    match r.step { .Overview => ("overview", g.guide.overview.clone()), .Group(id) => (id.clone(), if r.group(id) is .Some(x) { x.why.clone() } else { "" }), .Mechanical(_) => ("", "") }
+}
+
+/// The section's pictures in reading order, the galleries' and those among its words. A side that never was isn't one.
+pub fn places(docs: helm.doc.Docs, r: helm.review.Review) -> Vec<helm.lightbox.Place> {
+    let out: Vec<helm.lightbox.Place> = []
+    let .Some(g) = r.got else { return out }
+    let (words, text) = section(r)
+    let pieces = helm.review.callstack.split(text)
+    for n in 0..pieces.len() {
+        let doc = helm.documents.guide(words, n)
+        match pieces[n] {
+            .Gallery { lines, .. } => {
+                let all = items(lines)
+                for i in 0..all.len() {
+                    if all[i].src == NONE { continue }
+                    out.push(helm.lightbox.Place { doc: doc.clone(), block: i, src: all[i].src.clone(), file: g.assets.lookup(all[i].src) ?? "", name: .Some(all[i].caption.clone()), shot: .Some(shot_of(r, all[i])) })
+                }
+            }
+            .Text(_) => out.append_cloned(helm.images.in_doc(docs, doc, g.assets))
+            _ => {}
+        }
+    }
+    out
+}
+
+/// A gallery's picture as one that takes comments.
+pub fn shot_of(r: helm.review.Review, i: Item) -> helm.review.shot.Shot { helm.review.shot.Shot { src: i.src.clone(), caption: i.caption.clone(), group: helm.review.section_id(r.step) } }
+
 /// The files of the screenshots in the section on screen, and of the plain images among its words.
 pub fn shown(r: helm.review.Review) -> Vec<str> {
     let .Some(g) = r.got else { return [] }
-    let text = match r.step { .Overview => g.guide.overview.clone(), .Group(id) => if r.group(id) is .Some(x) { x.why.clone() } else { "" }, .Mechanical(_) => "" }
+    let (_, text) = section(r)
     if !text.contains("![") { return [] }
     let out: Vec<str> = []
     for piece in helm.review.callstack.split(text) {

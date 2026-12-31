@@ -8,6 +8,7 @@ const ALONE_PAD: f32 = 24.0
 /// Over an image the window is dark in either theme, and so is what stands on it.
 const ON_SCRIM: Ink = Ink { dark: 0xf2f2f2, light: 0xf2f2f2 }
 const ON_SCRIM_SOFT: Ink = Ink { dark: 0x9b9b9b, light: 0x9b9b9b }
+const SCRIM_OFF: Ink = Ink { dark: 0x555555, light: 0x555555 }
 const SCRIM_BAR: Ink = Ink { dark: 0x242424, light: 0x242424 }
 
 fn enlarged(s: helm.App, mut v: ui.View<helm.Msg>, o: helm.lightbox.Open) {
@@ -35,10 +36,16 @@ fn enlarged_image(s: helm.App, mut v: ui.View<helm.Msg>, o: helm.lightbox.Open, 
     // ⌘C in a comment being written is its text's.
     let writing = o.shot.is_some() && s.review is .Some(r) && (r.composer.is_some() || r.follow_up.is_some())
     if !writing { v.key(.Char { ch: 99 }, ui.Mods { cmd: true }, .Images(.Copy)) }
+    if helm.images.can_go(s) { for (key, by) in [(ui.KeyIn.Left, -1i64), (ui.KeyIn.Right, 1)] { v.key(key, ui.Mods {}, .Images(.Go { by, window: v.vp() })) } }
     let .Some(i) = s.images.of(o.file) else {
         v.on_click(.Images(.Close))
-        let why = s.images.failed(o.file) ?? (if o.file.is_empty() { helm.peek.NOT_FOUND } else { "Loading…" })
-        v.row("gone", ui.Box { w: .Fixed(vp.w), h: .Fixed(vp.h), align: .Center, justify: .Center }) { mut v => let _ = tag(mut v, "t", why, vp.w - 48.0, UI, ON_SCRIM_SOFT) }
+        v.row("gone", ui.Box { w: .Fixed(vp.w), h: .Fixed(vp.h), align: .Center, justify: .Center }) { mut v => let _ = tag(mut v, "t", helm.images.missing(s, o), vp.w - 48.0, UI, ON_SCRIM_SOFT) }
+        if o.among.is_empty() { return }
+        v.row("band", band_box(vp)) { mut v => line(mut v, "title", o.title, vp.w - 360.0, Type { lh: 17.0, ..UI_MEDIUM }, ON_SCRIM) }
+        lightbox_foot(mut v, vp) { mut v =>
+            turns(s, mut v, o)
+            scrim_icon(mut v, "close", .Close, "Close", .Images(.Close))
+        }
         return
     }
     let fit = helm.lightbox.fit(i.w.to_f32(), i.h.to_f32(), vp)
@@ -72,10 +79,10 @@ fn enlarged_image(s: helm.App, mut v: ui.View<helm.Msg>, o: helm.lightbox.Open, 
         }
         if z.on(e) is .Some(to) { .Send(.Images(.Zoom(to))) } else { .Pass }
     })
-    v.row("band", ui.Box { w: .Fixed(vp.w), h: .Fixed(helm.lightbox.BAND_H), align: .Center, gap: 10.0, pad: ui.Insets { left: TRAFFIC + 14.0, right: 16.0, top: 0.0, bottom: 0.0 } }) { mut v =>
+    v.row("band", band_box(vp)) { mut v =>
         v.col("words", ui.Box { w: .Fixed(vp.w - 360.0) }) { mut v =>
             line(mut v, "title", o.title, vp.w - 360.0, Type { lh: 17.0, ..UI_MEDIUM }, ON_SCRIM)
-            line(mut v, "hint", if marks.is_some() { helm.review.shot.HINT } else { helm.lightbox.HINT }, vp.w - 360.0, SMALL, ON_SCRIM_SOFT)
+            line(mut v, "hint", if !o.among.is_empty() && helm.images.commenting(s) { helm.lightbox.WRITING } else if marks.is_some() { helm.review.shot.HINT } else { helm.lightbox.HINT }, vp.w - 360.0, SMALL, ON_SCRIM_SOFT)
         }
         v.space()
         scrim_icon(mut v, "copy", .Copy, "Copy image", .Images(.Copy))
@@ -88,18 +95,47 @@ fn enlarged_image(s: helm.App, mut v: ui.View<helm.Msg>, o: helm.lightbox.Open, 
             }
         }
     }
-    v.row("foot", ui.Box { w: .Fixed(vp.w), h: .Fixed(vp.h), align: .End, justify: .Center, pad: ui.Insets { left: 0.0, right: 0.0, top: 0.0, bottom: 12.0 } }) { mut v =>
-        v.row("bar", ui.Box { w: .Hug, h: .Fixed(28.0), align: .Center, gap: 2.0, pad: ui.Insets.xy(2.0, 0.0), style: v.style(ui.Style { radius: 8.0, bg: .Some(ink(v, SCRIM_BAR)), blocks_input: true }) }) { mut v =>
-            scrim_icon(mut v, "out", .Dash, "Zoom out", .Images(.Out))
-            v.row("level", ui.Box { w: .Fixed(68.0), h: .Fill, align: .Center, justify: .Center }) { mut v =>
-                v.on_click(.Images(.Fit))
-                v.describe(0, "Zoom to fit")
-                let _ = tag(mut v, "t", "${o.level(fit)}%", 68.0, UI, ON_SCRIM_SOFT)
-            }
-            scrim_icon(mut v, "in", .Plus, "Zoom in", .Images(.In))
-            v.rect("rule", ui.Box { w: .Fixed(1.0), h: .Fixed(16.0), style: v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0xffffff, 0.14)) }) })
-            scrim_icon(mut v, "close", .Close, "Close", .Images(.Close))
+    lightbox_foot(mut v, vp) { mut v =>
+        if !o.among.is_empty() { turns(s, mut v, o) }
+        scrim_icon(mut v, "out", .Dash, "Zoom out", .Images(.Out))
+        v.row("level", ui.Box { w: .Fixed(68.0), h: .Fill, align: .Center, justify: .Center }) { mut v =>
+            v.on_click(.Images(.Fit))
+            v.describe(0, "Zoom to fit")
+            let _ = tag(mut v, "t", "${o.level(fit)}%", 68.0, UI, ON_SCRIM_SOFT)
         }
+        scrim_icon(mut v, "in", .Plus, "Zoom in", .Images(.In))
+        scrim_rule(mut v, "rule")
+        scrim_icon(mut v, "close", .Close, "Close", .Images(.Close))
+    }
+}
+
+fn band_box(vp: ui.Size) -> ui.Box { ui.Box { w: .Fixed(vp.w), h: .Fixed(helm.lightbox.BAND_H), align: .Center, gap: 10.0, pad: ui.Insets { left: TRAFFIC + 14.0, right: 16.0, top: 0.0, bottom: 0.0 } } }
+
+/// The bar under it.
+fn lightbox_foot(mut v: ui.View<helm.Msg>, vp: ui.Size, body: |mut ui.View<helm.Msg>| -> ()) {
+    v.row("foot", ui.Box { w: .Fixed(vp.w), h: .Fixed(vp.h), align: .End, justify: .Center, pad: ui.Insets { left: 0.0, right: 0.0, top: 0.0, bottom: 12.0 } }) { mut v =>
+        v.row("bar", ui.Box { w: .Hug, h: .Fixed(28.0), align: .Center, gap: 2.0, pad: ui.Insets.xy(2.0, 0.0), style: v.style(ui.Style { radius: 8.0, bg: .Some(ink(v, SCRIM_BAR)), blocks_input: true }) }) { mut v => body(mut v) }
+    }
+}
+
+fn scrim_rule(mut v: ui.View<helm.Msg>, key: str) { v.rect(key, ui.Box { w: .Fixed(1.0), h: .Fixed(16.0), style: v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0xffffff, 0.14)) }) }) }
+
+/// ‹ 2 of 6 ›
+fn turns(s: helm.App, mut v: ui.View<helm.Msg>, o: helm.lightbox.Open) {
+    let can = helm.images.can_go(s)
+    turn(mut v, "previous", "‹", "Previous image", -1, can && o.at > 0)
+    v.row("position", ui.Box { w: .Fixed(68.0), h: .Fill, align: .Center, justify: .Center }) { mut v => let _ = tag(mut v, "t", o.position(), 68.0, UI, ON_SCRIM_SOFT) }
+    turn(mut v, "next", "›", "Next image", 1, can && o.at + 1 < o.among.len())
+    scrim_rule(mut v, "turned")
+}
+
+/// One that goes nowhere is dim, and a press on it does nothing.
+fn turn(mut v: ui.View<helm.Msg>, key: str, sign: str, label: str, by: i64, on: bool) {
+    let hover_bg: Option<ui.Color> = if on { .Some(ui.Color.from_rgb(0xffffff, 0.1)) } else { .None }
+    v.row(key, ui.Box { w: .Fixed(28.0), h: .Fixed(28.0), align: .Center, justify: .Center, style: v.style(ui.Style { radius: 6.0, hover_bg }) }) { mut v =>
+        if on { v.on_click(.Images(.Go { by, window: v.vp() })) }
+        v.describe(0, label)
+        let _ = tag(mut v, "t", sign, 28.0, UI_MEDIUM, if on { ON_SCRIM } else { SCRIM_OFF })
     }
 }
 

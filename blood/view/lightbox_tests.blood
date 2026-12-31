@@ -1,0 +1,135 @@
+/// The arrow keys in the enlarged view, driven as a person would. No window or GPU behind it.
+namespace helm.view.lightbox_tests
+
+fn open(r: helm.view.rig.Rig) -> helm.lightbox.Open { r.app.a.images.open.clone() ?? helm.lightbox.Open { title: "", file: "closed" } }
+fn press(mut r: helm.view.rig.Rig, key: ui.KeyIn) { r.key(key, ui.Mods {}) }
+
+/// The page with a before and an after of one size, a square one, one that isn't there, another size, and the first again.
+fn page() -> helm.view.rig.Rig needs { std.sys.Fs, std.sys.Env } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    let r = helm.view.rig.open("shots")?
+    for (file, w, h) in [("feed", 1280u32, 720u32), ("feed-after", 1280, 720), ("page", 800, 800), ("shot", 1280, 800)] { r.load("sample/$file.svg", w, h) }
+    r
+}
+
+/// Presses the picture of the document that is `n`th among its pictures.
+fn enlarge(mut r: helm.view.rig.Rig, n: u64) {
+    let p = helm.images.places(r.app.a)[n]
+    helm.images.press(mut r.app.a, p.doc.clone(), p.block, p.src.clone(), p.name.clone() ?? "")
+    r.w.invalidate()
+    r.draw()
+}
+
+test "right and left go through the document's images in order, stop at the ends, and Escape closes on the last" {
+    provide { std.sys.Host } {
+        let r = page()?
+        enlarge(mut r, 0)
+        assert open(r).position() == "1 of 6" && open(r).title == "Before · dark · 1280×720"
+        press(mut r, .Left)
+        assert open(r).at == 0
+        press(mut r, .Right)
+        assert open(r).file == "sample/feed-after.svg" && open(r).title == "After · dark · 1280×720"
+        press(mut r, .Right)
+        assert open(r).title == "Pricing page · 800×800"
+        // One that isn't there is a stop of its own.
+        press(mut r, .Right)
+        assert open(r).title == "Retry log" && helm.images.missing(r.app.a, open(r)) == helm.peek.NOT_FOUND
+        press(mut r, .Right)
+        press(mut r, .Right)
+        // The first picture again is the sixth.
+        assert open(r).position() == "6 of 6" && open(r).file == "sample/feed.svg" && open(r).title == "Before · dark, again · 1280×720"
+        press(mut r, .Right)
+        assert open(r).at == 5
+        let last = helm.images.places(r.app.a)[5]
+        press(mut r, .Escape)
+        assert r.app.a.images.open.is_none()
+        // The document shows that one: it was far below.
+        let doc = helm.view.drawn_as(r.w, last.doc) ?? ui.Id.none()
+        let pane = helm.view.drawn_as(r.w, helm.view.pane_key(.Artifact)) ?? ui.Id.none()
+        let (at, box_) = (r.w.rect_of(doc.index(last.block)) ?? ui.Rect.zero(), r.w.rect_of(pane) ?? ui.Rect.zero())
+        assert at.h > 0.0 && r.w.scroll_of(pane) > 0.0 && at.bottom() > box_.y && at.y < box_.bottom()
+    }
+}
+
+test "zoom and place stay between images of the same proportions, and another starts fitted" {
+    provide { std.sys.Host } {
+        let r = page()?
+        enlarge(mut r, 0)
+        helm.update(mut r.app.a, .Images(.Zoom(helm.diagram.Zoom { scale: 3.0, x: 120.0, y: -40.0 })), 0)
+        press(mut r, .Right)
+        let z = open(r).zoom
+        assert (z.scale, z.x, z.y) == (3.0, 120.0, -40.0)
+        press(mut r, .Left)
+        assert open(r).zoom.scale == 3.0
+        press(mut r, .Right)
+        press(mut r, .Right)
+        assert !open(r).zoom.zoomed()
+    }
+}
+
+test "twice the pixels in the same proportions keeps the same place" {
+    let o = helm.lightbox.Open { title: "", file: "a", zoom: helm.diagram.Zoom { scale: 2.0, x: 100.0, y: 50.0 } }
+    o.join([helm.lightbox.Place { file: "a" }, helm.lightbox.Place { file: "b" }], 0)
+    o.fits(400, 300)
+    assert o.go(1, ui.Size { w: 1440.0, h: 900.0 })
+    o.fits(800, 600)
+    // Both are smaller than the window, so the second is drawn twice as large.
+    let k = 800.0 * helm.lightbox.fit(800.0, 600.0, o.stage(ui.Size { w: 1440.0, h: 900.0 })) / 400.0
+    assert o.zoom.scale == 2.0 && (o.zoom.x - 100.0 * k).abs() < 0.01 && (o.zoom.y - 50.0 * k).abs() < 0.01
+    assert helm.lightbox.alike(1280, 800, 1279, 799) && helm.lightbox.alike(2560, 1600, 1280, 800) && !helm.lightbox.alike(1280, 720, 1280, 800)
+}
+
+test "a picture that comes later keeps the zoom only when its proportions are the same" {
+    provide { std.sys.Host } {
+        let r = helm.view.rig.open("shots")?
+        r.load("sample/feed.svg", 1280, 720)
+        enlarge(mut r, 0)
+        assert helm.images.wanted(r.app.a).contains("sample/feed-after.svg")
+        helm.update(mut r.app.a, .Images(.Zoom(helm.diagram.Zoom { scale: 3.0 })), 0)
+        press(mut r, .Right)
+        assert open(r).title == "After · dark" && helm.images.missing(r.app.a, open(r)) == "Loading…"
+        r.load("sample/feed-after.svg", 1280, 720)
+        assert open(r).title == "After · dark · 1280×720" && open(r).zoom.scale == 3.0
+        press(mut r, .Right)
+        r.load("sample/page.svg", 800, 800)
+        assert !open(r).zoom.zoomed()
+    }
+}
+
+test "a document's only image has no arrows and no count" {
+    provide { std.sys.Host } {
+        let r = helm.view.rig.open("images-loading")?
+        helm.change(mut r.app.a.artifacts.panel) { mut p => p.images.files.insert("helm://artifact/board/feed-before", "sample/feed.svg") }
+        r.load("sample/feed.svg", 1280, 720)
+        let one = helm.images.places(r.app.a)[0].clone()
+        let o = helm.lightbox.Open { title: "a", file: "sample/feed.svg" }
+        o.join([one], 0)
+        helm.update(mut r.app.a, .Images(.Enlarge(o)), 0)
+        r.w.invalidate()
+        r.draw()
+        press(mut r, .Right)
+        assert open(r).among.is_empty() && open(r).title == "a" && r.at("position").w == 0.0
+        press(mut r, .Escape)
+        assert r.app.a.images.open.is_none()
+    }
+}
+
+test "the arrows stay in a comment being written on a screenshot, and go on once it is dropped" {
+    provide { std.sys.Host } {
+        let r = helm.view.rig.open("review-shots")?
+        r.load("sample/shot.svg", 1280, 800)
+        r.load("sample/feed.svg", 1280, 720)
+        let at = r.at("shot")
+        r.click(at.x + 20.0, at.y + 20.0)
+        // The side that never was isn't one of them.
+        let n = open(r).among.len()
+        assert n > 1 && open(r).at == 0 && open(r).among.all({ p => p.src != helm.review.gallery.NONE })
+        r.click(300.0, 400.0)
+        r.send(.Commit { text: "Tighter" })
+        press(mut r, .Left)
+        press(mut r, .Right)
+        assert open(r).at == 0 && r.review().composer is .Some(c) && c.text == "Tighter"
+        press(mut r, .Escape)
+        press(mut r, .Right)
+        assert open(r).at == 1 && open(r).shot is .Some(s) && s.src == "after/checkout-dark.png"
+    }
+}

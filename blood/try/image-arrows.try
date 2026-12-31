@@ -1,0 +1,29 @@
+# ← and → go through a document's images while one is enlarged; Escape closes on the one seen last (helm-143).
+start scene=artifact-shots size=1180x760
+click "Before · dark"
+expect "1 of 6"
+expect "Before · dark · 1280×720"
+key left
+expect "1 of 6"
+key cmd+=
+key cmd+=
+key right
+expect "2 of 6"
+expect "After · dark · 1280×720"
+expect "177%"
+key right
+expect "3 of 6"
+key right
+expect "4 of 6"
+expect "Image not found"
+key right
+expect "5 of 6"
+click button "Next image"
+expect "6 of 6"
+key right
+expect "6 of 6"
+key left
+expect "5 of 6"
+key escape
+expect no "5 of 6"
+expect "Checkout"
