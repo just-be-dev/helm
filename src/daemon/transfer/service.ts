@@ -58,8 +58,8 @@ const SERVE_ASKER_MS = 60 * 60_000;
 const DRIVE_FRESH_MS = 30_000;
 /** Delays between fetch attempts of a Drive file. */
 const DRIVE_RETRY_MS = [500, 2_000];
-/** An artifact version file never changes once published (`artifacts/<id>/v<n>.<ext>`). */
-const IMMUTABLE_DRIVE_PATH = /^artifacts\/[^/]+\/v\d+\.[a-z0-9]+$/;
+/** Artifact files that never change: a version (`artifacts/<id>/v<n>.<ext>`), an image copy (`…/images/<hash>.<ext>`). */
+const IMMUTABLE_DRIVE_PATH = /^artifacts\/[^/]+\/(?:v\d+|images\/[0-9a-f]{16})\.[a-z0-9]+$/;
 /** Content hashes as the sidecar gives them (hex): safe as a directory name. */
 const HASH = /^[0-9a-f]{16,128}$/;
 

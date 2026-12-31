@@ -37,6 +37,9 @@ export const ARTIFACT_LIMITS = {
 	/** UTF-8 bytes of a text kind's body. */
 	maxTextBytes: 2 * 1024 * 1024,
 	maxImageBytes: 10 * 1024 * 1024,
+	/** Local images a markdown version keeps a copy of, and their bytes in all (each at most `maxImageBytes`). */
+	maxDocumentImages: 100,
+	maxDocumentImageBytes: 50 * 1024 * 1024,
 	/** Default bytes of a video version; config `artifacts.maxVideoBytes` changes it. */
 	maxVideoBytes: 500 * 1024 * 1024,
 	/** A video's poster image and scene manifest files. */
@@ -298,6 +301,12 @@ export const ArtifactVersion = MutableStruct({
 	decisionsNeedYou: Schema.optionalKey(Schema.Boolean),
 	/** Markdown versions: the base of the document's relative links. Absent before helmd recorded one. */
 	linkBase: Schema.optionalKey(ArtifactLinkBase),
+	/**
+	 * Markdown versions: the copies of the local images the document embeds, as normalised relative
+	 * path → file name in the artifact's `images/` directory (`<content hash>.<ext>`). Links resolve
+	 * to these before `linkBase`.
+	 */
+	images: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
 	/** Video versions: probe facts, poster and scenes. */
 	video: Schema.optionalKey(ArtifactVideoInfo),
 }).annotate({ identifier: "ArtifactVersion" });

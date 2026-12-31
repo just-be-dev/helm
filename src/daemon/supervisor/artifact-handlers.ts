@@ -14,6 +14,7 @@ import {
 	type Artifact,
 	type ArtifactComment,
 	type ArtifactCommentTarget,
+	type ArtifactLinkBase,
 	type ArtifactVersion,
 	artifactLink,
 	isArtifactId,
@@ -51,8 +52,10 @@ import {
 } from "../../store/artifact-decisions.ts";
 import {
 	addOutput,
+	artifactImagesDir,
 	artifactPreviewPaths,
 	artifactVersionPath,
+	isDocumentImageName,
 	legacyReports,
 	listArtifacts,
 	publishArtifact,
@@ -67,11 +70,13 @@ import {
 import { storeImages } from "../../store/attachments.ts";
 import type { DaemonContext } from "../context.ts";
 import { imageProblem } from "../image-check.ts";
+import { actsHere } from "../lease/gate.ts";
 import type { HandlerContext } from "../registry.ts";
 import { applyChanges } from "../review/plugin.ts";
 import { sendReviewComments, sendReviewFollowUp, sendReviewQuestion } from "../review/service.ts";
 import { remoteDrive, type RemoteDrive } from "../transfer/gate.ts";
-import { driveLinkPath, linkBaseFor, rebaseOnDrive, resolveArtifactLink } from "./artifact-links.ts";
+import { collectImages, ImageKeeper } from "./artifact-images.ts";
+import { documentImageKey, driveLinkPath, linkBaseFor, rebaseOnDrive, resolveArtifactLink } from "./artifact-links.ts";
 import { syncDecisionItem } from "./decision-digest.ts";
 import type { Digests } from "./digests.ts";
 import type { SupervisorHandlers } from "./handlers.ts";
@@ -289,6 +294,10 @@ export function registerArtifactHandlers(
 			const problem = await imageProblem(bytes);
 			if (problem) throw invalidParams(`the app cannot show this image: ${problem}. Nothing was published`);
 		}
+		const linkBase = linkBaseFor(thread, source);
+		const text = typeof params.body === "string" ? params.body : bytes && Buffer.from(bytes).toString("utf8");
+		const images = params.kind === "markdown" && text ? await collectImages(text, linkBase) : undefined;
+		if (images) warnings.push(...images.problems);
 		let published: ReturnType<typeof publishArtifact>;
 		try {
 			published = publishArtifact(cp, {
@@ -301,7 +310,8 @@ export function registerArtifactHandlers(
 				...(bytes ? { bytes } : {}),
 				...(params.note !== undefined ? { note: params.note } : {}),
 				...(params.decisionsNeedYou === false ? { decisionsNeedYou: false } : {}),
-				linkBase: linkBaseFor(thread, source),
+				linkBase,
+				...(images ? { images } : {}),
 				...(video ? { video: video.input } : {}),
 			});
 		} finally {
@@ -332,6 +342,28 @@ export function registerArtifactHandlers(
 		for (const a of artifacts) for (const v of a.versions) wantPreview(agent.id, a, v);
 		const cp = store.agentPaths(agent.id);
 		return { artifacts: artifacts.map((a) => withPreviews(cp, a, previews !== undefined)) };
+	});
+
+	/** The base a version's links start from; undefined when it recorded none and its thread is gone. */
+	const baseOf = (agentId: string, version: ArtifactVersion): ArtifactLinkBase | undefined => {
+		// Published before helmd recorded a base: the publishing thread's cwd and worktree.
+		const thread = version.linkBase ? undefined : store.getThread(version.threadId);
+		const base = version.linkBase ?? (thread && linkBaseFor(thread));
+		if (!base || remoteOf(agentId) || existsSync(base.root)) return base;
+		// An agent that moved here: a base inside its Drive is now in this machine's copy.
+		return rebaseOnDrive(base, agentId, store.agentPaths(agentId).drive) ?? base;
+	};
+
+	/** Copies the images of documents published before helmd kept them, while they still exist. */
+	const keeper = new ImageKeeper({
+		paths: (agentId) => store.agentPaths(agentId),
+		actsHere: (agentId) => actsHere(ctx, agentId),
+		baseOf,
+		log: ctx.log,
+	});
+	const offStarted = ctx.onEvent((event) => {
+		if (event.type !== "daemon.started") return;
+		for (const agent of store.listAgents({ includeArchived: true })) keeper.want(agent.id);
 	});
 
 	/** Remote Drive reads (`transfer.fetch`) when `agentId`'s Drive lives on another machine. */
@@ -384,7 +416,10 @@ export function registerArtifactHandlers(
 			// Not synced here yet: the holder's copy (a local cached path, so the app reads it as ever).
 			path = await drive.fetch(agent.id, `artifacts/${artifact.id}/${version.file}`);
 			if (isArtifactTextKind(version.kind)) text = readFileSync(path, "utf8");
-		} else wantPreview(agent.id, artifact, version);
+		} else {
+			wantPreview(agent.id, artifact, version);
+			keeper.want(agent.id, artifact.id);
+		}
 		return {
 			artifact: withPreviews(cp, artifact, previews !== undefined),
 			version: withPreview(cp, artifact, version, previews !== undefined),
@@ -393,19 +428,42 @@ export function registerArtifactHandlers(
 		};
 	});
 
+	/** The version's own copy of the image `href` names (the holder's, when the agent runs elsewhere). */
+	const keptImage = async (
+		agentId: string,
+		id: string,
+		version: ArtifactVersion,
+		href: string,
+		drive: RemoteDrive | undefined,
+	): Promise<string | undefined> => {
+		const key = documentImageKey(href);
+		const name = version.images && Object.hasOwn(version.images, key) ? version.images[key] : undefined;
+		if (!name || !isDocumentImageName(name)) return undefined;
+		const dir = artifactImagesDir(store.agentPaths(agentId), id);
+		try {
+			return resolveArtifactLink({ dir, root: dir, from: "file" }, name).path;
+		} catch (error) {
+			if (!(error instanceof HelmError) || error.code !== ErrorCode.NotFound) throw error;
+		}
+		if (!drive) return undefined;
+		try {
+			return await drive.fetch(agentId, `artifacts/${id}/images/${name}`);
+		} catch (error) {
+			if (error instanceof HelmError && error.code === ErrorCode.NotFound) return undefined;
+			throw error;
+		}
+	};
+
 	reg.register("artifact.resolveLink", async (params, h) => {
 		const agent = readable(h, params.agentId);
 		if (!isArtifactId(params.id)) throw invalidParams("id is not an artifact id");
 		if (typeof params.href !== "string") throw invalidParams("href must be a string");
 		const { version } = await findVersion(agent.id, params.id, params.version);
-		let base = version.linkBase;
-		if (!base) {
-			// Published before helmd recorded a base: the publishing thread's cwd and worktree.
-			const thread = store.getThread(version.threadId);
-			if (!thread) throw notFound(`thread ${version.threadId}, which published version ${version.version},`);
-			base = linkBaseFor(thread);
-		}
 		const drive = remoteOf(agent.id);
+		const kept = await keptImage(agent.id, params.id, version, params.href, drive);
+		if (kept) return { path: kept, kind: "file" as const };
+		const base = baseOf(agent.id, version);
+		if (!base) throw notFound(`thread ${version.threadId}, which published version ${version.version},`);
 		const localDrive = store.agentPaths(agent.id).drive;
 		// The agent runs elsewhere, so the base names the holder's paths. Inside its Drive: this
 		// machine's copy, else the holder's file (`transfer.fetch`). Anything else (a worktree) only
@@ -767,7 +825,11 @@ export function registerArtifactHandlers(
 		return { files: withFileState(files) };
 	});
 
-	return () => previews?.dispose();
+	return () => {
+		offStarted();
+		keeper.dispose();
+		previews?.dispose();
+	};
 }
 
 /** thread.report wrote a report: index it as the thread's output. */

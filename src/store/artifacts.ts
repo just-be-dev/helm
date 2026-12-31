@@ -2,13 +2,15 @@
  * Published artifacts and the output-file index of an agent (docs/DESIGN.md "Artifacts").
  *
  * - `drive/artifacts/<id>/artifact.json` is the `Artifact` (rewritten on each version), next to
- *   the immutable version files `v<n>.<ext>`.
+ *   the immutable version files `v<n>.<ext>` and `images/<content hash>.<ext>`, the copies of the
+ *   local images its markdown versions embed.
  * - `outputs.json` (in the agent's directory) lists the files the agent's threads produced,
  *   newest last.
  *
  * helmd is the only writer. Functions take the agent's paths so tests need no daemon.
  */
 
+import { createHash } from "node:crypto";
 import {
 	closeSync,
 	copyFileSync,
@@ -63,8 +65,18 @@ export interface PublishInput {
 	decisionsNeedYou?: boolean;
 	/** Markdown: where the document's relative links point (kept on the version). */
 	linkBase?: ArtifactLinkBase;
+	/** Markdown: the local images the document embeds, to keep with it. */
+	images?: DocumentImages;
 	/** Videos: the mp4 to copy (never read into memory) and what helmd found about it. */
 	video?: VideoInput;
+}
+
+/** Images to store with a markdown version (`src/daemon/supervisor/artifact-images.ts` reads them). */
+export interface DocumentImages {
+	/** The version's `images`: normalised relative path → file name. */
+	refs: Record<string, string>;
+	/** File name → bytes. */
+	files: Map<string, Uint8Array>;
 }
 
 export interface VideoInput {
@@ -98,6 +110,41 @@ const TEXT_MIME: Readonly<Record<ArtifactTextKind, string>> = {
 
 export function artifactDir(cp: AgentPaths, id: string): string {
 	return join(cp.artifacts, id);
+}
+
+/** Where an artifact keeps the images its documents embed. */
+export function artifactImagesDir(cp: AgentPaths, id: string): string {
+	return join(artifactDir(cp, id), "images");
+}
+
+/** A stored image's file name: by content, so versions that show the same picture share one file. */
+export function documentImageName(bytes: Uint8Array, ext: string): string {
+	return `${createHash("sha256").update(bytes).digest("hex").slice(0, 16)}.${ext}`;
+}
+
+/** A file name `documentImageName` gives (artifact.json may come from another machine). */
+export function isDocumentImageName(name: string): boolean {
+	return /^[0-9a-f]{16}\.(?:png|jpg|gif|webp|svg)$/.test(name);
+}
+
+function storeImageFiles(cp: AgentPaths, id: string, images: DocumentImages): void {
+	for (const [name, bytes] of images.files) {
+		const path = join(artifactImagesDir(cp, id), name);
+		if (statSync(path, { throwIfNoEntry: false })?.size !== bytes.length) writeFileAtomic(path, bytes);
+	}
+}
+
+/**
+ * Add image copies to a version already published. Reads artifact.json again and writes it in one
+ * go, so a publish meanwhile is kept; images the version already has stay as they are.
+ */
+export function addDocumentImages(cp: AgentPaths, id: string, version: number, images: DocumentImages): void {
+	const artifact = readArtifact(cp, id);
+	const v = artifact?.versions.find((x) => x.version === version);
+	if (!artifact || !v || Object.keys(images.refs).length === 0) return;
+	storeImageFiles(cp, id, images);
+	v.images = { ...images.refs, ...v.images };
+	writeJsonAtomic(artifactJson(cp, id), artifact);
 }
 
 function artifactJson(cp: AgentPaths, id: string): string {
@@ -291,6 +338,9 @@ export function publishArtifact(cp: AgentPaths, input: PublishInput, now = new D
 		...(decisions.length > 0 ? { decisions } : {}),
 		...(decisions.length > 0 && input.decisionsNeedYou === false ? { decisionsNeedYou: false } : {}),
 		...(input.kind === "markdown" && input.linkBase ? { linkBase: input.linkBase } : {}),
+		...(input.kind === "markdown" && input.images && Object.keys(input.images.refs).length > 0
+			? { images: input.images.refs }
+			: {}),
 	};
 	if (video) {
 		if (video.poster) video.info.poster = `v${number}.poster.${video.poster.ext}`;
@@ -309,7 +359,8 @@ export function publishArtifact(cp: AgentPaths, input: PublishInput, now = new D
 		versions: [...(existing?.versions ?? []), version],
 	};
 	const path = join(artifactDir(cp, id), version.file);
-	// The version file first: artifact.json never names a file that is not there.
+	// The files first: artifact.json never names a file that is not there.
+	if (version.images && input.images) storeImageFiles(cp, id, input.images);
 	if (video) {
 		const dir = artifactDir(cp, id);
 		copyAtomic(video.source, path);

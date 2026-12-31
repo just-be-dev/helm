@@ -11686,6 +11686,12 @@
 				"linkBase": {
 					"$ref": "#/$defs/ArtifactLinkBase"
 				},
+				"images": {
+					"type": "object",
+					"additionalProperties": {
+						"type": "string"
+					}
+				},
 				"video": {
 					"$ref": "#/$defs/ArtifactVideoInfo"
 				}

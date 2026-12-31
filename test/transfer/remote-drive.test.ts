@@ -7,7 +7,7 @@
  */
 
 import assert from "node:assert/strict";
-import { mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, afterEach, describe, it } from "node:test";
 import type { DaemonPlugin } from "../../src/daemon/context.ts";
@@ -111,6 +111,17 @@ describe("remote Drive files", () => {
 		assert.equal(link.kind, "file");
 		assert.ok(link.path.startsWith(join(b.home, "cache", "remote")));
 		assert.deepEqual(readFileSync(link.path), image);
+
+		// A document written outside the Drive: its images come from the copies in alpha's Drive.
+		const outside = join(a.home, "wt");
+		mkdirSync(outside);
+		writeFileSync(join(outside, "b.png"), image);
+		writeFileSync(join(outside, "doc.md"), "![b](b.png)");
+		await agent.request("artifact.publish", { title: "Doc", kind: "markdown", path: join(outside, "doc.md") });
+		rmSync(outside, { recursive: true });
+		const kept = await B.client.request("artifact.resolveLink", { agentId: "ops", id: "doc", href: "b.png" }, SLOW);
+		assert.ok(kept.path.startsWith(join(b.home, "cache", "remote")), kept.path);
+		assert.deepEqual(readFileSync(kept.path), image);
 
 		// transfer.fetch itself; a second view of a version file does not ask again.
 		const direct = await B.client.request(
