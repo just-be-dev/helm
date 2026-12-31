@@ -204,7 +204,7 @@ export async function registerMcpElicit(
 		pi.on("session_start", (_event, ctx) => {
 			ctx.ui.notify(`Helm: MCP elicitations (approvals) will not reach needs-you: ${text}`, "warning");
 		});
-	// SAFETY: Pi's createMcpExtension takes `{ createTransport }` with this factory signature (Pi 1.8–1.10).
+	// SAFETY: Pi's createMcpExtension takes `{ createTransport }` with this factory signature (Pi 1.8–1.12).
 	const create = ("createMcpExtension" in deps
 		? deps.createMcpExtension
 		: (piAgent as Partial<typeof piAgent>).createMcpExtension) as unknown as CreateMcpExtension | undefined;
