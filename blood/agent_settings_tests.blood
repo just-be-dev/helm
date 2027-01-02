@@ -53,9 +53,9 @@ test "the profile is a pick among several" {
     let s = page()?
     let p = helm.profiles.Profiles {}
     p.apply(helm.protocol.ProfileListResult { profiles: [helm.protocol.ProfileInfo { id: "main", name: "Main" }] })
-    assert helm.agent_settings.profile_options(p, 0).is_empty()
+    assert helm.agent_settings.profile_options(p).is_empty()
     p.apply(helm.protocol.ProfileListResult { profiles: [helm.protocol.ProfileInfo { id: "main", name: "Main" }, helm.protocol.ProfileInfo { id: "work", name: "Work" }] })
-    assert helm.agent_settings.profile_options(p, 0)[1] == ("Work", "no login", "work")
+    assert helm.agent_settings.profile_options(p)[1] == ("Work", "no login", "work")
     // Why it failed is said here, where it was picked.
     let change = s.pick_profile("work")
     s.changed(change, .Some(helm.request.Failure { code: 1, message: "no profile work" }))

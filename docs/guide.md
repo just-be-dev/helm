@@ -1862,7 +1862,7 @@ Real projects have bigger prompts and longer thread runs. Token counts from the 
     credits)". `helm doctor` prints it too.
   - **Per day:** Anthropic only gives a running total for the month, so Helm records when it grows,
     in `~/.helm/extra-usage.json`, on this machine only. Nothing is known from before the first
-    read. Growth while Helm was not reading (helmd stopped, the login expired) is shown as an
+    read. Growth while Helm was not reading (helmd stopped, the login not used) is shown as an
     amount between two times, not put on a day.
   - **Estimate by agent:** Anthropic does not say which calls used credits. Helm splits the growth
     by the API-equivalent cost of the calls on that login in the same hours. Growth with no such
@@ -1871,9 +1871,13 @@ Real projects have bigger prompts and longer thread runs. Token counts from the 
     and when extra usage starts rising (again only after six hours without growth). With extra
     usage off, it says calls will likely be refused, not charged.
   - helmd reads the limits every 10 minutes while Helm makes calls on a login, hourly while its
-    extra usage is on, and otherwise only when a view asks. It never refreshes a login, so nothing
-    is recorded while one is expired.
-  - It asks the service at most every 5 minutes per account, however many views are open. When Claude
+    extra usage is on, and otherwise when a view asks. When a login's short-lived access token is past
+    its time, helmd has Pi renew it first. If that fails, the usage card keeps the last numbers with
+    their age and why ("as of 3h ago · could not reach Claude, next try in 8 min"). A limit that has
+    reset since shows "–" instead of its old percentage. "Login expired, sign in again" means that
+    Claude or ChatGPT refused the login.
+  - It asks the service at most every 5 minutes for an account in use or one you look at (opening the
+    usage card or Costs), and once an hour for an idle one, however many views are open. When Claude
     or ChatGPT limits how often it can check, the last numbers stay with their age ("as of 12 min
     ago · Claude is limiting how often we can check, next try in 8 min"), and helmd waits, longer
     each time, also across a restart. `helmd.log` has the details.

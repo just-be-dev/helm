@@ -10064,6 +10064,9 @@
 			"properties": {
 				"refresh": {
 					"type": "boolean"
+				},
+				"look": {
+					"type": "boolean"
 				}
 			},
 			"additionalProperties": true
@@ -10159,6 +10162,16 @@
 				},
 				"waiting": {
 					"$ref": "#/$defs/LimitsWaiting"
+				},
+				"access": {
+					"type": "string",
+					"enum": [
+						"lapsed",
+						"refused"
+					]
+				},
+				"idle": {
+					"type": "boolean"
 				}
 			},
 			"required": [

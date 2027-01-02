@@ -29,6 +29,8 @@ export const ENV = {
 	cacheRetention: "PI_CACHE_RETENTION",
 	/** "1" in the Orchestrator that helmd hosts for the Helm app (helmd restarts it; it does not `/reload` itself). */
 	dispatchHosted: "HELM_DISPATCH_HOSTED",
+	/** The provider whose login the Pi that helmd starts for it renews (`src/extension/renew-login`). */
+	renewProvider: "HELM_RENEW_PROVIDER",
 	/** What opens the Claude sign-in page (`src/extension/claude-login`). Default the system's; "" opens nothing. */
 	loginOpener: "HELM_LOGIN_OPENER",
 } as const;

@@ -199,7 +199,7 @@ export async function costsCommand(
 			if (opts.profile) params.profileId = (await resolveProfile(client, opts.profile)).id;
 			const summary = await client.request("usage.summary", params);
 			// An older helmd has no usage.limits; the costs still print.
-			const limits = await client.request("usage.limits", {}).catch(() => undefined);
+			const limits = await client.request("usage.limits", { look: true }).catch(() => undefined);
 			// One profile's costs: that profile's logins only.
 			const id = params.profileId;
 			if (limits && id !== undefined) limits.logins = limits.logins.filter((l) => l.profileId === id);

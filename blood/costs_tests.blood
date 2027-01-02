@@ -189,7 +189,7 @@ test "the limits card, with a passed reset and one profile picked" {
     // The week started over since helmd read it.
     assert card[0].windows[1].detail == "started over, not checked since" && card[0].windows[1].left == "–"
     assert card[0].extra == .Some("extra usage: on, amount unknown")
-    assert card[1].note == .Some("login token expired; Pi refreshes it on the next call that uses it")
+    assert card[1].note == .Some("No numbers yet: they come when the login is next used")
     assert card[2].note == .Some("No numbers yet: unknown error")
     let warp = helm.costs.limits_card(limits, .Some("warp"), now)
     assert warp.len() == 1 && warp[0].whence.starts_with("profile warp")

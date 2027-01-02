@@ -312,7 +312,7 @@ export function byDay(rises: readonly Rise[]): Pick<ExtraUsageHistory, "days" | 
 }
 
 /** Whether a ledger row is a call on this subscription login. */
-function onLogin(row: OwnedRow, login: LoginId, lookup: SummaryLookup): boolean {
+export function onLogin(row: OwnedRow, login: LoginId, lookup: SummaryLookup): boolean {
 	return (
 		row.billing === "subscription" &&
 		providerOf(row.model) === login.provider &&
@@ -387,7 +387,7 @@ export class ExtraUsageSampler {
 	private readonly o: SamplerOptions;
 	/** Calls the ledger had on a login at its last read. */
 	private readonly callsAtRead = new Map<string, number>();
-	private readonly attempts = new Map<string, number>();
+	private readonly reads = new Map<string, number>();
 	private running = false;
 
 	constructor(options: SamplerOptions) {
@@ -404,13 +404,13 @@ export class ExtraUsageSampler {
 	onRead(l: SubscriptionLimits): void {
 		if (l.service !== "claude") return;
 		this.callsAtRead.set(loginKey(l), this.calls(l));
-		this.attempts.set(loginKey(l), Date.parse(l.fetchedAt));
+		this.reads.set(loginKey(l), Date.parse(l.fetchedAt));
 	}
 
 	private due(login: SubscriptionLogin, now: number): boolean {
 		if (login.service !== "claude" || (login.expires !== undefined && login.expires <= now)) return false;
 		const key = loginKey(login);
-		const last = this.attempts.get(key);
+		const last = this.reads.get(key);
 		if (last === undefined) return true; // the first look since helmd started
 		if (now - last < ACTIVE_SAMPLE_MS - EARLY_MS) return false;
 		if (this.calls(login) !== this.callsAtRead.get(key)) return true;
@@ -426,7 +426,7 @@ export class ExtraUsageSampler {
 			const now = this.o.now();
 			for (const login of this.o.logins()) {
 				if (!this.due(login, now)) continue;
-				this.attempts.set(loginKey(login), now);
+				// The gate (`gate.ts`) decides whether it is asked about: an attempt is one that came back (`onRead`).
 				await this.o.read(login);
 			}
 		} finally {

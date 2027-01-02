@@ -61,9 +61,9 @@ test "a passed reset starts the window over" {
     assert q.used == 0.0 && q.elapsed == .Some(0.0) && q.reset == .Some(NOW + WEEK)
     // More than a whole window ago: rolled by whole weeks.
     assert helm.allowance.pace(weekly(50.0, -(WEEK + 2 * DAY)), NOW).reset == .Some(NOW + 5 * DAY)
-    // Without a known window length there is nothing to roll by.
+    // Without a known window length there is nothing to roll by, but the old use is over too.
     let odd = helm.allowance.pace(window("monthly", "monthly", 50.0, .Some(-DAY)), NOW)
-    assert odd.used == 50.0 && odd.elapsed is .None
+    assert odd.used == 0.0 && odd.started_over && odd.elapsed is .None
     assert helm.allowance.window_span("five_hour_gpt_6") == .Some(5 * HOUR)
 }
 
@@ -166,6 +166,11 @@ test "old numbers stay and say how old they are" {
     assert glance([l.clone()]).sections[0].note is .None
     let slept = helm.protocol.SubscriptionLimits { fetched_at: helm.time.format_iso_ms(NOW - 2 * HOUR), ..l.clone() }
     assert helm.allowance.age_text(slept, NOW) == .Some("as of 2h ago")
+    // A login not in use is read once an hour: 40 minutes is not old for it, 2 hours is.
+    let rested = helm.protocol.SubscriptionLimits { fetched_at: helm.time.format_iso_ms(NOW - 40 * 60_000), ..l.clone() }
+    assert helm.allowance.age_text(rested, NOW) == .Some("as of 40 min ago")
+    assert helm.allowance.age_text(helm.protocol.SubscriptionLimits { idle: true, ..rested.clone() }, NOW) is .None
+    assert helm.allowance.age_text(helm.protocol.SubscriptionLimits { idle: true, ..slept.clone() }, NOW) is .Some(_)
     // Unused days ago may be used by now; low stays low.
     let unused = login("main", [weekly(38.0, DAY + 4 * HOUR)])
     assert glance([unused.clone()]).level is .Unused
@@ -178,6 +183,22 @@ test "a window that started over claims no use" {
     assert g.short == "Started over, not checked since" && g.level is .Normal
     let row = g.sections[0].rows[0]
     assert row.percent == "–" && row.reset == .Some("started over, not checked since") && row.pace is .None
+}
+
+test "a login whose token is past its time keeps its numbers, with their age" {
+    let l = helm.protocol.SubscriptionLimits {
+        access: .Some("lapsed"), fetched_at: helm.time.format_iso_ms(NOW - 3 * HOUR)
+        ..login("main", [five_hour(97.0, -HOUR), weekly(38.0, 2 * DAY), window("monthly", "monthly", 96.0, .Some(-HOUR))])
+    }
+    let g = glance([l.clone()])
+    assert g.line == "38% used · resets Sat" && g.level is .Normal
+    let card = g.sections[0]
+    assert card.note == .Some("as of 3h ago · updates when the login is next used")
+    assert card.rows[1].percent == "38%"
+    // Windows that are over claim nothing, also one of unknown length.
+    for i in [0u64, 2] { assert card.rows[i].percent == "–" && card.rows[i].used == 0.0 && card.rows[i].level is .Normal }
+    l.profile_id = "warp"
+    assert glance([l]).others is .None
 }
 
 test "no numbers yet says why in plain words" {
@@ -221,7 +242,9 @@ test "without Main's limits there is no bar, and the card says why" {
     assert glance([odd]).line == "No Claude login"
     let error = helm.protocol.SubscriptionLimits { profile_id: "main", status: "error", error: .Some("HTTP 500") }
     for (l, line, why) in [
-        (known(failed("main", "expired", .None)), "Claude limits unavailable", "Login expired, sign in again")
+        (known(helm.protocol.SubscriptionLimits { access: .Some("refused"), ..failed("main", "expired", .None) }), "Claude limits unavailable", "Login expired, sign in again")
+        // From an older helmd, which also says it of a token merely past its time.
+        (known(failed("main", "expired", .None)), "Claude limits unavailable", "No numbers yet: they come when the login is next used")
         (known(error), "Claude limits unavailable", "No numbers yet: HTTP 500")
         (known(login("main", [])), "Claude limits unavailable", "No active limit windows")
         (helm.allowance.Limits {}, "Reading limits…", "Reading limits…")
@@ -234,8 +257,8 @@ test "without Main's limits there is no bar, and the card says why" {
     }
 }
 
-test "an expired login is one note next to a working profile" {
-    let s = glance([failed("personal", "expired", .None), login("main", [weekly(25.0, 5 * DAY + 6 * HOUR)])]).sections
+test "a refused login is one note next to a working profile" {
+    let s = glance([helm.protocol.SubscriptionLimits { access: .Some("refused"), ..failed("personal", "expired", .None) }, login("main", [weekly(25.0, 5 * DAY + 6 * HOUR)])]).sections
     assert s.len() == 2
     assert s[0].title == "main · Claude" && s[0].rows.len() == 1 && s[0].rows[0].reset == .Some("resets Tue 2:00 PM · 5d 6h")
     assert s[1].title == "personal · Claude" && s[1].rows.is_empty() && s[1].note == .Some("Login expired, sign in again")

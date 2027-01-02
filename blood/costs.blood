@@ -447,7 +447,7 @@ pub struct Login {
     pub whence: str
     /// Palette slot, shared with the footer's bar; none while there is a single subscription.
     pub hue: Option<u64>
-    /// Why there are no windows, that the token expired, or how old the numbers are.
+    /// Why there are no windows, or how old the numbers are.
     pub note: Option<str> = .None
     pub windows: Vec<Window> = []
     /// "extra usage: $12.50 of $50.00 this month"
@@ -476,8 +476,7 @@ pub fn limits_card(logins: Vec<helm.protocol.SubscriptionLimits>, profile: Optio
         let (who, whence) = login_title(l)
         let login = Login { who, whence, hue: hue[i] }
         login.note = match l.status {
-            "expired" => .Some("login token expired; Pi refreshes it on the next call that uses it")
-            "error" => .Some(helm.allowance.missing_text(l, now))
+            "expired" | "error" => .Some(helm.allowance.missing_text(l, now))
             _ => if l.windows.is_empty() { .Some("no active limit windows reported") } else { helm.allowance.age_text(l, now) }
         }
         for w in l.windows {
@@ -638,6 +637,7 @@ pub fn load(mut a: helm.App) {
 
 pub fn open_page(mut a: helm.App) {
     load(mut a)
+    look(mut a)
     read_limits(mut a, 0)
     if a.profiles.list.is_none() { helm.profiles.load(mut a) }
 }
@@ -645,6 +645,12 @@ pub fn open_page(mut a: helm.App) {
 /// The allowance and the main profile's spend, unless they are younger than `fresh` ms.
 pub fn read_limits(mut a: helm.App, fresh: i64) {
     for r in a.limits.refresh(fresh, a.now) { a.ask(.Costs(if r.method == "usage.limits" { .Limits } else { .Spend }), r.clone()) }
+}
+
+/// The hover card or this view opened.
+pub fn look(mut a: helm.App) {
+    if !a.connected() { return }
+    for r in a.limits.look() { a.ask(.Costs(.Limits), r.clone()) }
 }
 
 /// They change while others use the same login too.
@@ -665,7 +671,10 @@ pub fn replied(mut a: helm.App, move tag: Tag, reply: helm.Reply) {
             let again = a.costs.loaded(reply.read<helm.protocol.UsageSummaryResult>())
             a.ask_if(.Costs(.Summary), again)
         }
-        .Limits => a.limits.read(reply.read<helm.protocol.UsageLimitsResult>().ok(), a.now)
+        .Limits => {
+            a.limits.read(reply.read<helm.protocol.UsageLimitsResult>().ok(), a.now)
+            for r in a.limits.look_again() { a.ask(.Costs(.Limits), r.clone()) }
+        }
         .Spend => a.limits.read_spend(reply.read<helm.protocol.UsageSummaryResult>().ok())
     }
 }

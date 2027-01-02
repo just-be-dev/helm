@@ -158,6 +158,51 @@ describe("usage limits: how often the service is asked", () => {
 		assert.equal(l.waiting?.reason, "rate_limited");
 	});
 
+	it("sends nothing with a token past its time: the last numbers stay, also after a restart", async (t) => {
+		const w = world(t);
+		w.login = { ...w.login, expires: START + HOUR };
+		const none = await w.reader.one({ ...w.login, expires: START });
+		assert.deepEqual([none.status, none.access, none.windows], ["error", "lapsed", []]);
+		assert.match(
+			formatSubscriptionLimits({ logins: [none] }, w.now),
+			/no numbers yet: they come when the login is next/,
+		);
+		assert.equal(w.sent, 0);
+
+		await w.read();
+		w.now += 4 * HOUR;
+		w.restart();
+		const l = await w.read(true);
+		assert.equal(w.sent, 1);
+		assert.deepEqual([l.status, l.access, l.windows[0]?.utilization], ["ok", "lapsed", 42]);
+		assert.equal(l.fetchedAt, new Date(START).toISOString());
+		const text = formatSubscriptionLimits({ logins: [l] }, w.now);
+		assert.match(text, /as of 4h ago · updates when the login is next used/);
+		assert.match(text, /5-hour\s+started over, not checked since/);
+		assert.doesNotMatch(text, /42%|expired|sign in/);
+
+		// SAFETY: limitChecks asks only for usage.limits.
+		const client = { request: async () => ({ logins: [none] }) } as unknown as Parameters<typeof limitChecks>[0];
+		assert.equal((await limitChecks(client))[0]?.level, "ok");
+
+		// Pi renewed it: asked again.
+		w.login = { ...w.login, access: `${TOKEN}-2`, expires: w.now + HOUR };
+		const renewed = await w.read();
+		assert.deepEqual([renewed.access, w.sent], [undefined, 2]);
+	});
+
+	it("a refused login stays refused once its token is past its time", async (t) => {
+		const w = world(t);
+		w.login = { ...w.login, expires: START + HOUR };
+		w.answer = { status: 401 };
+		await w.read();
+		w.now += 2 * HOUR;
+		w.restart();
+		const l = await w.read();
+		assert.deepEqual([l.status, l.access, w.sent], ["expired", "refused", 1]);
+		assert.match(formatSubscriptionLimits({ logins: [l] }, w.now), /login expired, sign in again/);
+	});
+
 	it("asks again with a new token after a refused one, not with the same", async (t) => {
 		const w = world(t);
 		w.answer = { status: 401 };
@@ -239,7 +284,7 @@ describe("usage limits: how often the service is asked", () => {
 		// SAFETY: limitChecks asks only for usage.limits.
 		const client = { request: async () => ({ logins: [none] }) } as unknown as Parameters<typeof limitChecks>[0];
 		const [check] = await limitChecks(client);
-		assert.match(check?.detail ?? "", /^no limits yet: Claude is limiting how often we can check/);
+		assert.match(check?.detail ?? "", /^no numbers yet: Claude is limiting how often we can check/);
 		assert.doesNotMatch(check?.detail ?? "", /429|http/);
 	});
 });

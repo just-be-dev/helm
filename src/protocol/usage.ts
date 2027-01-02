@@ -543,7 +543,10 @@ export const SubscriptionLimits = MutableStruct({
 	service: Schema.Literals(["claude", "chatgpt"]),
 	/** The login's account email, when auth.json records it. */
 	account: Schema.optionalKey(Schema.String),
-	/** `ok`: windows filled in. `expired`: the access token expired (Pi refreshes it the next time a model call uses it). `error`: the request failed. */
+	/**
+	 * `ok`: windows filled in. `expired`: the service refused the login (`access` is `refused`; a helmd
+	 * without `access` also said it of a token merely past its time). `error`: no numbers.
+	 */
 	status: Schema.Literals(["ok", "expired", "error"]),
 	error: Schema.optionalKey(Schema.String),
 	/** Active windows, shortest first. */
@@ -554,12 +557,25 @@ export const SubscriptionLimits = MutableStruct({
 	fetchedAt: Schema.String,
 	/** The last read failed. With numbers (`ok`) they are the last good ones; without, the status is `error`. */
 	waiting: Schema.optionalKey(LimitsWaiting),
+	/**
+	 * Why helmd cannot ask with this login. `lapsed`: its short-lived access token is past its time; Pi
+	 * renews it when the login is next used, and until then the numbers are the last good ones (`ok`) or
+	 * none (`error`). `refused`: the service rejected it, sign in again. Absent when nothing is wrong.
+	 */
+	access: Schema.optionalKey(Schema.Literals(["lapsed", "refused"])),
+	/** Helm made no calls on it lately, so it is read once an hour unless the user looks. */
+	idle: Schema.optionalKey(Schema.Boolean),
 }).annotate({ identifier: "SubscriptionLimits" });
 export interface SubscriptionLimits extends Schema.Schema.Type<typeof SubscriptionLimits> {}
 
 export const UsageLimitsParams = MutableStruct({
-	/** Ask again when the numbers are over 2 minutes old (default: 5). Never ends a wait (`waiting`). */
+	/** Ask again when the numbers are over 2 minutes old. Never ends a wait (`waiting`). */
 	refresh: Schema.optionalKey(Schema.Boolean),
+	/**
+	 * The user is looking at the numbers: ask for any login whose are over 5 minutes old. Without it that
+	 * holds for logins in use only, and an idle one is asked about once an hour. Not for a timer's reads.
+	 */
+	look: Schema.optionalKey(Schema.Boolean),
 }).annotate({ identifier: "UsageLimitsParams" });
 export interface UsageLimitsParams extends Schema.Schema.Type<typeof UsageLimitsParams> {}
 
@@ -582,8 +598,10 @@ export function formatResetIn(resetsAt: string | undefined, now: number = Date.n
 	return hours % 24 === 0 ? `in ${days}d` : `in ${days}d ${hours % 24}h`;
 }
 
-/** Numbers older than this say so, also when nothing is wrong. */
+/** Numbers older than this say so, also when nothing is wrong: older than helmd lets them get. */
 const OLD_LIMITS_MS = 15 * 60_000;
+/** The same for an `idle` login, read once an hour. */
+const OLD_IDLE_LIMITS_MS = 75 * 60_000;
 
 const inWords = (ms: number): string => {
 	const minutes = Math.max(1, Math.round(ms / 60_000));
@@ -605,11 +623,27 @@ export function limitsWaitingText(l: SubscriptionLimits, now: number = Date.now(
 	return `${why}, next try ${left > 0 ? `in ${inWords(left)}` : "soon"}`;
 }
 
+/** Why a login whose access token is past its time has no numbers. */
+export const LIMITS_LAPSED_TEXT = "they come when the login is next used";
+
+/** Why a login shows no numbers. "sign in again" only when the service refused it. */
+export function limitsMissingText(l: SubscriptionLimits, now: number = Date.now()): string {
+	if (l.access === "refused") return "login expired, sign in again";
+	// `expired` alone is an older helmd's, which does not say whether the login was refused.
+	const why = l.status === "expired" ? LIMITS_LAPSED_TEXT : limitsWaitingText(l, now) || (l.error ?? "unknown error");
+	return `no numbers yet: ${why}`;
+}
+
 /** "as of 12 min ago · Claude is limiting …" for old numbers. Empty when they are recent. */
 export function limitsAgeText(l: SubscriptionLimits, now: number = Date.now()): string {
 	const age = now - Date.parse(l.fetchedAt);
-	if (l.status !== "ok" || (!l.waiting && !(age >= OLD_LIMITS_MS))) return "";
-	return [`as of ${inWords(age)} ago`, limitsWaitingText(l, now)].filter(Boolean).join(" · ");
+	if (
+		l.status !== "ok" ||
+		(!l.waiting && l.access !== "lapsed" && !(age >= (l.idle ? OLD_IDLE_LIMITS_MS : OLD_LIMITS_MS)))
+	)
+		return "";
+	const why = l.access === "lapsed" ? "updates when the login is next used" : limitsWaitingText(l, now);
+	return [`as of ${inWords(age)} ago`, why].filter(Boolean).join(" · ");
 }
 
 /** Whether a window started over since its numbers were read, so its use is not known. */
@@ -635,12 +669,8 @@ export function formatSubscriptionLimits(r: UsageLimitsResult, now: number = Dat
 	const lines = ["Subscription allowance left"];
 	for (const l of r.logins) {
 		lines.push(`  ${subscriptionLabel(l)}`);
-		if (l.status === "expired") {
-			lines.push("    login token expired; Pi refreshes it on the next call that uses it");
-			continue;
-		}
-		if (l.status === "error") {
-			lines.push(`    no numbers yet: ${limitsWaitingText(l, now) || (l.error ?? "unknown error")}`);
+		if (l.status !== "ok") {
+			lines.push(`    ${limitsMissingText(l, now)}`);
 			continue;
 		}
 		const old = limitsAgeText(l, now);

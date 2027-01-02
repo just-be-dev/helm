@@ -1,0 +1,6 @@
+# A login whose access token is past its time keeps its numbers; only a refused one asks to sign in again (helm-148).
+start scene=usage-card-lapsed
+expect "as of 3h ago · updates when the login is next used"
+expect "started over, not checked since"
+expect "No numbers yet: they come when the login is next used"
+expect "Login expired, sign in again"

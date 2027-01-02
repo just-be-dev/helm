@@ -19,7 +19,10 @@ import { BillingResolver } from "./billing.ts";
 import { ExtraUsageSampler, ExtraUsageStore } from "./extra.ts";
 import { type SourceOwner, UsageLedger } from "./ledger.ts";
 import { type FetchLike, SubscriptionLimitsReader } from "./limits.ts";
+import { authHealthFor } from "../profiles/auth-health.ts";
+import { piRenewer, type RenewLogin } from "./renew.ts";
 import { summarize } from "./summary.ts";
+import { LoginUse } from "./use.ts";
 
 export { type OwnedRow, UsageLedger } from "./ledger.ts";
 export { roleOf, summarize } from "./summary.ts";
@@ -35,6 +38,8 @@ export interface UsagePluginOptions {
 	env?: NodeJS.ProcessEnv;
 	/** HTTP for `usage.limits` (tests). Default: global `fetch`. */
 	fetch?: FetchLike;
+	/** Renews a login whose token is past its time (tests). Default: through Pi (`renew.ts`). */
+	renew?: RenewLogin;
 	/** Time source of the limits and extra-usage sampling (tests). Default `Date.now`. */
 	now?: () => number;
 	/** Receives the ledger, and what the interval runs: a scan, then the limit reads that are due (tests). */
@@ -66,9 +71,12 @@ export function usagePlugin(options: UsagePluginOptions = {}): DaemonPlugin {
 			log: (message) => ctx.log.warn(message),
 			...(options.compactBytes === undefined ? {} : { compactBytes: options.compactBytes }),
 		});
+		const now = options.now ?? Date.now;
+		const use = new LoginUse(ctx.store, now);
 		const scan = (): void => {
 			try {
 				ledger.scan();
+				use.look(limits.logins(), ledger.rows());
 			} catch (error) {
 				ctx.log.error("usage: scan failed", error);
 			}
@@ -85,13 +93,20 @@ export function usagePlugin(options: UsagePluginOptions = {}): DaemonPlugin {
 		const off = ctx.onEvent((event) => {
 			if (event.type === "thread.reply" || event.type === "daemon.started" || event.type === "work.changed") soon();
 		});
-		const now = options.now ?? Date.now;
 		const extra = new ExtraUsageStore(ctx.paths.extraUsage, (message, error) => ctx.log.warn(message, error));
 		const limits = new SubscriptionLimitsReader(ctx.paths, {
 			env,
 			now,
 			log: ctx.log,
+			renew: options.renew ?? piRenewer(ctx.paths, env),
+			busy: (login) => use.busy(login),
 			onNetworkError: (error) => void ctx.network.report(error),
+			// Settings and the profile dropdown say "sign in again" from the same fact as the usage card.
+			onLogin: ({ profileId, provider }, refused) => {
+				const health = authHealthFor(ctx);
+				if (refused) health.report(profileId, provider, "The login was refused: token expired");
+				else health.succeed(profileId, provider);
+			},
 			onRead: (read) => {
 				try {
 					for (const notice of extra.record(read)) ctx.publish({ type: "usage.notice", ...notice });
@@ -125,7 +140,8 @@ export function usagePlugin(options: UsagePluginOptions = {}): DaemonPlugin {
 		ctx.handlers.register("usage.limits", async (params) => {
 			const p = params ?? {};
 			if (p.refresh !== undefined && typeof p.refresh !== "boolean") throw invalidParams("refresh must be a boolean");
-			return limits.read({ refresh: p.refresh === true });
+			if (p.look !== undefined && typeof p.look !== "boolean") throw invalidParams("look must be a boolean");
+			return limits.read({ refresh: p.refresh === true, look: p.look === true });
 		});
 		ctx.handlers.register("usage.summary", (params) => {
 			const p = params ?? {};

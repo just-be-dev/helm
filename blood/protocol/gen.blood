@@ -1438,6 +1438,8 @@ namespace helm.protocol
     pub extra_usage: Option<ExtraUsage> = .None
     pub fetched_at: str = ""
     pub waiting: Option<LimitsWaiting> = .None
+    pub access: Option<str> = .None
+    pub idle: bool = false
 }
 
 /// `SubscriptionWindow`.

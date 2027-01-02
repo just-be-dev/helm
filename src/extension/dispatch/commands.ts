@@ -275,7 +275,7 @@ export function registerDispatchCommands(pi: ExtensionAPI, dispatch: Dispatch): 
 			try {
 				const client = await dispatch.client();
 				const summary = await client.request("usage.summary", { range, topThreads: 5 });
-				const limits = await client.request("usage.limits", {}).catch(() => undefined);
+				const limits = await client.request("usage.limits", { look: true }).catch(() => undefined);
 				const allowance = limits ? formatSubscriptionLimits(limits) : "";
 				say(
 					ctx,

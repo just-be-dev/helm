@@ -88,7 +88,12 @@ pub fn on(mut a: helm.App, move msg: Msg) {
             if picked is .Some(i) && i < items.len() { helm.update(mut a, items[i].1.clone(), a.now) }
         }
         .FoldAgents => a.window.agents_folded = !a.window.agents_folded
-        .Usage(over) => a.window.usage_over = over
+        .Usage(over) => {
+            // Each move of the pointer comes here; only the first opens the card.
+            let opens = a.window.usage_over.is_none() && over.is_some()
+            a.window.usage_over = over
+            if opens { helm.costs.look(mut a) }
+        }
         .Ribbon => a.window.ribbon_open = !a.window.ribbon_open
         .Back(view) => { a.close_side(); a.select(view) }
     }
