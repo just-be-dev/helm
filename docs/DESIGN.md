@@ -2956,28 +2956,45 @@ child is not started. `pi auth login` loads no extensions, so `profile.login` st
 `src/extension/claude-login`, which runs the extension's own login. `ProfileInfo.claude` says which one
 is used; an account on the built-in `anthropic` (`old_account`) keeps running and has a `moved` problem.
 
-*Subscription allowance:* `usage.limits { refresh? }` (Orchestrator and CLI,
+*Subscription allowance:* `usage.limits { look?, refresh? }` (Orchestrator and CLI,
 `src/daemon/usage/limits.ts`) finds every Claude subscription login in every profile's auth.json
 (`oauth` credentials of `pi-sub-anthropic` or `anthropic`, or holding an `sk-ant-oat` token; not an
 old `anthropic` one beside `pi-sub-anthropic`; one account on two profiles counts once) and asks
 `GET https://api.anthropic.com/api/oauth/usage` (`anthropic-beta: oauth-2025-04-20`), the
 undocumented endpoint Claude Code's `/usage` reads. Each login answers `windows` (`five_hour`,
 `seven_day`, model-specific weekly ones when active) with `utilization` (percent used) and
-`resetsAt`, plus `extraUsage` when enabled. Read-only, 10 s timeout. With
-an access token past its time nothing is sent (helmd never refreshes it: that would rotate Pi's
-refresh token; Pi does when the login is next used): the login answers its last good numbers with
-`access: "lapsed"`, or status `error` when there are none. Only a login the service refused (401) is
+`resetsAt`, plus `extraUsage` when enabled. Read-only, 10 s timeout. A login
+whose access token is past its time is renewed first (below); until that worked it answers its last
+good numbers, or status `error` when there are none. Only a login the service refused is
 `expired`, with `access: "refused"`, and only that reads "sign in again". Tokens never leave helmd. `helm costs`, `/costs`, `helm doctor` and
 the Costs view show it; an older helmd without the method shows costs only.
 
 *When the service is asked:* only `LimitsGate` (`src/daemon/usage/gate.ts`) lets a request out, one
-gate per account and service, for every caller. Numbers are fresh for 5 minutes; `refresh` lowers
-that to 2, never less; overlapping reads share one request. After a failure nothing is sent until the
+gate per account and service, for every caller. Overlapping reads share one request. A login is asked
+about when its numbers are old enough for who needs them:
+- In use (Helm made a call on it in the last 15 minutes, `use.ts`): 5 minutes.
+- Idle: an hour, counted from the last try. The app polls every 5 minutes, and that does not count as looking.
+- The user looks (`look`: the usage card or Costs opens, `helm costs`, `/costs`, `helm doctor`): 5
+  minutes, idle logins too.
+- A window started over since: an idle login is read once, a minute after the reset.
+- `refresh`, or a new token: 2 minutes, never less.
+
+`idle` in the answer says which promise holds, so people read "as of …" only past it (15 and 75
+minutes). After a failure nothing is sent until the
 wait is over, `refresh` and a new token included:
 - 429: 5 minutes, doubling to 2 hours, plus up to 20% jitter; a `Retry-After` replaces it when it is
   longer (followed up to 6 hours).
 - Other errors: the same, up to 30 minutes. A refused token (401) also ends its wait with a new token.
 - No connection: 2 minutes.
+
+*Renewing a login:* when a read is due and the access token is past its time, helmd starts a Pi that only
+renews that login (`src/daemon/usage/renew.ts`, `src/extension/renew-login`; Claude's with the
+`pi-sub-anthropic` plugin, ChatGPT's with Pi's own code). Pi takes its lock on auth.json, reads the login
+again, renews it only if it is still past its time, and saves before it lets go, so two processes never
+spend one refresh token. That Pi is never killed: it finishes when helmd stops. At most one renewal per 10
+minutes and login; a failed one doubles that up to 2 hours. A refused one (`invalid_grant`, 401) is not
+repeated until the saved login changes; the login then reads "sign in again" here, and in Settings and the
+profile menu when an agent uses it. A login copied into two profiles is not renewed (`access: "lapsed"`): that would end the other copy.
 
 Meanwhile the login answers its last good windows (`fetchedAt` says from when) with `waiting`
 (`reason`, `nextTryAt`); with no numbers yet the status is `error`. Waits and numbers live in

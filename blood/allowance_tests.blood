@@ -166,6 +166,11 @@ test "old numbers stay and say how old they are" {
     assert glance([l.clone()]).sections[0].note is .None
     let slept = helm.protocol.SubscriptionLimits { fetched_at: helm.time.format_iso_ms(NOW - 2 * HOUR), ..l.clone() }
     assert helm.allowance.age_text(slept, NOW) == .Some("as of 2h ago")
+    // A login not in use is read once an hour: 40 minutes is not old for it, 2 hours is.
+    let rested = helm.protocol.SubscriptionLimits { fetched_at: helm.time.format_iso_ms(NOW - 40 * 60_000), ..l.clone() }
+    assert helm.allowance.age_text(rested, NOW) == .Some("as of 40 min ago")
+    assert helm.allowance.age_text(helm.protocol.SubscriptionLimits { idle: true, ..rested.clone() }, NOW) is .None
+    assert helm.allowance.age_text(helm.protocol.SubscriptionLimits { idle: true, ..slept.clone() }, NOW) is .Some(_)
     // Unused days ago may be used by now; low stays low.
     let unused = login("main", [weekly(38.0, DAY + 4 * HOUR)])
     assert glance([unused.clone()]).level is .Unused

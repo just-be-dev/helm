@@ -8,9 +8,14 @@ import type { AddressInfo } from "node:net";
 import { dirname, join } from "node:path";
 import { afterEach, describe, it } from "node:test";
 import { pathToFileURL } from "node:url";
+import { HelmClient } from "../../src/client/client.ts";
+import { createMemoryLogger, startDaemon } from "../../src/daemon/index.ts";
+import { profilesPlugin } from "../../src/daemon/profiles/index.ts";
+import { supervisorPlugin } from "../../src/daemon/supervisor/index.ts";
+import { usagePlugin } from "../../src/daemon/usage/index.ts";
 import { type FetchLike, type LimitsOptions, SubscriptionLimitsReader } from "../../src/daemon/usage/limits.ts";
-import { piRenewer } from "../../src/daemon/usage/renew.ts";
-import { createMemoryLogger } from "../../src/daemon/index.ts";
+import { piRenewer, type RenewOutcome } from "../../src/daemon/usage/renew.ts";
+import { FakePiWorld } from "../../src/pi-child/fake.ts";
 import { RENEW_EXIT, renewFailure } from "../../src/protocol/renew-login.ts";
 import { helmPaths } from "../../src/store/paths.ts";
 import { profileAgentDir, readProfiles, writeProfiles } from "../../src/store/profiles.ts";
@@ -99,7 +104,7 @@ async function setup(provider: string, profile = "main") {
 	const reader = (options: LimitsOptions = {}) =>
 		new SubscriptionLimitsReader(paths, { env, fetch, log, renew, random: () => 0, ...options });
 	const one = async (r: SubscriptionLimitsReader) => (await r.read()).logins[0];
-	return { paths, env, file, save, saved, requests, asked, state, renew, reader, one, log, home };
+	return { fetch, paths, env, file, save, saved, requests, asked, state, renew, reader, one, log, home };
 }
 
 const wait = async (what: string, until: () => boolean): Promise<void> => {
@@ -234,6 +239,47 @@ describe("renewing a login", () => {
 			});
 		});
 	}
+
+	it("a refused renewal shows in Settings too, and ends with a new login", async () => {
+		const t = await setup("pi-sub-anthropic");
+		let result: RenewOutcome = { kind: "refused", detail: "the provider refused the login" };
+		const daemon = await startDaemon({
+			home: t.home,
+			env: t.env,
+			plugins: [
+				supervisorPlugin({ extensionPath: null }),
+				profilesPlugin({ env: t.env }),
+				usagePlugin({ intervalMs: 0, env: t.env, fetch: t.fetch, renew: async () => result }),
+			],
+			logger: createMemoryLogger(),
+			piChildFactory: new FakePiWorld().factory,
+		});
+		let client: HelmClient | undefined;
+		try {
+			client = await HelmClient.connect({ socketPath: daemon.paths.socket, hello: { role: "cli" }, reconnect: false });
+			const c = client;
+			// Settings lists a problem only while an agent uses the login.
+			const model = { provider: "pi-sub-anthropic", id: "claude-opus-5-6" };
+			// Its first (fake) run works, which ends any problem: let that be over first.
+			const ran = new Promise<void>((resolve) => {
+				daemon.ctx.onEvent((e) => e.type === "thread.reply" && resolve());
+			});
+			await c.request("agent.create", { name: "Board", purpose: "p", model, firstMessage: "hi" });
+			await ran;
+			const state = async () => {
+				const limits = (await c.request("usage.limits", { look: true })).logins[0];
+				const main = (await c.request("profile.list", {})).profiles.find((p) => p.id === "main");
+				return [limits?.access, main?.authProblems?.map((p) => p.kind)];
+			};
+			assert.deepEqual(await state(), ["refused", ["expired"]]);
+			result = { kind: "ok", detail: "renewed" };
+			t.save("signed-in", Date.now() + HOUR);
+			assert.deepEqual(await state(), [undefined, undefined]);
+		} finally {
+			await client?.close();
+			await daemon.shutdown("test done");
+		}
+	});
 
 	it("another process renewed it since it was read: uses that, without a renewal", async () => {
 		const t = await setup("pi-sub-anthropic");

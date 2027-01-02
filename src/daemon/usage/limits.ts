@@ -15,7 +15,8 @@
  * undocumented: parsing is lenient and anything unexpected shows as an error, not a crash. The
  * call is read-only and costs no usage. A token past its time is renewed through Pi first
  * (`renew.ts`), when a read is due. Until that worked the last good numbers are answered, with why;
- * "sign in again" only when the login was refused. When a request goes out at all is decided in `gate.ts`, once per login: fresh numbers, waits after a 429 or an error, restarts.
+ * "sign in again" only when the login was refused. When a request goes out at all is decided in
+ * `gate.ts`, once per login: who needs the numbers, waits after a 429 or an error, restarts.
  *
  * ChatGPT Plus/Pro logins (Pi's `openai-codex` provider: an `oauth` credential with an
  * `accountId`) are read from the endpoint Codex CLI's `/status` reads (`codex-rs/backend-client`,
@@ -82,6 +83,8 @@ export interface SubscriptionLogin {
 	expires?: number;
 	/** The same login is saved for another profile too: renewing one copy may end the other. */
 	copied?: boolean;
+	/** Other profiles signed in to the same account: their calls use this allowance too. */
+	sharedWith?: { profileId: string; provider: string }[];
 	/** Claude account and organization, when the credential holds both (`pi-sub-anthropic` stores them). */
 	identity?: string;
 }
@@ -260,6 +263,8 @@ export interface LimitsOptions {
 	random?: () => number;
 	/** Renews a login whose token is past its time. Without it such a login is not read. */
 	renew?: RenewLogin;
+	/** Whether Helm made calls on a login lately (`use.ts`). Without it every login counts as in use. */
+	busy?: (login: SubscriptionLogin) => boolean;
 	/** Whether a login works, each time that changed: refused (by a renewal or a read), or read again. */
 	onLogin?: (login: { profileId: string; provider: string }, refused: boolean) => void;
 	/** Requests, failures and waits. */
@@ -280,6 +285,7 @@ export class SubscriptionLimitsReader {
 	private readonly onRead: ((limits: SubscriptionLimits) => void) | undefined;
 	private readonly gate: LimitsGate;
 	private readonly renew: RenewLogin | undefined;
+	private readonly busy: NonNullable<LimitsOptions["busy"]>;
 	private readonly onLogin: LimitsOptions["onLogin"];
 	private readonly log: GateOptions["log"];
 	/** Logins last seen refused (`profile|provider`). */
@@ -295,6 +301,7 @@ export class SubscriptionLimitsReader {
 		this.onNetworkError = options.onNetworkError;
 		this.onRead = options.onRead;
 		this.renew = options.renew;
+		this.busy = options.busy ?? (() => true);
 		this.onLogin = options.onLogin;
 		this.log = options.log;
 		this.gate = new LimitsGate({
@@ -309,6 +316,9 @@ export class SubscriptionLimitsReader {
 	logins(): SubscriptionLogin[] {
 		const out: SubscriptionLogin[] = [];
 		const seen = new Map<string, { login: SubscriptionLogin; path: string }>();
+		const share = (kept: SubscriptionLogin, { profileId, provider }: SubscriptionLogin): void => {
+			kept.sharedWith = [...(kept.sharedWith ?? []), { profileId, provider }];
+		};
 		for (const profile of readProfiles(this.paths).profiles) {
 			const path = profileAuthPath(this.paths, profile.id, this.env);
 			let data: unknown;
@@ -322,12 +332,14 @@ export class SubscriptionLimitsReader {
 				const copy = seen.get(login.access);
 				if (copy) {
 					if (realpathSync(copy.path) !== realpathSync(path)) copy.login.copied = true;
+					share(copy.login, login);
 					continue;
 				}
-				seen.set(login.access, { login, path });
 				// So is one Claude account signed in on two: the first profile's, on the token that lasts longest.
 				const same = login.identity && out.find((l) => l.identity === login.identity);
+				seen.set(login.access, { login: same || login, path });
 				if (same) {
+					share(same, login);
 					if ((login.expires ?? 0) > (same.expires ?? 0))
 						Object.assign(same, { access: login.access, expires: login.expires });
 				} else out.push(login);
@@ -336,12 +348,12 @@ export class SubscriptionLimitsReader {
 		return out;
 	}
 
-	async read(options: { refresh?: boolean } = {}): Promise<UsageLimitsResult> {
-		return { logins: await Promise.all(this.logins().map((l) => this.one(l, options.refresh === true))) };
+	async read(options: { refresh?: boolean; look?: boolean } = {}): Promise<UsageLimitsResult> {
+		return { logins: await Promise.all(this.logins().map((l) => this.one(l, options.refresh, options.look))) };
 	}
 
 	/** One login's limits. While the gate is shut: the last good numbers, or plain words when there are none. */
-	async one(login: SubscriptionLogin, refresh = false): Promise<SubscriptionLimits> {
+	async one(login: SubscriptionLogin, refresh = false, look = false): Promise<SubscriptionLimits> {
 		const now = this.now();
 		const limits: SubscriptionLimits = {
 			profileId: login.profileId,
@@ -353,6 +365,8 @@ export class SubscriptionLimitsReader {
 		};
 		if (login.profileName !== undefined) limits.profileName = login.profileName;
 		if (login.account !== undefined) limits.account = login.account;
+		const busy = this.busy(login);
+		if (!busy) limits.idle = true;
 		const key = gateKey(login);
 		const refused = (): SubscriptionLimits => ({ ...limits, status: "expired", access: "refused" });
 		const fallback = (): SubscriptionLimits => {
@@ -371,8 +385,13 @@ export class SubscriptionLimitsReader {
 			profileId: login.profileId,
 			name: `${serviceName(login.service)} · profile ${login.profileId} · ${login.provider}`,
 			access: login.access,
+			lapsed,
 		};
-		const reading = this.gate.read(gateLogin, () => this.renewAndAsk(login, gateLogin, limits), refresh);
+		const reading = this.gate.read(gateLogin, () => this.renewAndAsk(login, gateLogin, limits), {
+			busy,
+			look,
+			refresh,
+		});
 		const read = await (lapsed ? within(reading, RENEW_ANSWER_MS) : reading);
 		if (!read) return fallback();
 		const { numbers, wait } = read;

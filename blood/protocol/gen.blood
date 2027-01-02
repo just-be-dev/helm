@@ -1439,6 +1439,7 @@ namespace helm.protocol
     pub fetched_at: str = ""
     pub waiting: Option<LimitsWaiting> = .None
     pub access: Option<str> = .None
+    pub idle: bool = false
 }
 
 /// `SubscriptionWindow`.

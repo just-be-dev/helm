@@ -522,3 +522,36 @@ test "a thread takes the pane's place in a narrow window, and Escape brings the 
         assert r.app.thread is .None && r.shows("page/main")
     }
 }
+
+/// The `usage.limits` calls waiting, as their params.
+fn Rig.limit_reads(r: Rig) -> Vec<str> {
+    let out: Vec<str> = []
+    for c in r.app.calls { if c.request.method == "usage.limits" { out.push(c.request.params.clone()) } }
+    out
+}
+
+fn Rig.limits_answered(mut r: Rig) {
+    r.app.calls.clear()
+    helm.update(mut r.app, .Helmd(.Reply { tag: .Costs(.Limits), reply: .Ok("{\"logins\":[]}") }), r.app.now)
+}
+
+test "opening the usage card tells helmd the user looks; moving over it and the app's own poll do not" {
+    provide { std.sys.Host } {
+        let r = open()?
+        helm.update(mut r.app, .Helmd(.Link(.Connected { daemon: helm.protocol.DaemonInfo {} })), r.app.now)
+        r.limits_answered()
+        let over = helm.Msg.Window(.Usage(.Some(helm.view.Popup { at: ui.Rect.zero() })))
+        for _ in 0..3 { helm.update(mut r.app, over.clone(), r.app.now) }
+        assert r.limit_reads() == ["{\"look\":true}"]
+        r.limits_answered()
+        helm.update(mut r.app, .Window(.Usage(.None)), r.app.now)
+        r.app.now += helm.allowance.POLL_MS
+        helm.costs.poll(mut r.app)
+        assert r.limit_reads().len() == 1 && !r.limit_reads()[0].contains("look")
+        // Opened while the poll is on its way: asked when that is back.
+        helm.update(mut r.app, over.clone(), r.app.now)
+        assert r.limit_reads().len() == 1
+        r.limits_answered()
+        assert r.limit_reads() == ["{\"look\":true}"]
+    }
+}

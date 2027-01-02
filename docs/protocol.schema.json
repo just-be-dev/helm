@@ -10064,6 +10064,9 @@
 			"properties": {
 				"refresh": {
 					"type": "boolean"
+				},
+				"look": {
+					"type": "boolean"
 				}
 			},
 			"additionalProperties": true
@@ -10166,6 +10169,9 @@
 						"lapsed",
 						"refused"
 					]
+				},
+				"idle": {
+					"type": "boolean"
 				}
 			},
 			"required": [

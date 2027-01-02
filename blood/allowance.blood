@@ -11,7 +11,8 @@
 /// Other profiles stay out of the footer except when one is nearly spent (`Glance.others`); the
 /// hover card and the Costs view carry every profile. The allowance comes from `usage.limits`
 /// (helmd decides when it asks the service: at most every 5 minutes, less often after a refusal),
-/// read on connect, after a turn finishes and every `POLL_MS`. Numbers that are old say so (`age_text`).
+/// read on connect, after a turn finishes and every `POLL_MS`; helmd asks the service about an idle login once an
+/// hour then, and sooner when the user looks (`look`: the hover card or the Costs view opens). Numbers that are old say so (`age_text`).
 ///
 /// `view/usage.blood` draws its bar, footer and hover card, in the colours `Level` and the palette slots (`hue`) name.
 namespace helm.allowance
@@ -45,6 +46,8 @@ pub const BEHIND_BY: f64 = 20.0
 const PACE_SLACK: f64 = 10.0
 /// Numbers older than this say so, also when nothing is wrong (`OLD_LIMITS_MS` in src/protocol/usage.ts).
 const OLD_MS: i64 = 900_000
+/// The same for a login not in use, which helmd reads once an hour (`OLD_IDLE_LIMITS_MS`).
+const OLD_IDLE_MS: i64 = 4_500_000
 
 // ---------------------------------------------------------------- what the app knows
 
@@ -55,6 +58,8 @@ pub struct Limits {
     /// The last read failed: the footer says so while there is no good one.
     pub failed: bool = false
     pub reading: bool = false
+    /// The user looked while a read was on its way: read again for them when it is back.
+    pub look_next: bool = false
     /// When `usage.limits` last answered.
     pub read_at: Option<i64> = .None
     /// Main's spend at API rates over `SPEND_RANGE`; none until read, or from an older helmd.
@@ -82,6 +87,20 @@ pub fn Limits.load(mut l: Limits) -> Vec<helm.request.Request> {
 pub fn Limits.refresh(mut l: Limits, fresh: i64, now: i64) -> Vec<helm.request.Request> {
     if l.read_at is .Some(at) && now - at < fresh { return [] }
     l.load()
+}
+
+/// The user looks at the numbers: helmd then also asks about logins not in use, when theirs are over 5 minutes old.
+pub fn Limits.look(mut l: Limits) -> Vec<helm.request.Request> {
+    if l.reading { l.look_next = true; return [] }
+    l.reading = true
+    [.new("usage.limits", [("look", .Bool(true))])]
+}
+
+/// The read for a look that came while another was on its way.
+pub fn Limits.look_again(mut l: Limits) -> Vec<helm.request.Request> {
+    if !l.look_next { return [] }
+    l.look_next = false
+    l.look()
 }
 
 /// `usage.limits` answered; none when it failed (an older helmd has no such method).
@@ -207,7 +226,8 @@ fn lapsed(l: helm.protocol.SubscriptionLimits) -> bool { l.access == .Some("laps
 /// "as of 12 min ago"; none for recent numbers.
 fn as_of(l: helm.protocol.SubscriptionLimits, now: i64) -> Option<str> {
     let age = now - helm.time.parse_iso_ms(l.fetched_at)?
-    if l.status == "ok" && (l.waiting.is_some() || lapsed(l) || age >= OLD_MS) { .Some("as of ${in_words(age)} ago") } else { .None }
+    let old = if l.idle { OLD_IDLE_MS } else { OLD_MS }
+    if l.status == "ok" && (l.waiting.is_some() || lapsed(l) || age >= old) { .Some("as of ${in_words(age)} ago") } else { .None }
 }
 
 /// "as of 12 min ago · Claude is limiting how often we can check, next try in 8 min"; none for recent numbers.

@@ -563,12 +563,19 @@ export const SubscriptionLimits = MutableStruct({
 	 * none (`error`). `refused`: the service rejected it, sign in again. Absent when nothing is wrong.
 	 */
 	access: Schema.optionalKey(Schema.Literals(["lapsed", "refused"])),
+	/** Helm made no calls on it lately, so it is read once an hour unless the user looks. */
+	idle: Schema.optionalKey(Schema.Boolean),
 }).annotate({ identifier: "SubscriptionLimits" });
 export interface SubscriptionLimits extends Schema.Schema.Type<typeof SubscriptionLimits> {}
 
 export const UsageLimitsParams = MutableStruct({
-	/** Ask again when the numbers are over 2 minutes old (default: 5). Never ends a wait (`waiting`). */
+	/** Ask again when the numbers are over 2 minutes old. Never ends a wait (`waiting`). */
 	refresh: Schema.optionalKey(Schema.Boolean),
+	/**
+	 * The user is looking at the numbers: ask for any login whose are over 5 minutes old. Without it that
+	 * holds for logins in use only, and an idle one is asked about once an hour. Not for a timer's reads.
+	 */
+	look: Schema.optionalKey(Schema.Boolean),
 }).annotate({ identifier: "UsageLimitsParams" });
 export interface UsageLimitsParams extends Schema.Schema.Type<typeof UsageLimitsParams> {}
 
@@ -591,8 +598,10 @@ export function formatResetIn(resetsAt: string | undefined, now: number = Date.n
 	return hours % 24 === 0 ? `in ${days}d` : `in ${days}d ${hours % 24}h`;
 }
 
-/** Numbers older than this say so, also when nothing is wrong. */
+/** Numbers older than this say so, also when nothing is wrong: older than helmd lets them get. */
 const OLD_LIMITS_MS = 15 * 60_000;
+/** The same for an `idle` login, read once an hour. */
+const OLD_IDLE_LIMITS_MS = 75 * 60_000;
 
 const inWords = (ms: number): string => {
 	const minutes = Math.max(1, Math.round(ms / 60_000));
@@ -628,7 +637,11 @@ export function limitsMissingText(l: SubscriptionLimits, now: number = Date.now(
 /** "as of 12 min ago · Claude is limiting …" for old numbers. Empty when they are recent. */
 export function limitsAgeText(l: SubscriptionLimits, now: number = Date.now()): string {
 	const age = now - Date.parse(l.fetchedAt);
-	if (l.status !== "ok" || (!l.waiting && l.access !== "lapsed" && !(age >= OLD_LIMITS_MS))) return "";
+	if (
+		l.status !== "ok" ||
+		(!l.waiting && l.access !== "lapsed" && !(age >= (l.idle ? OLD_IDLE_LIMITS_MS : OLD_LIMITS_MS)))
+	)
+		return "";
 	const why = l.access === "lapsed" ? "updates when the login is next used" : limitsWaitingText(l, now);
 	return [`as of ${inWords(age)} ago`, why].filter(Boolean).join(" · ");
 }

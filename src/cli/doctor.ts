@@ -317,7 +317,7 @@ export async function runDoctor(io: CliIO): Promise<Check[]> {
 export async function limitChecks(client: Pick<HelmClient, "request">): Promise<Check[]> {
 	let result: UsageLimitsResult;
 	try {
-		result = await client.request("usage.limits", {});
+		result = await client.request("usage.limits", { look: true });
 	} catch {
 		return []; // an older helmd, or the request failed: other checks cover helmd
 	}

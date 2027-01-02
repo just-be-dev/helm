@@ -2,7 +2,9 @@
  * The one way out to the subscription usage addresses (`limits.ts`): a gate per login that every
  * caller goes through (the app, `helm costs`, `/costs`, `helm doctor`, the extra-usage sampler).
  *
- * - Numbers count as fresh for `FRESH_MS`. A forced read (`refresh`) still waits `FLOOR_MS`.
+ * - How old numbers must be before they are read again depends on who needs them: `FRESH_MS` while
+ *   Helm uses the login or when the user looks, `IDLE_MS` otherwise (the app polls every few minutes).
+ *   Once after a window started over an idle login is read sooner. A forced read (`refresh`) waits `FLOOR_MS`.
  * - Reads of one login that overlap share one request.
  * - After a failure nobody is let through until the wait is over: `Retry-After` on a 429 (or a 5xx),
  *   else a doubling backoff with jitter. The last good numbers are answered meanwhile.
@@ -10,8 +12,9 @@
  *   forgets a wait. The wait is on disk before the request goes out: a helmd killed in between
  *   does not ask again right away either.
  *
- * A login whose token is past its time is renewed as part of the request (`renew.ts`), so all of this
- * holds for renewals too. One refused for good is not tried again until the saved login changes.
+ * A login whose token is past its time is renewed as part of the request (`renew.ts`), so only when a
+ * read is due. Renewals have a floor and a backoff of their own, which a new token ends; a 429 wait it
+ * does not. One refused for good is not tried again until the saved login changes.
  *
  * Every request is logged with how many the login had in the last hour. The token is never logged or
  * stored, only a short hash of it (a new token ends the wait after a refused login, not one after a 429).
@@ -30,6 +33,13 @@ const HOUR = 60 * MINUTE;
  * it; resets are absolute times and stay right; the sampler reads every 10 minutes at most.
  */
 export const FRESH_MS = 5 * MINUTE;
+/** The same for a login nobody uses or looks at. */
+export const IDLE_MS = HOUR;
+/** A window that started over is read this long after, so the service has moved on too. */
+const RESET_SETTLE_MS = MINUTE;
+/** The least time between two renewals of a login, doubling with each failed one up to the cap. */
+export const RENEW_FLOOR_MS = 10 * MINUTE;
+const RENEW_CAP_MS = 2 * HOUR;
 /** The least time between two requests, also for `refresh` and after a new token. */
 export const FLOOR_MS = 2 * MINUTE;
 /** The first wait after a failure; it doubles with each further one, up to the cap. */
@@ -68,8 +78,15 @@ const Entry = MutableStruct({
 		MutableStruct({
 			reason: Schema.Literals(["rate_limited", "error", "network", "login"]),
 			until: Schema.Finite,
-			/** Renewing the login failed, not the request: a new token ends the wait. */
-			renewal: Schema.optionalKey(Schema.Boolean),
+		}),
+	),
+	/** The last renewal of the login: when, how many failed in a row and why, and when the next may be. */
+	renewal: Schema.optionalKey(
+		MutableStruct({
+			at: Schema.Finite,
+			failures: Schema.Finite,
+			reason: Schema.optionalKey(Schema.Literals(["error", "network"])),
+			until: Schema.Finite,
 		}),
 	),
 	/** Hashes of tokens whose login was refused a renewal, the newest last. */
@@ -105,6 +122,17 @@ export interface GateLogin {
 	name: string;
 	/** `ask` puts the new token here when it renewed the login. */
 	access: string;
+	/** Its token is past its time: `ask` renews it first. */
+	lapsed?: boolean;
+}
+
+/** Why it is read. With none of them it is a background read of an idle login. */
+export interface ReadFor {
+	/** Helm made calls on the login lately. */
+	busy?: boolean;
+	/** The user is looking at the numbers. */
+	look?: boolean;
+	refresh?: boolean;
 }
 
 export interface GateAnswer {
@@ -143,7 +171,7 @@ export class LimitsGate {
 	}
 
 	/** The numbers of `login`, through `ask` when they are due and nothing holds it back. */
-	read(login: GateLogin, ask: () => Promise<Outcome>, refresh = false): Promise<GateAnswer> {
+	read(login: GateLogin, ask: () => Promise<Outcome>, why: ReadFor = {}): Promise<GateAnswer> {
 		const key = hash(login.key);
 		const running = this.inFlight.get(key);
 		if (running) return running;
@@ -151,12 +179,16 @@ export class LimitsGate {
 		const entry = this.entries.get(key) ?? this.adopt(login, now);
 		const token = hash(login.access);
 		if (entry.refused?.includes(token)) return Promise.resolve(refusedAnswer(entry, now));
-		if ((entry.wait?.reason === "login" || entry.wait?.renewal) && entry.token !== token) {
+		if (entry.wait?.reason === "login" && entry.token !== token) {
 			delete entry.wait;
 			entry.failures = 0;
 		}
-		if (this.shut(entry, now) || this.fresh(entry, now, refresh || entry.token !== token)) {
-			return Promise.resolve(answer(entry));
+		// Somebody else renewed it.
+		if (!login.lapsed && entry.renewal?.failures) delete entry.renewal;
+		const refresh = why.refresh || entry.token !== token;
+		const renewing = login.lapsed ? entry.renewal : undefined;
+		if (this.holds(entry.wait, now) || this.holds(renewing, now) || !this.due(entry, now, { ...why, refresh }, login)) {
+			return Promise.resolve(answer(entry, login.lapsed));
 		}
 		this.entries.set(key, entry);
 		entry.token = token;
@@ -177,16 +209,26 @@ export class LimitsGate {
 		return entry?.numbers ? { numbers: entry.numbers, refused } : { refused };
 	}
 
-	private shut(entry: Entry, now: number): boolean {
-		const left = (entry.wait?.until ?? 0) - now;
+	private holds(wait: { until: number } | undefined, now: number): boolean {
+		const left = (wait?.until ?? 0) - now;
 		// Longer than any wait can be: the clock was set back.
 		return left > 0 && left <= RETRY_AFTER_CAP_MS;
 	}
 
-	private fresh(entry: Entry, now: number, soon: boolean): boolean {
-		if (!entry.numbers) return false;
-		const age = now - Date.parse(entry.numbers.fetchedAt);
-		return age >= 0 && age < (soon ? FLOOR_MS : FRESH_MS);
+	private due(entry: Entry, now: number, why: ReadFor, login: GateLogin): boolean {
+		const older = (at: number, than: number): boolean => now < at || now - at >= than;
+		const read = entry.numbers ? Date.parse(entry.numbers.fetchedAt) : Number.NEGATIVE_INFINITY;
+		if (why.refresh || why.look || why.busy) return older(read, why.refresh ? FLOOR_MS : FRESH_MS);
+		// Failed tries count too, or an idle login would be asked about again after each backoff. Not being
+		// connected does not: nothing was asked.
+		const asked = entry.wait?.reason === "network" ? undefined : entry.asked.at(-1);
+		const tried = (login.lapsed ? entry.renewal?.at : undefined) ?? Number.NEGATIVE_INFINITY;
+		const last = Math.max(read, asked ?? Number.NEGATIVE_INFINITY, tried);
+		const reset = entry.numbers?.windows.some((w) => {
+			const settled = Date.parse(w.resetsAt ?? "") + RESET_SETTLE_MS;
+			return last < settled && settled <= now;
+		});
+		return older(last, reset ? FRESH_MS : IDLE_MS);
 	}
 
 	/**
@@ -197,7 +239,7 @@ export class LimitsGate {
 		const entry: Entry = { service: login.service, profileId: login.profileId, token: "", asked: [], failures: 0 };
 		for (const old of this.entries.values()) {
 			if (old.service !== login.service || old.profileId !== login.profileId) continue;
-			if (old.wait?.reason !== "rate_limited" || !this.shut(old, now)) continue;
+			if (old.wait?.reason !== "rate_limited" || !this.holds(old.wait, now)) continue;
 			if (entry.wait && entry.wait.until >= old.wait.until) continue;
 			entry.wait = { ...old.wait };
 			entry.failures = old.failures;
@@ -210,12 +252,32 @@ export class LimitsGate {
 		entry.asked = [...entry.asked.filter((at) => at <= now && now - at < HOUR), now];
 		// Stands if helmd stops before the answer.
 		entry.wait = { reason: "network", until: now + FLOOR_MS };
+		if (login.lapsed) {
+			entry.renewal = {
+				...entry.renewal,
+				at: now,
+				failures: entry.renewal?.failures ?? 0,
+				until: now + RENEW_FLOOR_MS,
+			};
+		}
 		this.save(now);
 		const outcome = await ask();
 		const asked = entry.token;
 		entry.token = hash(login.access);
 		const count = `request ${entry.asked.length} in the last hour`;
 		const at = this.o.now();
+		if (outcome.kind !== "ok" && outcome.renewal) {
+			// The service's usage address was not asked.
+			entry.asked.pop();
+			delete entry.wait;
+			this.notRenewed(entry, login, outcome, asked, at);
+			this.save(at);
+			return outcome.kind === "login" ? refusedAnswer(entry, at) : answer(entry, true);
+		}
+		if (entry.renewal) {
+			entry.renewal.failures = 0;
+			delete entry.renewal.reason;
+		}
 		if (outcome.kind === "ok") {
 			const after = entry.failures > 0 ? ` after ${entry.failures} failed` : "";
 			delete entry.wait;
@@ -225,13 +287,6 @@ export class LimitsGate {
 		} else {
 			if (outcome.kind !== "network") entry.failures++;
 			entry.wait = { reason: outcome.kind, until: at + this.waitMs(outcome, entry.failures, at) };
-			if (outcome.renewal) entry.wait.renewal = true;
-			if (outcome.renewal && outcome.kind === "login") {
-				entry.refused = [...(entry.refused ?? []), asked].slice(-REFUSED_KEPT);
-				this.o.log?.warn(`usage: ${login.name}: ${outcome.detail}; not tried again until the login changes`);
-				this.save(at);
-				return answer(entry);
-			}
 			const header = outcome.retryAfter === undefined ? "" : `, Retry-After "${outcome.retryAfter.slice(0, 60)}"`;
 			const until = new Date(entry.wait.until).toISOString();
 			this.o.log?.warn(
@@ -240,6 +295,27 @@ export class LimitsGate {
 		}
 		this.save(at);
 		return answer(entry);
+	}
+
+	private notRenewed(
+		entry: Entry,
+		login: GateLogin,
+		outcome: Exclude<Outcome, { kind: "ok" }>,
+		token: string,
+		now: number,
+	): void {
+		if (outcome.kind === "login") {
+			entry.refused = [...(entry.refused ?? []), token].slice(-REFUSED_KEPT);
+			this.o.log?.warn(`usage: ${login.name}: ${outcome.detail}; not tried again until the login changes`);
+			return;
+		}
+		const failures = (entry.renewal?.failures ?? 0) + 1;
+		const backoff = Math.min(RENEW_CAP_MS, RENEW_FLOOR_MS * 2 ** (failures - 1));
+		const until = now + Math.round(backoff * (1 + JITTER * (this.o.random ?? Math.random)()));
+		entry.renewal = { at: now, failures, reason: outcome.kind === "network" ? "network" : "error", until };
+		this.o.log?.warn(
+			`usage: ${login.name}: ${outcome.detail}; waiting until ${new Date(until).toISOString()} (${failures} failed in a row)`,
+		);
 	}
 
 	private waitMs(outcome: Exclude<Outcome, { kind: "ok" }>, failures: number, now: number): number {
@@ -283,9 +359,10 @@ function refusedAnswer(entry: Entry, now: number): GateAnswer {
 	return { ...(entry.numbers ? { numbers: entry.numbers } : {}), wait: { reason: "login", until: now } };
 }
 
-function answer(entry: Entry): GateAnswer {
+function answer(entry: Entry, lapsed = false): GateAnswer {
 	const out: GateAnswer = {};
 	if (entry.numbers) out.numbers = entry.numbers;
 	if (entry.wait) out.wait = { ...entry.wait };
+	else if (lapsed && entry.renewal?.reason) out.wait = { reason: entry.renewal.reason, until: entry.renewal.until };
 	return out;
 }
