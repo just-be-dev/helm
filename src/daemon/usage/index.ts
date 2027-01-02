@@ -19,6 +19,8 @@ import { BillingResolver } from "./billing.ts";
 import { ExtraUsageSampler, ExtraUsageStore } from "./extra.ts";
 import { type SourceOwner, UsageLedger } from "./ledger.ts";
 import { type FetchLike, SubscriptionLimitsReader } from "./limits.ts";
+import { authHealthFor } from "../profiles/auth-health.ts";
+import { piRenewer, type RenewLogin } from "./renew.ts";
 import { summarize } from "./summary.ts";
 
 export { type OwnedRow, UsageLedger } from "./ledger.ts";
@@ -35,6 +37,8 @@ export interface UsagePluginOptions {
 	env?: NodeJS.ProcessEnv;
 	/** HTTP for `usage.limits` (tests). Default: global `fetch`. */
 	fetch?: FetchLike;
+	/** Renews a login whose token is past its time (tests). Default: through Pi (`renew.ts`). */
+	renew?: RenewLogin;
 	/** Time source of the limits and extra-usage sampling (tests). Default `Date.now`. */
 	now?: () => number;
 	/** Receives the ledger, and what the interval runs: a scan, then the limit reads that are due (tests). */
@@ -91,7 +95,14 @@ export function usagePlugin(options: UsagePluginOptions = {}): DaemonPlugin {
 			env,
 			now,
 			log: ctx.log,
+			renew: options.renew ?? piRenewer(ctx.paths, env),
 			onNetworkError: (error) => void ctx.network.report(error),
+			// Settings and the profile dropdown say "sign in again" from the same fact as the usage card.
+			onLogin: ({ profileId, provider }, refused) => {
+				const health = authHealthFor(ctx);
+				if (refused) health.report(profileId, provider, "The login was refused: token expired");
+				else health.succeed(profileId, provider);
+			},
 			onRead: (read) => {
 				try {
 					for (const notice of extra.record(read)) ctx.publish({ type: "usage.notice", ...notice });

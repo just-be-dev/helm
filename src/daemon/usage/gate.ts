@@ -10,6 +10,9 @@
  *   forgets a wait. The wait is on disk before the request goes out: a helmd killed in between
  *   does not ask again right away either.
  *
+ * A login whose token is past its time is renewed as part of the request (`renew.ts`), so all of this
+ * holds for renewals too. One refused for good is not tried again until the saved login changes.
+ *
  * Every request is logged with how many the login had in the last hour. The token is never logged or
  * stored, only a short hash of it (a new token ends the wait after a refused login, not one after a 429).
  */
@@ -39,6 +42,8 @@ export const RETRY_AFTER_CAP_MS = 6 * HOUR;
 const JITTER = 0.2;
 /** A login not asked about for this long is dropped from the file. */
 const FORGOTTEN_MS = 7 * 24 * HOUR;
+/** One account can be signed in on several profiles, each with its own tokens. */
+const REFUSED_KEPT = 8;
 
 const Numbers = MutableStruct({
 	windows: Schema.mutable(Schema.Array(SubscriptionWindow)),
@@ -60,8 +65,15 @@ const Entry = MutableStruct({
 	/** Failures in a row, lost connections not counted. */
 	failures: Schema.Finite,
 	wait: Schema.optionalKey(
-		MutableStruct({ reason: Schema.Literals(["rate_limited", "error", "network", "login"]), until: Schema.Finite }),
+		MutableStruct({
+			reason: Schema.Literals(["rate_limited", "error", "network", "login"]),
+			until: Schema.Finite,
+			/** Renewing the login failed, not the request: a new token ends the wait. */
+			renewal: Schema.optionalKey(Schema.Boolean),
+		}),
 	),
+	/** Hashes of tokens whose login was refused a renewal, the newest last. */
+	refused: Schema.optionalKey(Schema.mutable(Schema.Array(Schema.String))),
 	numbers: Schema.optionalKey(Numbers),
 });
 interface Entry extends Schema.Schema.Type<typeof Entry> {}
@@ -74,7 +86,14 @@ const GateFile = MutableStruct({
 /** What a request came to. `detail` goes to the log only. */
 export type Outcome =
 	| { kind: "ok"; numbers: Numbers }
-	| { kind: Reason; detail: string /** The raw header. */; retryAfter?: string };
+	| {
+			kind: Reason;
+			detail: string;
+			/** The raw header. */
+			retryAfter?: string;
+			/** Renewing the login failed; nothing was asked. With `login`: for good. */
+			renewal?: boolean;
+	  };
 
 /** Who is asked about. */
 export interface GateLogin {
@@ -84,6 +103,7 @@ export interface GateLogin {
 	profileId: string;
 	/** For the log: "Claude · profile main · pi-sub-anthropic". */
 	name: string;
+	/** `ask` puts the new token here when it renewed the login. */
 	access: string;
 }
 
@@ -130,7 +150,8 @@ export class LimitsGate {
 		const now = this.o.now();
 		const entry = this.entries.get(key) ?? this.adopt(login, now);
 		const token = hash(login.access);
-		if (entry.wait?.reason === "login" && entry.token !== token) {
+		if (entry.refused?.includes(token)) return Promise.resolve(refusedAnswer(entry, now));
+		if ((entry.wait?.reason === "login" || entry.wait?.renewal) && entry.token !== token) {
 			delete entry.wait;
 			entry.failures = 0;
 		}
@@ -150,7 +171,9 @@ export class LimitsGate {
 	 */
 	peek(login: Pick<GateLogin, "key" | "access">): { numbers?: Numbers; refused: boolean } {
 		const entry = this.entries.get(hash(login.key));
-		const refused = entry?.wait?.reason === "login" && entry.token === hash(login.access);
+		const token = hash(login.access);
+		const refused =
+			entry?.refused?.includes(token) === true || (entry?.wait?.reason === "login" && entry.token === token);
 		return entry?.numbers ? { numbers: entry.numbers, refused } : { refused };
 	}
 
@@ -189,6 +212,8 @@ export class LimitsGate {
 		entry.wait = { reason: "network", until: now + FLOOR_MS };
 		this.save(now);
 		const outcome = await ask();
+		const asked = entry.token;
+		entry.token = hash(login.access);
 		const count = `request ${entry.asked.length} in the last hour`;
 		const at = this.o.now();
 		if (outcome.kind === "ok") {
@@ -200,6 +225,13 @@ export class LimitsGate {
 		} else {
 			if (outcome.kind !== "network") entry.failures++;
 			entry.wait = { reason: outcome.kind, until: at + this.waitMs(outcome, entry.failures, at) };
+			if (outcome.renewal) entry.wait.renewal = true;
+			if (outcome.renewal && outcome.kind === "login") {
+				entry.refused = [...(entry.refused ?? []), asked].slice(-REFUSED_KEPT);
+				this.o.log?.warn(`usage: ${login.name}: ${outcome.detail}; not tried again until the login changes`);
+				this.save(at);
+				return answer(entry);
+			}
 			const header = outcome.retryAfter === undefined ? "" : `, Retry-After "${outcome.retryAfter.slice(0, 60)}"`;
 			const until = new Date(entry.wait.until).toISOString();
 			this.o.log?.warn(
@@ -236,7 +268,8 @@ export class LimitsGate {
 
 	private save(now: number): void {
 		for (const [key, e] of this.entries) {
-			if (now - (e.asked.at(-1) ?? 0) > FORGOTTEN_MS && !this.inFlight.has(key)) this.entries.delete(key);
+			if (e.refused || this.inFlight.has(key)) continue;
+			if (now - (e.asked.at(-1) ?? 0) > FORGOTTEN_MS) this.entries.delete(key);
 		}
 		try {
 			writeJsonAtomic(this.o.path, { version: 1, logins: Object.fromEntries(this.entries) }, { mode: 0o600 });
@@ -244,6 +277,10 @@ export class LimitsGate {
 			this.o.log?.warn(`usage: could not write ${this.o.path}`, error);
 		}
 	}
+}
+
+function refusedAnswer(entry: Entry, now: number): GateAnswer {
+	return { ...(entry.numbers ? { numbers: entry.numbers } : {}), wait: { reason: "login", until: now } };
 }
 
 function answer(entry: Entry): GateAnswer {
