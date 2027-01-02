@@ -32,13 +32,13 @@ namespace helm.sample_settings
     user_sounds: Vec<helm.protocol.UserSound>
 }
 
-pub const PAGES: [str; 41] = [
+pub const PAGES: [str; 42] = [
     "settings", "settings-notifications", "settings-mcp", "settings-archived", "sounds", "profiles", "profiles-key", "profiles-empty", "profiles-waiting", "profiles-expired",
     "profiles-machines", "agent-settings", "agent-lease-settings", "agent-rename", "agent-model-picker", "agent-profile-picker", "agent-archive", "costs", "costs-extra",
     "characters", "usage-card"
     "settings-helper-models", "settings-threads", "settings-appearance", "agent-mcp", "agent-mcp-many", "agent-threads", "agent-thinking-picker", "agent-settings-character", "agent-settings-character-phone"
     "characters-creator", "profiles-sub", "profiles-old-login", "costs-profile", "long-profiles", "long-costs", "usage-multi", "usage-multi-zero"
-    "usage-card-waiting", "usage-card-waiting-empty", "costs-limits-waiting"
+    "usage-card-waiting", "usage-card-waiting-empty", "usage-card-lapsed", "costs-limits-waiting"
 ]
 
 /// `logins` while the first one's service refuses to be asked: its numbers 12 minutes old, or none yet.
@@ -47,6 +47,20 @@ fn refused(logins: Vec<helm.protocol.SubscriptionLimits>, empty: bool, now: i64)
     out[0].fetched_at = helm.time.format_iso_ms(now - 720_000)
     out[0].waiting = .Some(helm.protocol.LimitsWaiting { reason: "rate_limited", next_try_at: helm.time.format_iso_ms(now + 480_000) })
     if empty { out[0].status = "error"; out[0].windows = [] }
+    out
+}
+
+/// Access tokens past their time: Main's Claude with its numbers of 3 hours ago, Personal's ChatGPT with
+/// none yet. And Personal's Claude, which the service refused.
+fn lapsed(logins: Vec<helm.protocol.SubscriptionLimits>, now: i64) -> Vec<helm.protocol.SubscriptionLimits> {
+    let out = logins.clone()
+    for i in 0..out.len() { out[i].access = .Some("lapsed") }
+    out[0].fetched_at = helm.time.format_iso_ms(now - 10_800_000)
+    out[0].windows[0].resets_at = .Some(helm.time.format_iso_ms(now - 3_600_000))
+    out[1].status = "error"
+    out[1].error = .Some("they come when the login is next used")
+    out[1].windows = []
+    out.push(helm.protocol.SubscriptionLimits { provider: "pi-sub-anthropic", r#service: "claude", status: "expired", error: .None, access: .Some("refused"), ..out[1].clone() })
     out
 }
 
@@ -156,6 +170,10 @@ pub fn open(name: str, dir: str) -> helm.App needs { std.sys.Fs } fails { std.sy
         }
         "usage-card-waiting" | "usage-card-waiting-empty" => {
             a.limits.logins = .Some(refused(p.limits_card.logins.clone(), name == "usage-card-waiting-empty", a.now))
+            a.window.usage_over = .Some(helm.view.Popup { at: ui.Rect.zero() })
+        }
+        "usage-card-lapsed" => {
+            a.limits.logins = .Some(lapsed(p.limits_card.logins.clone(), a.now))
             a.window.usage_over = .Some(helm.view.Popup { at: ui.Rect.zero() })
         }
         "costs-limits-waiting" => {

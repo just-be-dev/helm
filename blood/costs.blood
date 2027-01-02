@@ -447,7 +447,7 @@ pub struct Login {
     pub whence: str
     /// Palette slot, shared with the footer's bar; none while there is a single subscription.
     pub hue: Option<u64>
-    /// Why there are no windows, that the token expired, or how old the numbers are.
+    /// Why there are no windows, or how old the numbers are.
     pub note: Option<str> = .None
     pub windows: Vec<Window> = []
     /// "extra usage: $12.50 of $50.00 this month"
@@ -476,8 +476,7 @@ pub fn limits_card(logins: Vec<helm.protocol.SubscriptionLimits>, profile: Optio
         let (who, whence) = login_title(l)
         let login = Login { who, whence, hue: hue[i] }
         login.note = match l.status {
-            "expired" => .Some("login token expired; Pi refreshes it on the next call that uses it")
-            "error" => .Some(helm.allowance.missing_text(l, now))
+            "expired" | "error" => .Some(helm.allowance.missing_text(l, now))
             _ => if l.windows.is_empty() { .Some("no active limit windows reported") } else { helm.allowance.age_text(l, now) }
         }
         for w in l.windows {

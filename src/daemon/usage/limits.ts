@@ -14,7 +14,8 @@
  * `utilization` (percent used, 0–100) and `resets_at` (ISO), plus `extra_usage`. The endpoint is
  * undocumented: parsing is lenient and anything unexpected shows as an error, not a crash. The
  * call is read-only and costs no usage. helmd never refreshes a token itself (that rotates the
- * refresh token under Pi); an expired one is reported as such. When a request goes out at all is
+ * refresh token under Pi); with one past its time nothing is sent and the last good numbers are
+ * answered (`access: "lapsed"`). When a request goes out at all is
  * decided in `gate.ts`, once per login: fresh numbers, waits after a 429 or an error, restarts.
  *
  * ChatGPT Plus/Pro logins (Pi's `openai-codex` provider: an `oauth` credential with an
@@ -34,6 +35,7 @@ import { readFileSync } from "node:fs";
 import { isNetworkError } from "../../protocol/network.ts";
 import {
 	type ExtraUsage,
+	LIMITS_LAPSED_TEXT,
 	limitsWaitingText,
 	type SubscriptionLimits,
 	type SubscriptionWindow,
@@ -331,13 +333,19 @@ export class SubscriptionLimitsReader {
 		};
 		if (login.profileName !== undefined) limits.profileName = login.profileName;
 		if (login.account !== undefined) limits.account = login.account;
+		const key = gateKey(login);
+		const refused = (): SubscriptionLimits => ({ ...limits, status: "expired", access: "refused" });
 		if (login.expires !== undefined && login.expires <= now) {
-			limits.status = "expired";
-			return limits;
+			// Pi renews the token when the login is next used: nothing is wrong, and nothing to ask with.
+			const known = this.gate.peek({ key, access: login.access });
+			if (known.refused) return refused();
+			limits.access = "lapsed";
+			if (known.numbers) return Object.assign(limits, structuredClone(known.numbers));
+			return { ...limits, status: "error", error: LIMITS_LAPSED_TEXT };
 		}
 		const { numbers, wait } = await this.gate.read(
 			{
-				key: gateKey(login),
+				key,
 				service: login.service,
 				profileId: login.profileId,
 				name: `${serviceName(login.service)} · profile ${login.profileId} · ${login.provider}`,
@@ -346,10 +354,7 @@ export class SubscriptionLimitsReader {
 			() => this.ask(login, limits),
 			refresh,
 		);
-		if (wait?.reason === "login") {
-			limits.status = "expired";
-			return limits;
-		}
+		if (wait?.reason === "login") return refused();
 		if (wait) limits.waiting = { reason: wait.reason, nextTryAt: new Date(wait.until).toISOString() };
 		if (numbers) Object.assign(limits, structuredClone(numbers));
 		else {

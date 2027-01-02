@@ -110,10 +110,10 @@ pub fn AgentSettings.pick_thinking(mut s: AgentSettings, level: str) -> helm.cal
 pub fn AgentSettings.pick_profile(mut s: AgentSettings, profile: str) -> helm.call.Change { s.update("profile", .Str(profile.clone()), "") }
 
 /// The Profile dropdown (more than one to pick from): name, login and id of each.
-pub fn profile_options(profiles: helm.profiles.Profiles, now: i64) -> Vec<(str, str, str)> {
+pub fn profile_options(profiles: helm.profiles.Profiles) -> Vec<(str, str, str)> {
     let all = profiles.all()
     if all.len() < 2 { return [] }
-    [(p.name.clone(), helm.profiles.login_state(p, now), p.id.clone()) for p in all]
+    [(p.name.clone(), helm.profiles.login_state(p), p.id.clone()) for p in all]
 }
 
 /// The name and alias as they would be saved: spaces tidied, no leading `@`.

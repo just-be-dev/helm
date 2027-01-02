@@ -150,13 +150,13 @@ fn weekly(w: helm.protocol.SubscriptionWindow) -> bool { window_span(w.id) == .S
 pub fn pace(w: helm.protocol.SubscriptionWindow, now: i64) -> Pace {
     let p = Pace { used: std.f64.clamp(w.utilization, 0.0, 100.0), elapsed: .None, reset: .None, span: window_span(w.id), label: w.label.clone() }
     if w.resets_at is .Some(at) { p.reset = helm.time.parse_iso_ms(at) }
-    if p.reset is .Some(reset) && reset <= now { p.started_over = true }
+    if p.reset is .Some(reset) && reset <= now {
+        p.started_over = true
+        p.used = 0.0
+    }
     if p.reset is .Some(reset) && p.span is .Some(span) {
         let next = reset
-        if reset <= now {
-            next = reset + ((now - reset) / span + 1) * span
-            p.used = 0.0
-        }
+        if reset <= now { next = reset + ((now - reset) / span + 1) * span }
         p.elapsed = .Some(std.f64.clamp(1.0 - (next - now).to_f64() / span.to_f64(), 0.0, 1.0))
         p.reset = .Some(next)
     }
@@ -201,20 +201,29 @@ pub fn waiting_text(l: helm.protocol.SubscriptionLimits, now: i64) -> Option<str
     .Some("$why, next try ${if left > 0 { "in ${in_words(left)}" } else { "soon" }}")
 }
 
+/// The access token is past its time; Pi renews it when the login is next used, so nothing is wrong.
+fn lapsed(l: helm.protocol.SubscriptionLimits) -> bool { l.access == .Some("lapsed") }
+
 /// "as of 12 min ago"; none for recent numbers.
 fn as_of(l: helm.protocol.SubscriptionLimits, now: i64) -> Option<str> {
     let age = now - helm.time.parse_iso_ms(l.fetched_at)?
-    if l.status == "ok" && (l.waiting.is_some() || age >= OLD_MS) { .Some("as of ${in_words(age)} ago") } else { .None }
+    if l.status == "ok" && (l.waiting.is_some() || lapsed(l) || age >= OLD_MS) { .Some("as of ${in_words(age)} ago") } else { .None }
 }
 
 /// "as of 12 min ago · Claude is limiting how often we can check, next try in 8 min"; none for recent numbers.
 pub fn age_text(l: helm.protocol.SubscriptionLimits, now: i64) -> Option<str> {
     let age = as_of(l, now)?
+    if lapsed(l) { return .Some("$age · updates when the login is next used") }
     .Some(if waiting_text(l, now) is .Some(why) { "$age · $why" } else { age })
 }
 
-/// Why a login has no numbers at all, in plain words.
-pub fn missing_text(l: helm.protocol.SubscriptionLimits, now: i64) -> str { "No numbers yet: ${waiting_text(l, now) ?? l.error.clone() ?? "unknown error"}" }
+/// Why a login has no numbers at all, in plain words. "Sign in again" only when the service refused it.
+pub fn missing_text(l: helm.protocol.SubscriptionLimits, now: i64) -> str {
+    if l.access == .Some("refused") { return "Login expired, sign in again" }
+    // `expired` alone is an older helmd's, which does not say whether the login was refused.
+    if l.status == "expired" { return "No numbers yet: they come when the login is next used" }
+    "No numbers yet: ${waiting_text(l, now) ?? l.error.clone() ?? "unknown error"}"
+}
 
 // ---------------------------------------------------------------- services and their colours
 
@@ -436,8 +445,7 @@ fn section(group: Vec<helm.protocol.SubscriptionLimits>, hue: Option<u64>, now: 
     let age: Option<str> = .None
     for l in group {
         if l.status != "ok" {
-            let why = if l.status == "expired" { "Login expired, sign in again" } else { missing_text(l, now) }
-            bad = .Some(bad ?? why)
+            bad = .Some(bad ?? missing_text(l, now))
             continue
         }
         let old = as_of(l, now).is_some()

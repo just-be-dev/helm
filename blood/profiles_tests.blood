@@ -35,9 +35,15 @@ test "an agent shows its profile's name and why" {
 }
 
 test "the profile dropdown says each profile's login" {
-    assert helm.profiles.login_state(info("[]")?, 0) == "no login"
-    assert helm.profiles.login_state(info(r#"[{"provider":"anthropic","kind":"oauth","expiresAt":"2030-01-01T00:00:00.000Z"}]"#)?, 0) == "logged in"
-    assert helm.profiles.login_state(info(r#"[{"provider":"anthropic","kind":"oauth","expiresAt":"2000-01-01T00:00:00.000Z"}]"#)?, 2_000_000_000_000) == "login expired"
+    assert helm.profiles.login_state(info("[]")?) == "no login"
+    assert helm.profiles.login_state(info(r#"[{"provider":"anthropic","kind":"oauth","expiresAt":"2030-01-01T00:00:00.000Z"}]"#)?) == "logged in"
+    assert helm.profiles.login_state(info(r#"[{"provider":"anthropic","kind":"oauth","expiresAt":"2000-01-01T00:00:00.000Z"}]"#)?) == "logged in"
+    // Only a run that failed on the login says otherwise; an old-style login still works.
+    for (kind, state) in [("expired", "sign in again"), ("rejected", "sign in again"), ("moved", "logged in")] {
+        let p = info(OAUTH)?
+        p.auth_problems = [helm.protocol.ProfileAuthProblem { provider: "openai-codex", kind: kind.clone() }]
+        assert helm.profiles.login_state(p) == state
+    }
 }
 
 test "the login script quotes everything" {

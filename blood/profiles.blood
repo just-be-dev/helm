@@ -89,11 +89,12 @@ pub fn source(agent: helm.protocol.Agent) -> str {
     if reason.is_empty() || choice.by == "user" { how } else { "$how ($reason)" }
 }
 
-/// A profile's login state for its dropdown option: "no login", "login expired" (a subscription
-/// token past its expiry; Pi refreshes it on the next run) or "logged in".
-pub fn login_state(p: helm.protocol.ProfileInfo, now: i64) -> str {
+/// A profile's login state for its dropdown option: "no login", "sign in again" (a run failed because a
+/// subscription login was refused) or "logged in". An access token past its time is fine: Pi renews it.
+pub fn login_state(p: helm.protocol.ProfileInfo) -> str {
     if p.credentials.is_empty() { return "no login" }
-    if (p.credentials.any { c => helm.time.parse_iso_ms(c.expires_at ?? "") is .Some(t) && t < now }) { "login expired" } else { "logged in" }
+    let refused = p.auth_problems.any { a => a.kind is "expired" | "rejected" && (p.credentials.any { c => c.provider == a.provider && c.kind == "oauth" }) }
+    if refused { "sign in again" } else { "logged in" }
 }
 
 /// Moves an agent to another profile; its threads switch on their next run.

@@ -130,7 +130,7 @@ pub fn choices(a: helm.App, w: Which) -> Vec<Choice> {
         }
         .Profile => if a.agents.get_view(a.agent_page.id) is .Some(got) {
             let now = got.agent.profile ?? helm.profiles.MAIN
-            for (name, login, id) in helm.agent_settings.profile_options(a.profiles, a.now) { out.push(Choice { label: name.clone(), detail: login.clone(), picked: id == now, msg: .AgentPage(.Profile(id.clone())) }) }
+            for (name, login, id) in helm.agent_settings.profile_options(a.profiles) { out.push(Choice { label: name.clone(), detail: login.clone(), picked: id == now, msg: .AgentPage(.Profile(id.clone())) }) }
         }
         .Policy(profile) => if a.profiles.profile(profile) is .Some(p) {
             let now = if p.machine_policy is .Some(m) { m.mode.clone() } else { "any" }

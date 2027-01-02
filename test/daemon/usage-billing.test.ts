@@ -455,14 +455,14 @@ describe("usage limits: Claude and ChatGPT subscription allowance", () => {
 				/\n {2}ChatGPT · profile Main · openai-codex\n {4}weekly\s+97% left {2}\(3% used, resets in 6d 10h\)/,
 			);
 
-			// Expired by its `expires`: no request.
+			// Past its `expires`: no request.
 			const stale = mockFetch(() => ({ status: 200, body: WHAM_ANSWER }));
 			const later = await new SubscriptionLimitsReader(paths, {
 				env: { PI_CODING_AGENT_DIR: dir },
 				fetch: stale.fetch,
 				now: () => now + 7_200_000,
 			}).read();
-			assert.equal(later.logins[0]?.status, "expired");
+			assert.equal(later.logins[0]?.access, "lapsed");
 			assert.equal(stale.calls.length, 0);
 		} finally {
 			cleanup();
@@ -527,7 +527,7 @@ describe("usage limits: Claude and ChatGPT subscription allowance", () => {
 			// Each with nothing remembered from the reads above.
 			let n = 0;
 			const apart = () => ({ ...paths, usageLimits: join(home, `limits-${n++}.json`) });
-			// 401: the token is stale (Pi refreshes it); never refreshed by helmd.
+			// 401: the service refused the login.
 			const expiredFetch = mockFetch(() => ({ status: 401, body: { error: "x" } }));
 			const r401 = await new SubscriptionLimitsReader(apart(), {
 				env: { PI_CODING_AGENT_DIR: dir },
@@ -535,6 +535,7 @@ describe("usage limits: Claude and ChatGPT subscription allowance", () => {
 				now: () => now,
 			}).read();
 			assert.equal(r401.logins[0]?.status, "expired");
+			assert.equal(r401.logins[0]?.access, "refused");
 
 			const failing = mockFetch(() => new Error("connect ECONNREFUSED"));
 			const rErr = await new SubscriptionLimitsReader(apart(), {
@@ -557,7 +558,7 @@ describe("usage limits: Claude and ChatGPT subscription allowance", () => {
 				fetch: quiet.fetch,
 				now: () => now,
 			}).read();
-			assert.equal(rOld.logins[0]?.status, "expired");
+			assert.equal(rOld.logins[0]?.access, "lapsed");
 			assert.equal(quiet.calls.length, 0);
 		} finally {
 			cleanup();

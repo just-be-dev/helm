@@ -2963,9 +2963,11 @@ old `anthropic` one beside `pi-sub-anthropic`; one account on two profiles count
 `GET https://api.anthropic.com/api/oauth/usage` (`anthropic-beta: oauth-2025-04-20`), the
 undocumented endpoint Claude Code's `/usage` reads. Each login answers `windows` (`five_hour`,
 `seven_day`, model-specific weekly ones when active) with `utilization` (percent used) and
-`resetsAt`, plus `extraUsage` when enabled. Read-only, 10 s timeout; a token
-past its expiry is reported `expired` (helmd never refreshes it: that would rotate Pi's refresh
-token) and nothing is sent. Tokens never leave helmd. `helm costs`, `/costs`, `helm doctor` and
+`resetsAt`, plus `extraUsage` when enabled. Read-only, 10 s timeout. With
+an access token past its time nothing is sent (helmd never refreshes it: that would rotate Pi's
+refresh token; Pi does when the login is next used): the login answers its last good numbers with
+`access: "lapsed"`, or status `error` when there are none. Only a login the service refused (401) is
+`expired`, with `access: "refused"`, and only that reads "sign in again". Tokens never leave helmd. `helm costs`, `/costs`, `helm doctor` and
 the Costs view show it; an older helmd without the method shows costs only.
 
 *When the service is asked:* only `LimitsGate` (`src/daemon/usage/gate.ts`) lets a request out, one

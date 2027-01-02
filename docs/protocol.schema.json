@@ -10159,6 +10159,13 @@
 				},
 				"waiting": {
 					"$ref": "#/$defs/LimitsWaiting"
+				},
+				"access": {
+					"type": "string",
+					"enum": [
+						"lapsed",
+						"refused"
+					]
 				}
 			},
 			"required": [

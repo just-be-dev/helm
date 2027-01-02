@@ -144,6 +144,16 @@ export class LimitsGate {
 		return request;
 	}
 
+	/**
+	 * What is known of `login` without asking: its last good numbers, and whether the service refused
+	 * this very token. For a token past its time, which is never sent.
+	 */
+	peek(login: Pick<GateLogin, "key" | "access">): { numbers?: Numbers; refused: boolean } {
+		const entry = this.entries.get(hash(login.key));
+		const refused = entry?.wait?.reason === "login" && entry.token === hash(login.access);
+		return entry?.numbers ? { numbers: entry.numbers, refused } : { refused };
+	}
+
 	private shut(entry: Entry, now: number): boolean {
 		const left = (entry.wait?.until ?? 0) - now;
 		// Longer than any wait can be: the clock was set back.

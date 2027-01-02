@@ -1862,7 +1862,7 @@ Real projects have bigger prompts and longer thread runs. Token counts from the 
     credits)". `helm doctor` prints it too.
   - **Per day:** Anthropic only gives a running total for the month, so Helm records when it grows,
     in `~/.helm/extra-usage.json`, on this machine only. Nothing is known from before the first
-    read. Growth while Helm was not reading (helmd stopped, the login expired) is shown as an
+    read. Growth while Helm was not reading (helmd stopped, the login not used) is shown as an
     amount between two times, not put on a day.
   - **Estimate by agent:** Anthropic does not say which calls used credits. Helm splits the growth
     by the API-equivalent cost of the calls on that login in the same hours. Growth with no such
@@ -1871,8 +1871,12 @@ Real projects have bigger prompts and longer thread runs. Token counts from the 
     and when extra usage starts rising (again only after six hours without growth). With extra
     usage off, it says calls will likely be refused, not charged.
   - helmd reads the limits every 10 minutes while Helm makes calls on a login, hourly while its
-    extra usage is on, and otherwise only when a view asks. It never refreshes a login, so nothing
-    is recorded while one is expired.
+    extra usage is on, and otherwise only when a view asks. It never renews a login's
+    short-lived access token (Pi does, when the login is next used), so nothing is recorded while
+    that is past its time. The usage card then keeps the last numbers with their age ("as of 3h
+    ago · updates when the login is next used"), or says that there are none yet. A limit that has
+    reset since shows "–" instead of its old percentage. "Login expired, sign in again" means that
+    Claude or ChatGPT refused the login.
   - It asks the service at most every 5 minutes per account, however many views are open. When Claude
     or ChatGPT limits how often it can check, the last numbers stay with their age ("as of 12 min
     ago · Claude is limiting how often we can check, next try in 8 min"), and helmd waits, longer

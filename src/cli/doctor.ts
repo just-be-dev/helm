@@ -29,7 +29,7 @@ import {
 	formatExtraUsage,
 	formatResetIn,
 	limitsAgeText,
-	limitsWaitingText,
+	limitsMissingText,
 	type UsageLimitsResult,
 	windowStartedOver,
 } from "../protocol/usage.ts";
@@ -323,10 +323,11 @@ export async function limitChecks(client: Pick<HelmClient, "request">): Promise<
 	}
 	return result.logins.map((l): Check => {
 		const name = `subscription ${l.provider}${l.profileId === MAIN_PROFILE_ID ? "" : ` (${l.profileName ?? l.profileId})`}`;
-		if (l.status === "expired")
-			return { name, level: "warn", detail: "login token expired; Pi refreshes it on the next call that uses it" };
-		if (l.status === "error")
-			return { name, level: "warn", detail: `no limits yet: ${limitsWaitingText(l) || (l.error ?? "unknown")}` };
+		if (l.status !== "ok") {
+			// A token past its time is not a fault: Pi renews it.
+			const fine = l.access === "lapsed" || (l.status === "expired" && l.access === undefined);
+			return { name, level: fine ? "ok" : "warn", detail: limitsMissingText(l) };
+		}
 		const parts = l.windows.map((w) => {
 			if (windowStartedOver(w)) return `${w.label} started over, not checked since`;
 			const reset = formatResetIn(w.resetsAt);
